@@ -85,6 +85,12 @@ mm_bool mmio_bus_register_region(struct mmio_bus *bus, const struct mmio_region 
  * register again after the bus was rebuilt (a web session reload). */
 mm_bool mmio_bus_maps(const struct mmio_bus *bus, mm_u32 addr);
 
+/* Bumped on every access that can change machine state or read a device:
+ * device (MMIO) reads and writes, memory writes from any master, coprocessor
+ * instructions.  Two equal values bracket a stretch in which the core saw
+ * nothing but RAM and flash it had read before (M33MU_IDLE_SLEEP). */
+extern mm_u64 mm_activity;
+
 /* Returns MM_TRUE on handled access, MM_FALSE on unmapped/fault. */
 mm_bool mmio_bus_read(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_bytes, mm_u32 *value_out);
 mm_bool mmio_bus_write(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_bytes, mm_u32 value);

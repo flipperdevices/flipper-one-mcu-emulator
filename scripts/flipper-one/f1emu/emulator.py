@@ -15,7 +15,6 @@ import tempfile
 import time
 import uuid
 
-from . import elf
 from .gdb import Gdb, GdbError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -33,12 +32,6 @@ BOARD_MODELS = {
     "M33MU_INA219": "1",
     "M33MU_INA219_EXTRA": "0x20",
 }
-
-
-# FreeRTOS idle task: it only spins until the next interrupt when the next
-# tick is too close for tickless sleep. With M33MU_IDLE_PC the emulator sleeps
-# there instead, which is what makes a busy UI run near the chip's speed.
-IDLE_FUNCTIONS = ("prvIdleTask",)
 
 
 def _free_port():
@@ -68,14 +61,14 @@ class Emulator:
     otp: an OTP backing file to start from (copied); default: blank OTP.
     workdir: where the image, logs and OTP file go; a new temporary dir,
     removed on close unless keep is set, when not given.
-    elf: the image's ELF, for the idle task's address (M33MU_IDLE_PC); default
-    the .elf next to the image, none when there is none. idle_skip=False runs
-    the idle task as it is.
+    idle_skip: M33MU_IDLE_SLEEP, the core sleeps instead of spinning on a
+    fixed point (the RTOS idle task between ticks); False runs every
+    instruction.
     """
 
     def __init__(self, image, partition_table, models=True, env=None, docker=None,
                  m33mu=None, otp=None, workdir=None, keep=False, uarts=(UART1,), image_name="ubuntu:24.04",
-                 elf_path=None, idle_skip=True):
+                 idle_skip=True):
         self.docker = (sys.platform == "darwin") if docker is None else docker
         self.remove_workdir = workdir is None and not keep
         self.workdir = workdir or tempfile.mkdtemp(prefix="f1emu-")
@@ -89,16 +82,8 @@ class Emulator:
             self.env.update(BOARD_MODELS)
         elif models:
             self.env.update(models)
-        if idle_skip and "M33MU_IDLE_PC" not in (env or {}):
-            elf_path = elf_path or os.path.splitext(image)[0] + ".elf"
-            if os.path.exists(elf_path):
-                funcs = elf.functions(elf_path, IDLE_FUNCTIONS)
-                # only when the ELF is the image's: a stale one would mark
-                # other code as the idle loop
-                if funcs and all(elf.read(elf_path, a, n) == elf.uf2_read(image, a, n) for a, n in funcs.values()):
-                    self.env["M33MU_IDLE_PC"] = ",".join(f"0x{a:x}-0x{a + n:x}" for a, n in funcs.values())
-                elif funcs:
-                    print(f"f1emu: {elf_path} does not match {image}; idle skip off", file=sys.stderr)
+        if idle_skip:
+            self.env["M33MU_IDLE_SLEEP"] = "1"
         self.env.update(env or {})
         if self.env.get("M33MU_JD9853", "0") not in ("", "0"):
             # frames the firmware sends to the panel, see panel_frame()

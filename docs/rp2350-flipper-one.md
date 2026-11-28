@@ -71,7 +71,7 @@ Speed:
 
 | Variable | Meaning |
 |---|---|
-| `M33MU_IDLE_PC=<start>-<end>[,...]` | code ranges, the RTOS idle task (`prvIdleTask` in the firmware's ELF), where core 0 sleeps as on WFI once it has spun 4096 cycles with no interrupt masked |
+| `M33MU_IDLE_SLEEP=1` | core 0 sleeps as on WFI when it spins on a fixed point (the RTOS idle task between ticks), see below |
 | `M33MU_I2C1_MASTER=<script>` | I2C1 in slave mode with a scripted master, see below |
 | `M33MU_I2C1_MASTER_LOG=<file>` | results of the script (default stdout) |
 | `M33MU_I2C1_MASTER_HZ`, `_STRETCH_MS`, `_GAP_US` | SCL rate (400000), longest clock stretch (100), bus free time (50 us) |
@@ -93,10 +93,16 @@ same as the RPC screen stream gives, at no cost to the firmware.
 When the next tick is less than 4 ms away, FreeRTOS does not sleep: the idle
 task spins until the next interrupt, and the emulator runs every instruction
 of it, some 20 times slower than the chip while the UI is busy.
-`M33MU_IDLE_PC` makes that spinning a sleep. The idle task still runs 4096
-cycles after each wake before it may sleep again, so it gets through
-resuming the scheduler and switching to a task the interrupt made ready; only
-the spinning between interrupts is skipped. The UARTs move a character per
+`M33MU_IDLE_SLEEP=1` makes such spinning a sleep, for any code, without
+symbols. The run loop keeps the CPU state (core and FPU registers, flags,
+stack pointers, CONTROL, masks) at its last check points; when the core is
+back at one of them with the same state and nothing happened in between (no
+memory write by any master, no device access, no coprocessor instruction:
+`mm_activity`, which also counts the stacking of every exception), it has only
+read memory that did not change and come to the same state again, so it
+would go round the same way until an interrupt. It sleeps until an interrupt
+or until another master writes memory. Loops that poll a device, a timer or a
+GPIO are not fixed points and run as they are. The UARTs move a character per
 character time while the core sleeps, as they do while it runs.
 
 GPIO interrupts work as on the chip for core 0: `INTR` (input levels, edges

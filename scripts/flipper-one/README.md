@@ -51,24 +51,23 @@ models, a screenshot before and after a button, and a power cycle (about 40 s).
 
 With the panel model on, `screenshot()` reads the last frame the firmware
 sent to the panel (`M33MU_JD9853_FRAME`): no firmware time, no transfer.
-`screenshot_rpc()` asks the firmware's RPC screen stream instead. With the
-image's ELF next to it (the firmware build has it), `Emulator` finds
-`prvIdleTask` and sets `M33MU_IDLE_PC`, so the idle task sleeps instead of
-spinning between ticks; `idle_skip=False` turns that off.
+`screenshot_rpc()` asks the firmware's RPC screen stream instead. `Emulator`
+sets `M33MU_IDLE_SLEEP`, so the core sleeps instead of spinning on a fixed
+point, the idle task between ticks; `idle_skip=False` turns that off.
 
 Speed, measured on dev `ecad3c0` on an Apple Silicon Mac in OrbStack, wall
 time per step:
 
-| Step | idle skip off | on |
+| Step | idle sleep off | on |
 |---|---|---|
-| boot to the prompt and one second more | 2.4 s | 1.9 s |
-| CLI command | 0.2 to 0.7 s | 0.1 to 0.7 s |
-| a button and the redraw | 4.1 s | 0.3 to 0.6 s |
+| boot to the prompt and one second more | 2.3 s | 1.6 s |
+| CLI command | 0.2 to 0.4 s | 0.1 s |
+| a button and the redraw | 4.1 s | 0.2 to 0.5 s |
 | screenshot (panel frame) | 0 | 0 |
-| screenshot over RPC | 8.7 s | 12.6 s |
+| screenshot over RPC | 8.4 s | 1.3 s |
 | three idle seconds | 0.3 s | 0.1 s |
 
-The test suite takes about 18 s.
+The test suite takes about 7 s.
 
 # I2C1 test scripts
 

@@ -590,6 +590,7 @@ mm_bool mm_memmap_write(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 add
     if (map == 0) {
         return MM_FALSE;
     }
+    mm_activity++;
     if (!MM_INTERCEPT_OK(map, MM_ACCESS_WRITE, sec, addr, size)) {
         return MM_FALSE;
     }
@@ -880,6 +881,7 @@ mm_bool mm_memmap_write8(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 ad
     if (map == 0) {
         return MM_FALSE;
     }
+    mm_activity++;
     if (!MM_INTERCEPT_OK(map, MM_ACCESS_WRITE, sec, addr, 1u)) {
         return MM_FALSE;
     }
@@ -918,6 +920,7 @@ mm_bool mm_memmap_write_ram_raw(struct mm_memmap *map, mm_u32 addr, mm_u32 size,
     if (map == 0 || map->ram.buffer == 0) {
         return MM_FALSE;
     }
+    mm_activity++;
     if (!ram_offset_for_addr(map, addr, size, &offset)) {
         return MM_FALSE;
     }

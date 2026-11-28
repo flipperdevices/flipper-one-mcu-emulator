@@ -1366,6 +1366,7 @@ static void rtt_drain(void)
         }
         fflush(g_rtt_out);
         up[16] = (mm_u8)rd; up[17] = (mm_u8)(rd >> 8); up[18] = (mm_u8)(rd >> 16); up[19] = (mm_u8)(rd >> 24);
+        mm_activity++; /* RAM written behind the core's back */
     }
 }
 

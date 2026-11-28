@@ -811,59 +811,94 @@ static mm_bool reload_images(struct mm_image_spec *images,
     return MM_TRUE;
 }
 
-/* M33MU_IDLE_PC=<start>-<end>[,<start>-<end>...]: code ranges (an RTOS idle
- * task) where core 0, in thread mode with no interrupt masked, only waits for
- * an interrupt.  Once it has run there for IDLE_SPIN_CYCLES on end, it sleeps
- * as on WFI instead of spinning: virtual time jumps to the next interrupt.
- * After each wake it runs IDLE_SPIN_CYCLES again before it may sleep, so
- * the loop gets through whatever it does after an interrupt (FreeRTOS: resume
- * the scheduler, switch to a task the interrupt made ready); only the
- * spinning is skipped.  A range that does work without an interrupt would
- * lose that work. */
-#define IDLE_RANGES_MAX 8
-#define IDLE_SPIN_CYCLES 4096u
-static mm_bool g_idle_in;      /* in an idle range since g_idle_since */
-static mm_u64 g_idle_since;
-static mm_u32 g_idle_start[IDLE_RANGES_MAX];
-static mm_u32 g_idle_end[IDLE_RANGES_MAX];
-static int g_idle_ranges = -1; /* -1: not read yet */
+/* M33MU_IDLE_SLEEP=1: core 0 sleeps as on WFI when it spins on a fixed
+ * point.  At two run-loop check points with the same PC, the same CPU state
+ * (core registers, flags, FPU, stack pointers, CONTROL, masks) and no
+ * activity in between (mm_activity: no memory write by anyone, no device
+ * access, no coprocessor instruction, so also no exception, whose stacking
+ * writes), the core has only read RAM and flash that did not change and
+ * computed the same state again: it would go round the same way until an
+ * interrupt or another master writes memory.  It sleeps until either.  Busy
+ * loops that poll a device, a timer or a GPIO are not fixed points; they run
+ * as they are. */
+struct idle_cpu_state {
+    mm_u32 r[16];
+    mm_u32 xpsr;
+    mm_u32 s[32];
+    mm_u32 fpscr;
+    mm_u32 sp[4];
+    mm_u32 control[2];
+    mm_u32 mask[6];
+    mm_u32 flags; /* ge, q, sec, mode, priv, exclusive monitor */
+};
 
-static void idle_ranges_load(void)
+#define IDLE_SNAPS 8u
+static int g_idle_sleep = -1;  /* -1: environment not read yet */
+/* the last check points seen since mm_activity was g_idle_activity: the
+ * check points of a loop come round in a cycle, one of them repeats */
+static struct idle_cpu_state g_idle_snap[IDLE_SNAPS];
+static mm_u32 g_idle_snaps;
+static mm_u32 g_idle_next;
+static mm_u64 g_idle_activity;
+static mm_bool g_idle_asleep;  /* sleeping because of a fixed point */
+static mm_u64 g_idle_sleep_activity;
+
+static void idle_cpu_state(const struct mm_cpu *cpu, struct idle_cpu_state *st)
 {
-    const char *v = getenv("M33MU_IDLE_PC");
-    g_idle_ranges = 0;
-    while (v != 0 && *v != '\0' && g_idle_ranges < IDLE_RANGES_MAX) {
-        char *end = 0;
-        unsigned long a = strtoul(v, &end, 0);
-        unsigned long b;
-        if (end == v || *end != '-') break;
-        v = end + 1;
-        b = strtoul(v, &end, 0);
-        if (end == v || b <= a) break;
-        g_idle_start[g_idle_ranges] = (mm_u32)a & ~1u;
-        g_idle_end[g_idle_ranges] = (mm_u32)b;
-        printf("[IDLE] core 0 sleeps in 0x%08lx-0x%08lx when it would spin\n", a, b);
-        g_idle_ranges++;
-        v = end;
-        if (*v == ',') v++;
-    }
+    memset(st, 0, sizeof(*st));
+    memcpy(st->r, cpu->r, sizeof(st->r));
+    st->xpsr = cpu->xpsr;
+    memcpy(st->s, cpu->s, sizeof(st->s));
+    st->fpscr = cpu->fpscr;
+    st->sp[0] = cpu->msp_s;
+    st->sp[1] = cpu->psp_s;
+    st->sp[2] = cpu->msp_ns;
+    st->sp[3] = cpu->psp_ns;
+    st->control[0] = cpu->control_s;
+    st->control[1] = cpu->control_ns;
+    st->mask[0] = cpu->primask_s;
+    st->mask[1] = cpu->primask_ns;
+    st->mask[2] = cpu->basepri_s;
+    st->mask[3] = cpu->basepri_ns;
+    st->mask[4] = cpu->faultmask_s;
+    st->mask[5] = cpu->faultmask_ns;
+    st->flags = (mm_u32)cpu->ge_flags | ((mm_u32)(cpu->q_flag ? 1u : 0u) << 4) |
+                ((mm_u32)cpu->sec_state << 5) | ((mm_u32)cpu->mode << 6) |
+                ((mm_u32)(cpu->priv_s ? 1u : 0u) << 7) | ((mm_u32)(cpu->priv_ns ? 1u : 0u) << 8) |
+                ((mm_u32)(cpu->excl_valid ? 1u : 0u) << 9);
 }
 
-static mm_bool idle_loop_reached(const struct mm_cpu *cpu)
+/* MM_TRUE when core 0 should sleep now: it is back at a fixed point. */
+static mm_bool idle_fixed_point(const struct mm_cpu *cpu, mm_u8 it_remaining)
 {
-    mm_u32 pc;
-    int i;
-    if (g_idle_ranges < 0) idle_ranges_load();
-    if (g_idle_ranges == 0 || cpu->mode != MM_THREAD) return MM_FALSE;
-    if (cpu->sec_state == MM_SECURE) {
-        if (cpu->primask_s != 0u || cpu->basepri_s != 0u || cpu->faultmask_s != 0u) return MM_FALSE;
-    } else {
-        if (cpu->primask_ns != 0u || cpu->basepri_ns != 0u || cpu->faultmask_ns != 0u) return MM_FALSE;
+    struct idle_cpu_state cur;
+    mm_u32 i;
+    if (g_idle_sleep < 0) {
+        const char *v = getenv("M33MU_IDLE_SLEEP");
+        g_idle_sleep = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
+        if (g_idle_sleep) printf("[IDLE] core 0 sleeps at fixed points (M33MU_IDLE_SLEEP)\n");
     }
-    pc = cpu->r[15] & ~1u;
-    for (i = 0; i < g_idle_ranges; ++i) {
-        if (pc >= g_idle_start[i] && pc < g_idle_end[i]) return MM_TRUE;
+    if (!g_idle_sleep) return MM_FALSE;
+    if (it_remaining != 0u || mm_activity != g_idle_activity) {
+        g_idle_snaps = 0u;  /* something happened: start over */
+        g_idle_next = 0u;
+        g_idle_activity = mm_activity;
+        if (it_remaining != 0u) return MM_FALSE;
     }
+    idle_cpu_state(cpu, &cur);
+    for (i = 0; i < g_idle_snaps; ++i) {
+        if (g_idle_snap[i].r[15] != cur.r[15]) continue;
+        if (memcmp(&g_idle_snap[i], &cur, sizeof(cur)) == 0) {
+            g_idle_snaps = 0u;
+            g_idle_next = 0u;
+            return MM_TRUE;
+        }
+        g_idle_snap[i] = cur;  /* same place, other state: a loop that counts */
+        return MM_FALSE;
+    }
+    g_idle_snap[g_idle_next] = cur;
+    g_idle_next = (g_idle_next + 1u) % IDLE_SNAPS;
+    if (g_idle_snaps < IDLE_SNAPS) g_idle_snaps++;
     return MM_FALSE;
 }
 
@@ -6156,18 +6191,23 @@ int main(int argc, char **argv)
                     continue;
                 }
 
-                /* M33MU_IDLE_PC: core 0 spinning in an idle loop sleeps as on WFI */
-                if (execution.cores[0].cpu.sleeping || !idle_loop_reached(&execution.cores[0].cpu)) {
-                    g_idle_in = MM_FALSE;
-                } else if (!g_idle_in) {
-                    g_idle_in = MM_TRUE;
-                    g_idle_since = execution.clock.cycle_total;
-                } else if (execution.clock.cycle_total - g_idle_since >= IDLE_SPIN_CYCLES &&
-                           !(opt_gdb && mm_gdb_stub_needs_precise(&gdb)) &&
-                           !mm_nvic_any_pending_enabled(&execution.cores[0].nvic)) {
-                    execution.cores[0].cpu.sleeping = MM_TRUE;
-                    execution.cores[0].cpu.sleep_wfe = MM_FALSE;
-                    g_idle_in = MM_FALSE;
+                /* M33MU_IDLE_SLEEP: core 0 back at a fixed point sleeps as on WFI */
+                if (execution.cores[0].cpu.sleeping) {
+                    /* woken by memory another master wrote */
+                    if (g_idle_asleep && mm_activity != g_idle_sleep_activity) {
+                        execution.cores[0].cpu.sleeping = MM_FALSE;
+                        g_idle_asleep = MM_FALSE;
+                    }
+                } else {
+                    g_idle_asleep = MM_FALSE;
+                    if (idle_fixed_point(&execution.cores[0].cpu, execution.cores[0].it_remaining) &&
+                        !(opt_gdb && mm_gdb_stub_needs_precise(&gdb)) &&
+                        !mm_nvic_any_pending_enabled(&execution.cores[0].nvic)) {
+                        execution.cores[0].cpu.sleeping = MM_TRUE;
+                        execution.cores[0].cpu.sleep_wfe = MM_FALSE;
+                        g_idle_asleep = MM_TRUE;
+                        g_idle_sleep_activity = mm_activity;
+                    }
                 }
 
                 /* If CPU is sleeping (WFI/WFE), stay in low-power loop until an event or pending exception arrives. */

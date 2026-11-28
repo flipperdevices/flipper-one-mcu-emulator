@@ -41,17 +41,6 @@ BUILD = os.environ.get("F1EMU_BUILD")
 
 
 @unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
-class ElfTest(unittest.TestCase):
-    def test_idle_task_matches_image(self):
-        from f1emu import elf
-        path = os.path.join(BUILD, "flipperone-mcu-firmware.elf")
-        image = os.path.join(BUILD, "flipperone-mcu-firmware.uf2")
-        (addr, size), = elf.functions(path, ["prvIdleTask"]).values()
-        self.assertIsNotNone(elf.read(path, addr, size))
-        self.assertEqual(elf.read(path, addr, size), elf.uf2_read(image, addr, size))
-
-
-@unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
 class DeviceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):

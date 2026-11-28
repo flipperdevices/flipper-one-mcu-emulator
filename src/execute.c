@@ -950,7 +950,7 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                         case MM_OP_ISB:
                             /* Barriers are modeled as no-ops for now. */
                             break;
-                        case MM_OP_MCR_MRC: {
+                        case MM_OP_MCR_MRC: mm_activity++; /* GPIO, DCP: device state */ {
                                                mm_u8 op1 = (mm_u8)(d.imm & 0x7u);
                                                mm_u8 op2 = (mm_u8)((d.imm >> 3) & 0x7u);
                                                mm_u8 opcode = (mm_u8)((d.imm >> 6) & 0x1u); /* 0=MCR, 1=MRC */
@@ -1019,7 +1019,7 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                                                    (void)op1;
                                                }
                                            } break;
-                        case MM_OP_MCRR_MRRC: {
+                        case MM_OP_MCRR_MRRC: mm_activity++; /* GPIO, DCP: device state */ {
                                                 mm_u8 op1 = (mm_u8)(d.imm & 0x0fu);
                                                 mm_u8 opcode = (mm_u8)((d.imm >> 8) & 0x1u); /* 0=MCRR, 1=MRRC */
                                                 mm_u8 peek = (mm_u8)((d.imm >> 9) & 0x1u);
@@ -1067,7 +1067,7 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                         case MM_OP_STC2:
                         case MM_OP_LDC:
                         case MM_OP_LDC2:
-                        case MM_OP_CDP: {
+                        case MM_OP_CDP: mm_activity++; /* GPIO, DCP: device state */ {
                                             mm_u8 op1 = (mm_u8)(d.imm & 0x0fu);
                                             mm_u8 op2 = (mm_u8)((d.imm >> 4) & 0x7u);
                                             mm_u8 peek = (mm_u8)((d.imm >> 7) & 0x1u);

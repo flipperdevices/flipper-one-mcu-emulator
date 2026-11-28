@@ -241,11 +241,14 @@ static const struct mmio_region *mmio_bus_find(const struct mmio_bus *bus, mm_u3
     return 0;
 }
 
+mm_u64 mm_activity;
+
 mm_bool mmio_bus_read(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_bytes, mm_u32 *value_out)
 {
     const struct mmio_region *region;
     mm_u32 offset;
 
+    mm_activity++;
     region = mmio_bus_find(bus, addr);
     if (region == 0 || region->read == 0) {
         return MM_FALSE;
@@ -260,6 +263,7 @@ mm_bool mmio_bus_write(const struct mmio_bus *bus, mm_u32 addr, mm_u32 size_byte
     const struct mmio_region *region;
     mm_u32 offset;
 
+    mm_activity++;
     region = mmio_bus_find(bus, addr);
     if (region == 0 || region->write == 0) {
         return MM_FALSE;
