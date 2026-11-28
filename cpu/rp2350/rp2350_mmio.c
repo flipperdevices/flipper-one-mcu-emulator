@@ -3460,9 +3460,18 @@ void mm_rp2350_flash_bind(struct mm_memmap *map,
     }
 }
 
+/* clk_sys: 150 MHz, what the SDK's clocks_init() sets up on the RP2350
+ * (PLL_SYS 1500 MHz / 5 / 2); M33MU_RP2350_CPU_HZ overrides it.  One value
+ * for the whole run: the run loop converts cycles to virtual time with it. */
 mm_u64 mm_rp2350_cpu_hz(void)
 {
-    return 125000000ull;
+    static mm_u64 hz = 0u;
+    if (hz == 0u) {
+        const char *v = getenv("M33MU_RP2350_CPU_HZ");
+        hz = (v != 0 && v[0] != '\0') ? strtoull(v, 0, 0) : 0u;
+        if (hz == 0u) hz = 150000000ull;
+    }
+    return hz;
 }
 
 mm_bool mm_rp2350_access_check(mm_u32 addr, enum mm_sec_state sec, mm_bool privileged)

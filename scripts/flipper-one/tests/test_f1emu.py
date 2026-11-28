@@ -85,7 +85,8 @@ class DeviceTest(unittest.TestCase):
     def test_power_cycle(self):
         self.emu.power_cycle()
         self.assertIn("Welcome to Flipper One", self.dev.boot())
-        self.assertIn("Uptime: 0h0m0s", self.dev.cli("uptime"))
+        # boot() lets one second pass after the prompt
+        self.assertRegex(self.dev.cli("uptime"), r"Uptime: 0h0m[01]s")
 
 
 if __name__ == "__main__":

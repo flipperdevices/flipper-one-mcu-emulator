@@ -61,17 +61,17 @@ than the chip):
 
 | Step | idle sleep off | on |
 |---|---|---|
-| boot to the prompt and one second more | 0.9 s (1.2x) | 0.6 s (1.7x) |
+| boot to the prompt and one second more | 1.1 s (0.9x) | 0.9 s (1.2x) |
 | CLI command | 0.1 s | 0.06 s |
-| a button and the redraw | 1.3 s (0.16x) | 0.1 s (2x) |
+| a button and the redraw | 1.7 s (0.13x) | 0.1 s (1.6 to 3x) |
 | screenshot (panel frame) | 0 | 0 |
-| screenshot over RPC | 2.8 s (0.14x) | 0.4 s (0.9x) |
-| three idle seconds | 0.1 s | 0.05 s |
+| screenshot over RPC | 3.7 s (0.1x) | 0.5 s (0.8x) |
+| three idle seconds | 0.2 s | 0.07 s |
 
 With idle sleep off, the column is the speed of executing code: busy firmware
-runs about 6 times slower than the chip. With it on, as `Emulator` runs by
-default, the core only executes what the chip would spend cycles on, and a
-test runs at or above real time. The test suite takes about 3 s.
+runs about 8 times slower than the chip at 150 MHz. With it on, as `Emulator`
+runs by default, the core only executes what the chip would spend cycles on,
+and a test runs at about real time or above. The test suite takes about 3 s.
 
 # I2C1 test scripts
 

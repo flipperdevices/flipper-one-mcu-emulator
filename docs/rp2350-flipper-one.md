@@ -56,6 +56,7 @@ General:
 | `M33MU_UART_LINK_PREFIX=<prefix>` | symlink each UART pty to `<prefix>UART<n>` |
 | `M33MU_UART_LOG_PREFIX=<prefix>` | copy everything sent on UART`n` to `<prefix>UART<n>.txlog` |
 | `M33MU_RP2350_CLK_PERI_HZ=<hz>` | clk_peri for UART bit timing (default 150 MHz) |
+| `M33MU_RP2350_CPU_HZ=<hz>` | clk_sys, one instruction per cycle (default 150 MHz, what `clocks_init()` sets up) |
 
 Device models:
 
