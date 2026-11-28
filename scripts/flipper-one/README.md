@@ -1,4 +1,76 @@
-# Flipper One MCU: I2C1 test scripts
+# Flipper One MCU: test tools
+
+Two sets of tools for the Flipper One MCU firmware in m33mu (see
+[docs/rp2350-flipper-one.md](../../docs/rp2350-flipper-one.md)): `f1emu`, to
+drive an image through its CLI, screen and buttons, and the I2C1 scripts
+further down.
+
+## f1emu
+
+`f1emu/` is a Python package (standard library only) and `f1emu.py` its
+command line. It starts m33mu with `--gdb --no-realtime` and the board models
+(display TE, Control Expander, INA219, Main Expander register file), attaches
+UART1, the firmware's CLI, through the GDB monitor commands
+([docs/gdb-monitor.md](../../docs/gdb-monitor.md)), and moves virtual time
+forward only while it waits for output. Every timeout is virtual time. On
+macOS m33mu runs in a container from the Linux build in `build-linux/`
+(docker; OrbStack works), elsewhere from `build-linux/m33mu` or `build/m33mu`
+(`M33MU` overrides).
+
+The RPC and console codecs in `f1emu/codec.py` are a copy of what the firmware
+speaks (`assets/proto/rpc.proto` in flipperone-mcu-firmware), so nothing here
+depends on that repository. Update the copy when the protocol changes.
+
+```sh
+scripts/flipper-one/f1emu.py --build <fw build> --cli device_info --press down --shot screen.png
+```
+
+Steps run in the order given, in one emulator: `--cli LINE`, `--press BTN...`,
+`--shot PNG`, `--run SECONDS`, `--power-cycle`. `-e M33MU_X=Y` sets emulator
+variables, `--no-models` drops the board models, `--keep` keeps the work dir
+with `rtt.log` (firmware log) and `m33mu.log`.
+
+From Python:
+
+```python
+from f1emu import Device, Emulator
+
+with Emulator("flipperone-mcu-firmware.uf2", "partition_table.uf2") as emu:
+    dev = Device(emu)
+    dev.boot()                       # until the CLI prompt
+    print(dev.cli("uptime"))
+    dev.press("down")                # RPC button events
+    w, h, pixels = dev.screenshot()  # 258x144, 8-bit grey
+    emu.run(1.0)                     # one second of virtual time
+    emu.power_cycle()                # flash and OTP stay
+```
+
+Tests: `python3 -m unittest discover -s scripts/flipper-one/tests -v`; with
+`F1EMU_BUILD=<fw build>` they also boot the image and check the CLI, the board
+models, a screenshot before and after a button, and a power cycle (about 40 s).
+
+With the panel model on, `screenshot()` reads the last frame the firmware
+sent to the panel (`M33MU_JD9853_FRAME`): no firmware time, no transfer.
+`screenshot_rpc()` asks the firmware's RPC screen stream instead. With the
+image's ELF next to it (the firmware build has it), `Emulator` finds
+`prvIdleTask` and sets `M33MU_IDLE_PC`, so the idle task sleeps instead of
+spinning between ticks; `idle_skip=False` turns that off.
+
+Speed, measured on dev `ecad3c0` on an Apple Silicon Mac in OrbStack, wall
+time per step:
+
+| Step | idle skip off | on |
+|---|---|---|
+| boot to the prompt and one second more | 2.4 s | 1.9 s |
+| CLI command | 0.2 to 0.7 s | 0.1 to 0.7 s |
+| a button and the redraw | 4.1 s | 0.3 to 0.6 s |
+| screenshot (panel frame) | 0 | 0 |
+| screenshot over RPC | 8.7 s | 12.6 s |
+| three idle seconds | 0.3 s | 0.1 s |
+
+The test suite takes about 18 s.
+
+# I2C1 test scripts
 
 Scripts for the I2C1 scripted master (see
 [docs/rp2350-flipper-one.md](../../docs/rp2350-flipper-one.md)), used for
