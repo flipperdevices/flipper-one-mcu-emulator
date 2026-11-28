@@ -1122,6 +1122,112 @@ static mm_bool otp_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
     return MM_TRUE;
 }
 
+/* SHA-256 accelerator: CSR, WDATA, SUM0..7, with the atomic aliases. Data
+ * is taken a 32-bit word at a time (no DMA, no byte writes); with BSWAP set a
+ * word is byte swapped before it enters the message, as on the chip. WDATA
+ * is always ready. */
+#define SHA256_BASE 0x400f8000u
+#define SHA256_CSR_START 0x1u
+#define SHA256_CSR_WDATA_RDY 0x2u
+#define SHA256_CSR_SUM_VLD 0x4u
+#define SHA256_CSR_BSWAP 0x1000u
+
+static struct {
+    mm_u32 csr;
+    mm_u32 h[8];
+    mm_u32 w[16];
+    mm_u32 nw;
+} sha256_state;
+
+static const mm_u32 sha256_k[64] = {
+    0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u, 0x3956c25bu, 0x59f111f1u, 0x923f82a4u, 0xab1c5ed5u,
+    0xd807aa98u, 0x12835b01u, 0x243185beu, 0x550c7dc3u, 0x72be5d74u, 0x80deb1feu, 0x9bdc06a7u, 0xc19bf174u,
+    0xe49b69c1u, 0xefbe4786u, 0x0fc19dc6u, 0x240ca1ccu, 0x2de92c6fu, 0x4a7484aau, 0x5cb0a9dcu, 0x76f988dau,
+    0x983e5152u, 0xa831c66du, 0xb00327c8u, 0xbf597fc7u, 0xc6e00bf3u, 0xd5a79147u, 0x06ca6351u, 0x14292967u,
+    0x27b70a85u, 0x2e1b2138u, 0x4d2c6dfcu, 0x53380d13u, 0x650a7354u, 0x766a0abbu, 0x81c2c92eu, 0x92722c85u,
+    0xa2bfe8a1u, 0xa81a664bu, 0xc24b8b70u, 0xc76c51a3u, 0xd192e819u, 0xd6990624u, 0xf40e3585u, 0x106aa070u,
+    0x19a4c116u, 0x1e376c08u, 0x2748774cu, 0x34b0bcb5u, 0x391c0cb3u, 0x4ed8aa4au, 0x5b9cca4fu, 0x682e6ff3u,
+    0x748f82eeu, 0x78a5636fu, 0x84c87814u, 0x8cc70208u, 0x90befffau, 0xa4506cebu, 0xbef9a3f7u, 0xc67178f2u
+};
+
+static mm_u32 sha256_rotr(mm_u32 x, mm_u32 n) { return (x >> n) | (x << (32u - n)); }
+
+static void sha256_compress(void)
+{
+    mm_u32 w[64];
+    mm_u32 a, b, c, d, e, f, g, hh, i;
+    for (i = 0u; i < 16u; ++i) w[i] = sha256_state.w[i];
+    for (i = 16u; i < 64u; ++i) {
+        mm_u32 s0 = sha256_rotr(w[i - 15u], 7u) ^ sha256_rotr(w[i - 15u], 18u) ^ (w[i - 15u] >> 3);
+        mm_u32 s1 = sha256_rotr(w[i - 2u], 17u) ^ sha256_rotr(w[i - 2u], 19u) ^ (w[i - 2u] >> 10);
+        w[i] = w[i - 16u] + s0 + w[i - 7u] + s1;
+    }
+    a = sha256_state.h[0]; b = sha256_state.h[1]; c = sha256_state.h[2]; d = sha256_state.h[3];
+    e = sha256_state.h[4]; f = sha256_state.h[5]; g = sha256_state.h[6]; hh = sha256_state.h[7];
+    for (i = 0u; i < 64u; ++i) {
+        mm_u32 t1 = hh + (sha256_rotr(e, 6u) ^ sha256_rotr(e, 11u) ^ sha256_rotr(e, 25u)) + ((e & f) ^ (~e & g)) + sha256_k[i] + w[i];
+        mm_u32 t2 = (sha256_rotr(a, 2u) ^ sha256_rotr(a, 13u) ^ sha256_rotr(a, 22u)) + ((a & b) ^ (a & c) ^ (b & c));
+        hh = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    sha256_state.h[0] += a; sha256_state.h[1] += b; sha256_state.h[2] += c; sha256_state.h[3] += d;
+    sha256_state.h[4] += e; sha256_state.h[5] += f; sha256_state.h[6] += g; sha256_state.h[7] += hh;
+}
+
+static void sha256_start(void)
+{
+    static const mm_u32 iv[8] = {0x6a09e667u, 0xbb67ae85u, 0x3c6ef372u, 0xa54ff53au,
+                                 0x510e527fu, 0x9b05688cu, 0x1f83d9abu, 0x5be0cd19u};
+    memcpy(sha256_state.h, iv, sizeof(iv));
+    sha256_state.nw = 0u;
+    sha256_state.csr &= ~SHA256_CSR_SUM_VLD;
+}
+
+static mm_bool sha256_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
+{
+    mm_u32 base = alias_base_offset(offset, 0);
+    mm_u32 v = 0u;
+    (void)opaque;
+    if (value_out == 0 || size_bytes == 0u || size_bytes > 4u) return MM_FALSE;
+    if (base == 0x00u) {
+        v = sha256_state.csr | SHA256_CSR_WDATA_RDY;
+    } else if (base >= 0x08u && base < 0x28u) {
+        v = sha256_state.h[(base - 0x08u) / 4u];
+    }
+    *value_out = read_slice(v, base & 3u, size_bytes);
+    return MM_TRUE;
+}
+
+static mm_bool sha256_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
+{
+    mm_u32 alias;
+    mm_u32 base = alias_base_offset(offset, &alias);
+    (void)opaque;
+    if (size_bytes == 0u || size_bytes > 4u) return MM_FALSE;
+    if (base == 0x00u) {
+        mm_u32 mask = alias_value(base & 3u, size_bytes, value);
+        mm_u32 csr = sha256_state.csr;
+        if (alias == 0u) csr = apply_write(csr, base & 3u, size_bytes, value);
+        else if (alias == 1u) csr ^= mask;
+        else if (alias == 2u) csr |= mask;
+        else csr &= ~mask;
+        sha256_state.csr = (csr & ~SHA256_CSR_START) | (sha256_state.csr & SHA256_CSR_SUM_VLD);
+        if (alias != 3u && (mask & SHA256_CSR_START)) sha256_start();
+    } else if (base == 0x04u && size_bytes == 4u && alias == 0u) {
+        mm_u32 word = value;
+        if (sha256_state.csr & SHA256_CSR_BSWAP) {
+            word = (word >> 24) | ((word >> 8) & 0xff00u) | ((word << 8) & 0xff0000u) | (word << 24);
+        }
+        sha256_state.w[sha256_state.nw++] = word;
+        sha256_state.csr &= ~SHA256_CSR_SUM_VLD;
+        if (sha256_state.nw == 16u) {
+            sha256_compress();
+            sha256_state.nw = 0u;
+            sha256_state.csr |= SHA256_CSR_SUM_VLD;
+        }
+    }
+    return MM_TRUE;
+}
+
 static mm_bool watchdog_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
     struct bank_regs *b = (struct bank_regs *)opaque;
@@ -2747,6 +2853,14 @@ mm_bool mm_rp2350_register_mmio(struct mmio_bus *bus)
     reg.write = watchdog_write;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
+    reg.size = MMIO_ALIAS_SIZE;
+    reg.base = SHA256_BASE;
+    reg.opaque = 0;
+    reg.read = sha256_read;
+    reg.write = sha256_write;
+    if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
+    memset(&sha256_state, 0, sizeof(sha256_state));
+
     reg.size = OTP_SIZE;
     reg.base = OTP_BASE;
     reg.opaque = 0;
@@ -3172,33 +3286,24 @@ mm_bool mm_rp2350_flash_erase_all(void)
  * (low 24 bits), and a write stops at the first row that would need a bit to
  * go from 1 to 0, with UNSUPPORTED_MODIFICATION. */
 
-/* Stand-in for the 6 ECC bits the chip keeps in bits 21:16 of an ECC row.
- * It is not the silicon's code; it only has to depend on the data so that a
- * different value written over a used row usually needs a 1 to 0 change, as
- * on the chip.  Bits 23:22 (bit repair by polarity) stay 0. */
+/* The 6 ECC bits the chip keeps in bits 21:16 of an ECC row, as the bootrom
+ * computes them (pico-bootrom-rp2350 src/main/arm/varm_otp.c,
+ * s_otp_calculate_ecc, BSD-3-Clause). */
+static const mm_u32 rp2350_otp_ecc_parity_table[6] = {
+    0x0AD5Bu, 0x0366Du, 0x0C78Eu, 0x007F0u, 0x0F800u, 0x1FFFFFu
+};
+
 static mm_u32 rp2350_otp_ecc6(mm_u32 data16)
 {
-    mm_u32 p = 0u;
-    mm_u32 bit;
-    mm_u32 pos = 1u;
-    mm_u32 all = 0u;
-    for (bit = 0u; bit < 16u; ++bit) {
-        while ((pos & (pos - 1u)) == 0u) {
-            ++pos; /* skip parity positions 1, 2, 4, 8, 16 */
-        }
-        if ((data16 >> bit) & 1u) {
-            p ^= pos;
-            all ^= 1u;
-        }
-        ++pos;
+    mm_u32 p = data16 & 0xffffu;
+    mm_u32 i;
+    for (i = 0u; i < 6u; ++i) {
+        mm_u32 v = p & rp2350_otp_ecc_parity_table[i];
+        mm_u32 parity = 0u;
+        while (v) { parity ^= v & 1u; v >>= 1; }
+        p |= parity << (16u + i);
     }
-    {
-        mm_u32 i;
-        for (i = 0u; i < 5u; ++i) {
-            all ^= (p >> i) & 1u;
-        }
-    }
-    return (p & 0x1fu) | (all << 5);
+    return p >> 16;
 }
 
 static mm_bool rp2350_otp_row_get(mm_u32 row, mm_u32 *raw)
@@ -3269,7 +3374,13 @@ mm_u32 mm_rp2350_otp_access(enum mm_sec_state sec,
         if (write) {
             if (ecc) {
                 mm_u32 d = (mm_u32)p[0] | ((mm_u32)p[1] << 8);
+                mm_u32 old = 0u;
                 raw = d | (rp2350_otp_ecc6(d) << 16);
+                /* Bit repair by polarity: if set bits do not fit, the bootrom
+                 * writes the inverted row with bits 23:22 set */
+                if (rp2350_otp_row_get(row, &old) && (old & ~raw) != 0u) {
+                    raw = 0xc00000u | (raw ^ 0x3fffffu);
+                }
             } else {
                 raw = (mm_u32)p[0] | ((mm_u32)p[1] << 8) | ((mm_u32)p[2] << 16);
             }
@@ -3278,6 +3389,7 @@ mm_u32 mm_rp2350_otp_access(enum mm_sec_state sec,
         } else {
             if (!rp2350_otp_row_get(row, &raw)) return RP2350_BOOTROM_ERROR_INVALID_ARG;
             if (ecc) {
+                if ((raw & 0xc00000u) == 0xc00000u) raw = ~raw;
                 p[0] = (mm_u8)(raw & 0xffu);
                 p[1] = (mm_u8)((raw >> 8) & 0xffu);
             } else {
