@@ -66,6 +66,9 @@ void mm_rp2350_sio_pad_state(mm_u32 *out_lo, mm_u32 *out_hi, mm_u32 *oe_lo, mm_u
 /* Levels an external circuit drives on undriven GPIOs (mm_gpio external
  * input writer), and which GPIOs it drives. */
 void mm_rp2350_gpio_external(mm_u64 *level_out, mm_u64 *valid_out);
+/* Drive GPIO n from outside: level 0 or 1, or -1 to let it go (high
+ * impedance: the pad's pull or the MCU decides). */
+void mm_rp2350_gpio_set_external(mm_u32 n, int level);
 /* Report changed pad drive/configuration to the mm_gpio listeners. */
 void mm_rp2350_gpio_publish(void);
 /* GPIO interrupts: sample the inputs, latch edges, pend IO_IRQ_BANK0 (call

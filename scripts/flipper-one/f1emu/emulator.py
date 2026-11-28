@@ -228,6 +228,23 @@ class Emulator:
             self._drain(base)
             self._rx[base] = b""
 
+    # --- device models (rp2350_monitor.c) ---
+
+    def dev_list(self):
+        """[(bus, address, name)] of the I2C device models: bus is i2c0, i2c1 or pio."""
+        out = self.gdb.must("dev list")
+        return [(b, int(a, 16), n) for b, a, n in (line.split(" ", 2) for line in out.splitlines() if line)]
+
+    def dev_set(self, bus, addr, name, value):
+        """Set a physical input of a device model at this point of virtual
+        time, e.g. dev_set("pio", 0x20, "p0_2", 0) pulls the Main Expander's
+        P0_2 low (the charger interrupt)."""
+        self.gdb.must(f"dev {bus} 0x{addr:02x} set {name} {value}")
+
+    def gpio(self, n, level):
+        """Drive GPIO n from outside: 0, 1, or None to let it go."""
+        self.gdb.must(f"gpio {n} {'z' if level is None else int(bool(level))}")
+
     # --- UART --------------------------------------------------------------
 
     def _drain(self, base):

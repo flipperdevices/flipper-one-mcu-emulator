@@ -442,7 +442,7 @@ static void ina_stop(void *ctx, mm_u64 t, mm_bool restart)
     g.addressed = 0u;
 }
 
-static const struct mm_rp2350_i2c_dev_ops k_ina_ops = {ina_start, ina_write, ina_read, 0, ina_stop, 0};
+static const struct mm_rp2350_i2c_dev_ops k_ina_ops = {ina_start, ina_write, ina_read, 0, ina_stop, 0, 0};
 
 /* ---- the extra register files ---- */
 
@@ -509,7 +509,7 @@ static void x_stop(void *ctx, mm_u64 t, mm_bool restart)
     x->addressed = 0u;
 }
 
-static const struct mm_rp2350_i2c_dev_ops k_x_ops = {x_start, x_write, x_read, 0, x_stop, 0};
+static const struct mm_rp2350_i2c_dev_ops k_x_ops = {x_start, x_write, x_read, 0, x_stop, 0, 0};
 
 void mm_rp2350_ina219_attach(void)
 {

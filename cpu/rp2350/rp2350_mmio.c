@@ -1452,6 +1452,18 @@ void mm_rp2350_gpio_publish(void)
     g_pub_valid = MM_TRUE;
 }
 
+void mm_rp2350_gpio_set_external(mm_u32 n, int level)
+{
+    if (n >= RP2350_GPIO_COUNT) return;
+    if (level < 0) {
+        g_ext_valid &= ~(1ull << n);
+    } else {
+        g_ext_valid |= 1ull << n;
+        if (level) g_ext_level |= 1ull << n;
+        else g_ext_level &= ~(1ull << n);
+    }
+}
+
 static mm_bool rp2350_gpio_set_external_input_cb(void *opaque, int bank, int pin,
                                                  mm_bool level, mm_u64 late_cycles)
 {

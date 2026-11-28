@@ -95,4 +95,11 @@ mm_u64 mm_gdb_stub_cycles_to_deadline(const struct mm_gdb_stub *stub);
 /* MM_TRUE once when the deadline is reached; clears it. */
 mm_bool mm_gdb_stub_take_deadline(struct mm_gdb_stub *stub);
 
+/* Monitor commands of the target's device models (docs/gdb-monitor.md).
+ * `cmd` comes without "monitor ".  Returns 0 when it is not the hook's
+ * command, 1 when it ran (out: reply lines, may be empty), -1 when it failed
+ * (out: the reason, without "error: "). */
+typedef int (*mm_gdb_monitor_hook_fn)(const char *cmd, char *out, size_t out_len);
+void mm_gdb_set_monitor_hook(mm_gdb_monitor_hook_fn fn);
+
 #endif /* M33MU_GDBSTUB_H */

@@ -317,6 +317,46 @@ mm_bool mm_rp2350_i2c_dev_pads(mm_u64 *high, mm_u64 *low)
     return any;
 }
 
+mm_bool mm_rp2350_i2c_dev_get(mm_u32 bus, mm_u32 i, mm_u8 *addr7, const char **name)
+{
+    mm_rp2350_i2c_devices_init();
+    if (bus >= MM_RP2350_I2C_BUSES || i >= g_bus[bus].n) return MM_FALSE;
+    if (addr7 != 0) *addr7 = g_bus[bus].dev[i].addr;
+    if (name != 0) *name = g_bus[bus].dev[i].name;
+    return MM_TRUE;
+}
+
+mm_bool mm_rp2350_i2c_dev_set(mm_u32 bus, mm_u8 addr7, const char *name, const char *value,
+                              char *err, size_t err_len)
+{
+    mm_u32 i;
+    mm_rp2350_i2c_devices_init();
+    if (bus >= MM_RP2350_I2C_BUSES) {
+        snprintf(err, err_len, "no such bus");
+        return MM_FALSE;
+    }
+    for (i = 0; i < g_bus[bus].n; ++i) {
+        const struct i2c_dev *d = &g_bus[bus].dev[i];
+        if (d->addr != (addr7 & 0x7fu)) continue;
+        if (d->ops->set == 0) {
+            snprintf(err, err_len, "%s has no inputs to set", d->name);
+            return MM_FALSE;
+        }
+        return d->ops->set(d->ctx, name, value, err, err_len);
+    }
+    snprintf(err, err_len, "no device at 0x%02x on %s", (unsigned)addr7, k_bus_name[bus]);
+    return MM_FALSE;
+}
+
+mm_bool mm_rp2350_i2c_bus_by_name(const char *name, mm_u32 *bus)
+{
+    if (strcmp(name, "i2c0") == 0) *bus = MM_RP2350_I2C_BUS0;
+    else if (strcmp(name, "i2c1") == 0) *bus = MM_RP2350_I2C_BUS1;
+    else if (strcmp(name, "pio") == 0) *bus = MM_RP2350_I2C_PIO;
+    else return MM_FALSE;
+    return MM_TRUE;
+}
+
 void mm_rp2350_i2c_dev_stats(void)
 {
     mm_u32 i;

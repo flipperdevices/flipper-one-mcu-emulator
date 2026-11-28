@@ -1642,6 +1642,7 @@ mm_bool mm_rp2350_extra_register(struct mmio_bus *bus)
     }
     g_i2c[0].reset_bit = 1u << 4;
     g_i2c[1].reset_bit = 1u << 5;
+    mm_rp2350_monitor_register();
     for (i = 0; i < 2u; ++i) { /* device models on the bus: run the master engine */
         if (mm_rp2350_i2c_has_devices(i == 0u ? MM_RP2350_I2C_BUS0 : MM_RP2350_I2C_BUS1)) {
             g_i2c[i].dev = MM_TRUE;

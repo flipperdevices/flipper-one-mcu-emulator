@@ -42,6 +42,8 @@ with Emulator("flipperone-mcu-firmware.uf2", "partition_table.uf2") as emu:
     dev.press("down")                # RPC button events
     w, h, pixels = dev.screenshot()  # 258x144, 8-bit grey
     emu.run(1.0)                     # one second of virtual time
+    emu.dev_set("pio", 0x20, "p0_2", 0)  # Main Expander pin low (charger INT)
+    emu.gpio(40, 1)                  # drive GPIO40 from outside
     emu.power_cycle()                # flash and OTP stay
 ```
 

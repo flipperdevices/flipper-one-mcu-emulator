@@ -40,6 +40,9 @@ struct mm_rp2350_i2c_dev_ops {
      * GPIOn: *high pulled up unless the MCU drives the pin, *low pulled low;
      * also where a device samples its input pins (RESET); may be 0 */
     void (*pads)(void *ctx, mm_u64 *high, mm_u64 *low);
+    /* a physical input set by a test (`monitor dev ... set <name> <value>`):
+     * MM_TRUE when taken; otherwise err says why; may be 0 */
+    mm_bool (*set)(void *ctx, const char *name, const char *value, char *err, size_t err_len);
 };
 
 /* Attach a device at addr7 on a bus; MM_FALSE when the address is taken. */
@@ -70,7 +73,21 @@ mm_u64 mm_rp2350_i2c_pio_pads(mm_u64 levels);
  * no device has any. */
 mm_bool mm_rp2350_i2c_dev_pads(mm_u64 *high, mm_u64 *low);
 
+/* Device `i` of a bus: MM_FALSE past the last one. */
+mm_bool mm_rp2350_i2c_dev_get(mm_u32 bus, mm_u32 i, mm_u8 *addr7, const char **name);
+
+/* Set a physical input of the device at bus/addr7, see ops.set; err says why
+ * when it returns MM_FALSE. */
+mm_bool mm_rp2350_i2c_dev_set(mm_u32 bus, mm_u8 addr7, const char *name, const char *value,
+                              char *err, size_t err_len);
+
+/* Bus by name: "i2c0", "i2c1", "pio"; MM_FALSE when unknown. */
+mm_bool mm_rp2350_i2c_bus_by_name(const char *name, mm_u32 *bus);
+
 /* Counters, printed in the exit report. */
 void mm_rp2350_i2c_dev_stats(void);
+
+/* GDB monitor commands of the device models (rp2350_monitor.c). */
+void mm_rp2350_monitor_register(void);
 
 #endif /* M33MU_CPU_RP2350_I2C_DEV_H */

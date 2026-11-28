@@ -54,8 +54,10 @@
  *        from the Input port register content (the level at the last read of
  *        that port, or at reset); a latched input pin becomes one when its
  *        level changes, keeps the level it changed to, and stays pending,
- *        even if the level goes back, until its port is read.  INT is low
- *        while a pending source is unmasked; reading the port clears it.
+ *        even if the level goes back, until its port is read (data sheet
+ *        8.4: going back before the read does not clear it).  INT is low
+ *        while a pending source is unmasked; reading the port clears it, and
+ *        a latched pin that went back before the read raises nothing more.
  *   RESET: low restores the power-on register values and the device does not
  *        answer while it is low.  The pin is sampled when the bus addresses
  *        the device, when its inputs change and when the MCU reads its GPIO
@@ -489,8 +491,12 @@ static mm_u8 dev_read(void *ctx, mm_u64 t)
     d->t_last = t;
     v = reg_get(d, d->ptr);
     if (d->ptr <= 0x01u) {
-        /* reading a port clears its interrupt and its latched changes */
-        d->in_reg[d->ptr] = v;
+        /* reading a port clears its interrupt and its latched changes; a
+         * latched pin that went back meanwhile is not a new change: the
+         * compare starts again from the level it is at now */
+        mm_u8 pend = (mm_u8)(d->lat_pend >> (8u * d->ptr));
+        mm_u8 now = (mm_u8)(input_now(d) >> (8u * d->ptr));
+        d->in_reg[d->ptr] = (mm_u8)((v & ~pend) | (now & pend));
         d->lat_pend = (mm_u16)(d->lat_pend & ~(0xffu << (8u * d->ptr)));
     }
     if (d->n_data == 0u) d->xfer_reg = d->ptr;
@@ -521,7 +527,35 @@ static void dev_pads(void *ctx, mm_u64 *high, mm_u64 *low)
     }
 }
 
-static const struct mm_rp2350_i2c_dev_ops k_dev_ops = {dev_start, dev_write, dev_read, 0, dev_stop, dev_pads};
+static mm_bool set_inputs(struct pcal6416 *d, mm_u16 mask, mm_u16 level);
+
+/* `ext <value16>`: every port pin; `p<port>_<bit> 0|1`: one pin */
+static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err, size_t err_len)
+{
+    struct pcal6416 *d = (struct pcal6416 *)ctx;
+    char *end = 0;
+    unsigned long v = strtoul(value, &end, 0);
+    unsigned port, bit;
+    if (end == value || *end != '\0') {
+        snprintf(err, err_len, "%s: value must be a number", d->name);
+        return MM_FALSE;
+    }
+    if (strcmp(name, "ext") == 0) {
+        if (v > 0xffffu) {
+            snprintf(err, err_len, "%s: ext is 16 bits", d->name);
+            return MM_FALSE;
+        }
+        return set_inputs(d, 0xffffu, (mm_u16)v);
+    }
+    if (sscanf(name, "p%u_%u", &port, &bit) == 2 && port < 2u && bit < 8u && v <= 1u) {
+        mm_u16 m = (mm_u16)(1u << (8u * port + bit));
+        return set_inputs(d, m, v ? m : 0u);
+    }
+    snprintf(err, err_len, "%s: inputs are `ext <0..0xffff>` and `p<0|1>_<0..7> <0|1>`", d->name);
+    return MM_FALSE;
+}
+
+static const struct mm_rp2350_i2c_dev_ops k_dev_ops = {dev_start, dev_write, dev_read, 0, dev_stop, dev_pads, dev_set};
 
 void mm_rp2350_pcal6416_attach(void)
 {
@@ -534,24 +568,28 @@ void mm_rp2350_pcal6416_attach(void)
     }
 }
 
+static mm_bool set_inputs(struct pcal6416 *d, mm_u16 mask, mm_u16 level)
+{
+    mm_u16 ext = (mm_u16)((d->ext & ~mask) | (level & mask));
+    mm_u64 t;
+    if (ext == d->ext) return MM_TRUE;
+    t = mm_rp2350_now_cycles();
+    logf_head(d, t, "EXT");
+    fprintf(d->log, " pins 0x%04x -> 0x%04x\n", (unsigned)d->ext, (unsigned)ext);
+    d->ext = ext;
+    d->n_ext++;
+    sample_inputs(d, t);
+    fflush(d->log);
+    return MM_TRUE;
+}
+
 mm_bool mm_rp2350_pcal6416_set_inputs(mm_u32 bus, mm_u8 addr7, mm_u16 mask, mm_u16 level)
 {
     mm_u32 i;
     for (i = 0; i < N_PCAL; ++i) {
         struct pcal6416 *d = &g_dev[i];
-        mm_u16 ext;
-        mm_u64 t;
         if (d->enabled <= 0 || d->bus != bus || d->addr != addr7) continue;
-        ext = (mm_u16)((d->ext & ~mask) | (level & mask));
-        if (ext == d->ext) return MM_TRUE;
-        t = mm_rp2350_now_cycles();
-        logf_head(d, t, "EXT");
-        fprintf(d->log, " pins 0x%04x -> 0x%04x\n", (unsigned)d->ext, (unsigned)ext);
-        d->ext = ext;
-        d->n_ext++;
-        sample_inputs(d, t);
-        fflush(d->log);
-        return MM_TRUE;
+        return set_inputs(d, mask, level);
     }
     return MM_FALSE;
 }

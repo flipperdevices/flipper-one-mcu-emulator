@@ -105,6 +105,17 @@ sectors 4N..4N+3 of that bank) and `SECWM1`, `SECWM2`.
 
 Every byte the firmware sends is kept until read, up to 1 MiB.
 
+## Device models
+
+Targets add commands for their device models. The RP2350 profile
+(`cpu/rp2350/rp2350_monitor.c`) has:
+
+| Command | Effect |
+|---|---|
+| `dev list` | one line per I2C device model: `<bus> <addr> <name>` (bus `i2c0`, `i2c1` or `pio`) |
+| `dev <bus> <addr> set <name> <value>` | set a physical input of the model at that point of virtual time; a PCAL6416A takes `ext <0..0xffff>` (all port pins) or `p<0|1>_<0..7> 0|1` (one pin) |
+| `gpio <n> 0|1|z` | drive GPIOn from outside, or let it go (`z`) |
+
 ## A power-loss test
 
 ```text

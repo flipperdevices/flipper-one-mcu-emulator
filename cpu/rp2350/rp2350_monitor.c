@@ -1,0 +1,84 @@
+/* m33mu -- an ARMv8-M Emulator
+ *
+ * SPDX-License-Identifier: AGPL-3.0-or-later
+ *
+ * GDB monitor commands of the RP2350 device models (docs/gdb-monitor.md):
+ *
+ *   dev list                                 the I2C devices, one per line
+ *   dev <i2c0|i2c1|pio> <addr> set <name> <value>
+ *                                            set a physical input of a model
+ *   gpio <n> 0|1|z                           drive GPIOn from outside, or let
+ *                                            it go
+ *
+ * They run while the core is halted, so what they change takes effect at
+ * that point of virtual time.
+ */
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "m33mu/gdbstub.h"
+#include "rp2350/rp2350_i2c_dev.h"
+#include "rp2350/rp2350_mmio.h"
+
+static const char *const k_bus_names[MM_RP2350_I2C_BUSES] = {"i2c0", "i2c1", "pio"};
+
+static int cmd_dev(const char *args, char *out, size_t out_len)
+{
+    char bus_name[16], name[32], value[32], verb[8];
+    unsigned addr;
+    mm_u32 bus;
+    if (strcmp(args, "list") == 0) {
+        size_t pos = 0;
+        mm_u32 b, i;
+        for (b = 0; b < MM_RP2350_I2C_BUSES; ++b) {
+            mm_u8 a;
+            const char *n;
+            for (i = 0; mm_rp2350_i2c_dev_get(b, i, &a, &n); ++i) {
+                int w = snprintf(out + pos, out_len - pos, "%s 0x%02x %s\n", k_bus_names[b], (unsigned)a, n);
+                if (w < 0 || (size_t)w >= out_len - pos) return 1;
+                pos += (size_t)w;
+            }
+        }
+        return 1;
+    }
+    if (sscanf(args, "%15s %x %7s %31s %31s", bus_name, &addr, verb, name, value) != 5 ||
+        strcmp(verb, "set") != 0) {
+        snprintf(out, out_len, "dev list | dev <i2c0|i2c1|pio> <addr> set <name> <value>");
+        return -1;
+    }
+    if (!mm_rp2350_i2c_bus_by_name(bus_name, &bus)) {
+        snprintf(out, out_len, "dev: bus is i2c0, i2c1 or pio");
+        return -1;
+    }
+    if (addr > 0x7fu || !mm_rp2350_i2c_dev_set(bus, (mm_u8)addr, name, value, out, out_len)) {
+        if (addr > 0x7fu) snprintf(out, out_len, "dev: 7-bit address");
+        return -1;
+    }
+    out[0] = '\0';
+    return 1;
+}
+
+static int cmd_gpio(const char *args, char *out, size_t out_len)
+{
+    unsigned n;
+    char level[4];
+    if (sscanf(args, "%u %3s", &n, level) != 2 || n > 47u ||
+        (strcmp(level, "0") != 0 && strcmp(level, "1") != 0 && strcmp(level, "z") != 0)) {
+        snprintf(out, out_len, "gpio <0..47> 0|1|z");
+        return -1;
+    }
+    mm_rp2350_gpio_set_external(n, level[0] == 'z' ? -1 : (level[0] - '0'));
+    return 1;
+}
+
+static int rp2350_monitor(const char *cmd, char *out, size_t out_len)
+{
+    if (strncmp(cmd, "dev ", 4) == 0) return cmd_dev(cmd + 4, out, out_len);
+    if (strncmp(cmd, "gpio ", 5) == 0) return cmd_gpio(cmd + 5, out, out_len);
+    return 0;
+}
+
+void mm_rp2350_monitor_register(void)
+{
+    mm_gdb_set_monitor_hook(rp2350_monitor);
+}

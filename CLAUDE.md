@@ -125,9 +125,12 @@ with Emulator("FW/build/f2-release/flipperone-mcu-firmware.uf2",
   - A boot starts the Self Check app. `dev.cli("desktop get_run_app")` tells
     which app runs; `dev.cli("desktop stop_app")` returns to the desktop.
   - On the desktop `key4` opens Settings, `key2` Help, `power` the power menu.
-- **Buttons and touch** go in as RPC events, as on hardware. Pin-level input
-  is fixed for a whole run (`M33MU_PCAL6416_EXT`): it can hold a button for a
-  boot, not press one mid-run.
+- **Buttons and touch** go in as RPC events, as on hardware.
+- **Physical inputs of the models** change during a run, at a point of virtual
+  time: `emu.dev_set(bus, addr, name, value)` (an expander pin: a fault, an
+  interrupt line, a button at pin level) and `emu.gpio(n, 0|1|None)` (a pad of
+  the MCU). `emu.dev_list()` lists the models. Example: the charger interrupt
+  is P0_2 of the Main Expander, `emu.dev_set("pio", 0x20, "p0_2", 0)`.
 - **Screens.**
   - `screenshot()` returns the last frame the firmware sent to the display
     panel. It costs no firmware time, but the firmware sends a frame only when

@@ -1305,6 +1305,13 @@ static void harness_uart(struct mm_gdb_stub *stub, const char *args)
 }
 
 /* Returns MM_FALSE when `cmd` is not one of these commands. */
+static mm_gdb_monitor_hook_fn g_monitor_hook = 0;
+
+void mm_gdb_set_monitor_hook(mm_gdb_monitor_hook_fn fn)
+{
+    g_monitor_hook = fn;
+}
+
 static mm_bool gdb_monitor_harness(struct mm_gdb_stub *stub, struct mm_memmap *map, const char *cmd)
 {
     char line[128];
@@ -1371,6 +1378,17 @@ static mm_bool gdb_monitor_harness(struct mm_gdb_stub *stub, struct mm_memmap *m
             return MM_TRUE;
         }
         harness_reply(stub, 0);
+    } else if (g_monitor_hook != 0) {
+        char out[2048];
+        int rc;
+        out[0] = '\0';
+        rc = g_monitor_hook(cmd, out, sizeof(out));
+        if (rc == 0) return MM_FALSE;
+        if (rc < 0) {
+            harness_reply_error(stub, out);
+        } else {
+            harness_reply(stub, out[0] != '\0' ? out : 0);
+        }
     } else {
         return MM_FALSE;
     }

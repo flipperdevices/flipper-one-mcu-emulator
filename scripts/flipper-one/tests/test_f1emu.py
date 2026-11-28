@@ -45,7 +45,8 @@ class DeviceTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
-                           os.path.join(BUILD, "partition_table.uf2")).start()
+                           os.path.join(BUILD, "partition_table.uf2"),
+                           env={"M33MU_PCAL6416_MAIN_LOG": "main.log"}).start()
         cls.dev = Device(cls.emu)
         cls.dev.boot()
 
@@ -83,6 +84,27 @@ class DeviceTest(unittest.TestCase):
         # the desktop may be animated: not the same frame as before, but no
         # longer Settings
         self.assertNotEqual(self.dev.screenshot()[2], after, "back did not leave Settings")
+
+    def test_device_models_listed(self):
+        devs = self.emu.dev_list()
+        self.assertIn(("i2c0", 0x20, "Control"), devs)
+        self.assertIn(("pio", 0x20, "Main"), devs)
+
+    def test_main_expander_latches_a_short_pulse(self):
+        # the charger interrupt (P0_2) pulses low and back before the firmware
+        # runs: the latch keeps it, the firmware reads it once
+        mark = len(self.emu.log("main.log"))
+        self.emu.dev_set("pio", 0x20, "p0_2", 0)
+        self.emu.dev_set("pio", 0x20, "p0_2", 1)
+        self.emu.run(0.1)
+        reads = [l for l in self.emu.log("main.log")[mark:].splitlines() if " RD " in l and "INPUT" in l]
+        self.assertTrue(reads, "the firmware did not read the expander after its INT")
+        self.assertIn("val=0x00fb", reads[0])
+        self.assertIn("INT   released", self.emu.log("main.log")[mark:])
+
+    def test_gpio_drive(self):
+        self.emu.gpio(40, 1)
+        self.emu.gpio(40, None)
 
     def test_power_cycle(self):
         self.emu.power_cycle()
