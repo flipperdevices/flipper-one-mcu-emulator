@@ -124,6 +124,27 @@ class DeviceTest(unittest.TestCase):
         self.assertEqual(self.power_info()["BAT.level"], "42%")
         self.emu.dev_set("pio", 0x55, "soc", 80)
 
+    def test_power_consumption(self):
+        # 0x40 channel 1: 50 mOhm, the 81.92 mV range; 0x46 channel 2:
+        # 50 mOhm, the 20.48 mV range (a quarter of the calibration)
+        self.emu.dev_set("pio", 0x40, "ch1_vbus", 750)
+        self.emu.dev_set("pio", 0x40, "ch1_vshunt", 10000)
+        self.emu.dev_set("pio", 0x46, "ch2_vbus", 3300)
+        self.emu.dev_set("pio", 0x46, "ch2_vshunt", 5000)
+        self.emu.write(b"power consumption\r")
+        screen = lambda d: codec.clean(d).rsplit("INA4230 4", 1)  # noqa: E731
+        try:
+            out = self.emu.read_until(lambda d: len(screen(d)) == 2 and "Channel 3" in screen(d)[1], 5.0)
+        finally:
+            self.dev.sync()
+        text = codec.clean(out)
+        self.assertNotIn("Failed to initialize", text)
+        rows = {l.split(":", 1)[0].strip(): l for l in text.splitlines() if l.startswith("Channel ")}
+        self.assertRegex(rows["Channel 0 (VDD_0V75_S3        )"],
+                         r"Bus Voltage: 0\.749 V,\s+Shunt Voltage: 10\.000 mV,\s+Current: 0\.200 A")
+        self.assertRegex(rows["Channel 1 (VCCIO3V3/1V8_SD_S0 )"],
+                         r"Bus Voltage: 3\.299 V,\s+Shunt Voltage: 5\.000 mV,\s+Current: 0\.100 A,\s+Power: 0\.3\d\d W")
+
     def test_gpio_drive(self):
         self.emu.gpio(40, 1)
         self.emu.gpio(40, None)
