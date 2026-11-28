@@ -168,6 +168,10 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   0x40, 0x41, 0x43, 0x44, 0x46 for `power consumption` (per channel bus and
   shunt voltage: `emu.dev_set("pio", 0x40, "ch1_vshunt", 10000)` in uV,
   `"ch1_vbus"` in mV; all 0 until set).
+- **Control bus (I2C0):** the DRV2605L haptic driver at 0x5A with EN on
+  GPIO7: auto-calibration (at the first boot, the NVM is blank), effects
+  played by GO, logged to `M33MU_DRV2605L_LOG`; `emu.dev_set("i2c0", 0x5a,
+  "fail", 1)` makes calibration fail.
 - **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
   `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`.
 
@@ -176,7 +180,7 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 | Part | Effect on the firmware |
 |---|---|
 | USB-C PD (FUSB302) and USB mux (HD3SS3220) | PD and USB mux services report init errors |
-| touchpad (IQS7211E) and haptic driver (DRV2605L) | init errors; touch still works through RPC |
+| touchpad (IQS7211E) | init errors; touch still works through RPC |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
 | host CPU power, reset and interrupt pins | no Linux start/stop |

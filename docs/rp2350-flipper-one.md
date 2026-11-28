@@ -69,6 +69,7 @@ Device models:
 | `M33MU_BQ25798=1` | BQ25798 charger on the PIO bus, 0x6B, INT to P0_2 of the Main Expander (`_VBUS`, `_VBAT`, `_LOG`; inputs `vbus`, `vbat`, `load`, `tdie`) |
 | `M33MU_BQ28Z620=1` | BQ28Z620 fuel gauge on the PIO bus, 0x55 (`_SOC`, `_LOG`; inputs `soc`, `voltage`, `current`, `temp`, `fcc`, `cycles`, `soh`) |
 | `M33MU_INA4230=1` | INA4230 4-channel power monitors on the PIO bus, 0x40, 0x41, 0x43, 0x44, 0x46 (`_ADDRS`, `_BUS`, `_LOG`; inputs `ch<1..4>_vbus` mV, `ch<1..4>_vshunt` uV) |
+| `M33MU_DRV2605L=1` | DRV2605L haptic driver on I2C0, 0x5A, EN GPIO7 (`_BUS`, `_ADDR`, `_EN`, `_LOG`; inputs `fail`, `vdd`) |
 | `M33MU_PCAL6416_MAIN=1` | Main Expander, a PCAL6416A (PIO bus, 0x20, INT GPIO39, RESET GPIO38, EXT 0x007f; the same suffixes) |
 | `M33MU_JD9853=1` | TE output of the display panel (`_TE` GPIO, default 5; `_HZ`, default 60; `_TE_US`, default 1000 us high per frame) |
 | `M33MU_JD9853_FRAME=<file>` | write every frame sent to the panel to this file, a binary PGM (`_CS` GPIO, default 17; `_W`, `_H`, default 258x144) |

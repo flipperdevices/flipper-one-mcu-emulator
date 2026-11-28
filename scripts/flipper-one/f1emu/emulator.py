@@ -34,6 +34,7 @@ BOARD_MODELS = {
     "M33MU_BQ25798": "1",
     "M33MU_BQ28Z620": "1",
     "M33MU_INA4230": "1",
+    "M33MU_DRV2605L": "1",
 }
 
 

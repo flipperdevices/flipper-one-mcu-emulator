@@ -46,7 +46,7 @@ class DeviceTest(unittest.TestCase):
     def setUpClass(cls):
         cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
                            os.path.join(BUILD, "partition_table.uf2"),
-                           env={"M33MU_PCAL6416_MAIN_LOG": "main.log"}).start()
+                           env={"M33MU_PCAL6416_MAIN_LOG": "main.log", "M33MU_DRV2605L_LOG": "haptic.log"}).start()
         cls.dev = Device(cls.emu)
         cls.dev.boot()
 
@@ -64,6 +64,8 @@ class DeviceTest(unittest.TestCase):
         self.assertIn("INA219 device ready", log)
         self.assertIn("Detected BQ25798", log)
         self.assertIn("BQ28Z620 device ready", log)
+        # no calibration in a blank NVM: the haptic service runs one at boot
+        self.assertIn("Haptic auto-calibration successful", log)
 
     def test_panel_frame_matches_rpc(self):
         self.emu.run(0.1)
@@ -144,6 +146,18 @@ class DeviceTest(unittest.TestCase):
                          r"Bus Voltage: 0\.749 V,\s+Shunt Voltage: 10\.000 mV,\s+Current: 0\.200 A")
         self.assertRegex(rows["Channel 1 (VCCIO3V3/1V8_SD_S0 )"],
                          r"Bus Voltage: 3\.299 V,\s+Shunt Voltage: 5\.000 mV,\s+Current: 0\.100 A,\s+Power: 0\.3\d\d W")
+
+    def test_haptic_effect(self):
+        mark = len(self.emu.log("haptic.log"))
+        self.assertIn("RET: 0", self.dev.cli("hmi_test haptic 1 100"))
+        self.assertIn("PLAY  effect=1 ", self.emu.log("haptic.log")[mark:])
+
+    def test_haptic_calibration_fails(self):
+        self.emu.dev_set("i2c0", 0x5a, "fail", 1)
+        try:
+            self.assertIn("Haptic calibration failed", self.dev.cli("hmi_test haptic 255"))
+        finally:
+            self.emu.dev_set("i2c0", 0x5a, "fail", 0)
 
     def test_gpio_drive(self):
         self.emu.gpio(40, 1)
