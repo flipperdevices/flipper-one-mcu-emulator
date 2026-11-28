@@ -64,6 +64,7 @@ Device models:
 | `M33MU_INA219=1` | INA219 on the PIO I2C pads (`_ADDR`, `_SDA`, `_SCL`, `_SHUNT_UV`, `_BUS_MV`, `_LOG`) |
 | `M33MU_INA219_EXTRA=0x40,...` | plain 16-bit register files at more addresses on the same pads |
 | `M33MU_PCAL6416=1` | PCAL6416A on a DW_apb_i2c bus (`_BUS`, `_ADDR`, `_EXT`, `_INT`, `_RESET`, `_LOG`) |
+| `M33MU_JD9853=1` | TE output of the display panel (`_TE` GPIO, default 5; `_HZ`, default 60; `_TE_US`, default 1000 us high per frame) |
 | `M33MU_I2C1_MASTER=<script>` | I2C1 in slave mode with a scripted master, see below |
 | `M33MU_I2C1_MASTER_LOG=<file>` | results of the script (default stdout) |
 | `M33MU_I2C1_MASTER_HZ`, `_STRETCH_MS`, `_GAP_US` | SCL rate (400000), longest clock stretch (100), bus free time (50 us) |
@@ -71,7 +72,19 @@ Device models:
 
 The defaults of each model and the registers it covers are listed at the top
 of its source file (`rp2350_ina219.c`, `rp2350_pcal6416.c`,
-`rp2350_i2c1_master.c`).
+`rp2350_i2c1_master.c`, `rp2350_jd9853.c`).
+
+Without `M33MU_JD9853` the firmware waits about a second for TE at boot, spinning
+on a thread yield, which costs some 20 s of wall time, and then runs without a
+display. With it the panel is found and frames go out: the firmware starts a
+frame on a TE rising edge (a GPIO interrupt) and sends it by DMA to the HSTX
+FIFO, which takes every word at once. Pixels are not decoded; screenshots come
+through the RPC screen stream.
+
+GPIO interrupts work as on the chip for core 0: `INTR` (input levels, edges
+latched in virtual time and cleared by writing 1), `PROC0_INTE`/`INTF`/`INTS`
+and the secure `IRQSUMMARY` raise `IO_IRQ_BANK0`. Edges of the device models'
+pins (PCAL6416A INT, TE) reach the firmware this way.
 
 Debugging: `M33MU_PL011_TRACE`, `M33MU_DMA_TRACE`, `M33MU_STUB_TRACE`,
 `M33MU_NVIC_TRACE`, `M33MU_PIO_DUMP`, `M33MU_PC_SAMPLE=<cycles>`, and the
@@ -134,4 +147,7 @@ for #263 and #284, a runner and a checker.
   Linux driver.
 - The INA219 and PCAL6416A models answer the registers the firmware uses;
   they are not models of the silicon.
+- GPIO interrupts: `INOVER`/`IRQOVER`, the non-secure line, core 1 and
+  dormant wake.
+- The display panel beyond its TE pin.
 - USB is not covered here; use the UART CLI.

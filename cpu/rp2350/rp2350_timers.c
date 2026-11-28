@@ -452,6 +452,7 @@ void mm_rp2350_timers_tick(mm_u64 cycles)
     mm_rp2350_pio_tick(cycles);
     mm_rp2350_pl011_tick(cycles);
     mm_rp2350_extra_tick(cycles);
+    mm_rp2350_gpio_irq_poll();
     if (cycles_per_us == 0u) cycles_per_us = 1u;
     g_cycle_accum += cycles;
     inc = g_cycle_accum / cycles_per_us;

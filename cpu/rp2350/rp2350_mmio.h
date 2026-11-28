@@ -68,6 +68,10 @@ void mm_rp2350_sio_pad_state(mm_u32 *out_lo, mm_u32 *out_hi, mm_u32 *oe_lo, mm_u
 void mm_rp2350_gpio_external(mm_u64 *level_out, mm_u64 *valid_out);
 /* Report changed pad drive/configuration to the mm_gpio listeners. */
 void mm_rp2350_gpio_publish(void);
+/* GPIO interrupts: sample the inputs, latch edges, pend IO_IRQ_BANK0 (call
+ * on every timer tick); and the level of that line for the NVIC. */
+void mm_rp2350_gpio_irq_poll(void);
+mm_bool mm_rp2350_gpio_irq_line(mm_u32 irq);
 mm_bool mm_rp2350_clock_peri_enabled(void);
 mm_bool mm_rp2350_active(void);
 void mm_rp2350_deactivate(void);

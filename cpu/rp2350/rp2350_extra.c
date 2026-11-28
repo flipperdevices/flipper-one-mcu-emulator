@@ -27,6 +27,7 @@
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
 #include "rp2350/rp2350_pcal6416.h"
+#include "rp2350/rp2350_jd9853.h"
 #include "rp2350/rp2350_i2c1_master.h"
 #include "rp2350/rp2350_timers.h"
 #include "m33mu/mmio.h"
@@ -650,8 +651,14 @@ void mm_rp2350_extra_set_nvic(struct mm_nvic *nvic)
 
 mm_u64 mm_rp2350_extra_next_event(void)
 {
-    if (!g_i2c_slv_on) return (mm_u64)-1;
-    return mm_rp2350_i2c1_master_next_event();
+    /* the next TE edge of the display model (M33MU_JD9853), so a sleeping
+     * core sees the pin change and its GPIO interrupt */
+    mm_u64 at = mm_rp2350_jd9853_next_event();
+    if (g_i2c_slv_on) {
+        mm_u64 m = mm_rp2350_i2c1_master_next_event();
+        if (m < at) at = m;
+    }
+    return at;
 }
 
 static void slv_update_irq(struct dw_i2c *c)

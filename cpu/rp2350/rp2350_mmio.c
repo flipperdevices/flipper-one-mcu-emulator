@@ -10,6 +10,7 @@
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
 #include "rp2350/rp2350_pcal6416.h"
+#include "rp2350/rp2350_jd9853.h"
 #include "rp2350/rp2350_dma.h"
 #include "rp2350/rp2350_pio.h"
 #include "rp2350/rp2350_usb.h"
@@ -1500,6 +1501,14 @@ static void sio_sync_inputs(void)
         sio.in_lo = (sio.in_lo | ((mm_u32)high & ~sio.oe_lo & ~oe_lo)) & ~(mm_u32)low;
         sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~sio.oe_hi & ~oe_hi)) & ~(mm_u32)(low >> 32);
     }
+    /* TE output of the display panel (M33MU_JD9853=1) */
+    if (mm_rp2350_jd9853_enabled()) {
+        mm_u64 high = 0u;
+        mm_u64 low = 0u;
+        mm_rp2350_jd9853_pads(&high, &low);
+        sio.in_lo = (sio.in_lo | ((mm_u32)high & ~sio.oe_lo & ~oe_lo)) & ~((mm_u32)low & ~sio.oe_lo & ~oe_lo);
+        sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~sio.oe_hi & ~oe_hi)) & ~((mm_u32)(low >> 32) & ~sio.oe_hi & ~oe_hi);
+    }
     if (g_ext_valid != 0u) {
         /* an external circuit beats the pull */
         driven = rp2350_gpio_driven(0);
@@ -2057,6 +2066,149 @@ static mm_bool trng_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32
     return MM_TRUE;
 }
 
+/* IO_BANK0 interrupts (RP2350 datasheet, IO_BANK0 INTR0..5, PROCn_INTE/INTF/
+ * INTS, IRQSUMMARY).  Each GPIO has four bits in INTR: LEVEL_LOW, LEVEL_HIGH
+ * (the input now), EDGE_LOW, EDGE_HIGH (latched, cleared by writing 1).
+ * PROC0_INTS = (INTR | PROC0_INTF) & PROC0_INTE drives IO_IRQ_BANK0 (NVIC 21,
+ * level sensitive) of core 0; the secure IRQSUMMARY of core 0 has a bit per
+ * GPIO with any PROC0_INTS bit.  Inputs are sampled on every timer tick, so an
+ * edge is latched in virtual time, not between two instructions.  Not
+ * modelled: GPIOn_CTRL.INOVER/IRQOVER, the non-secure line and summaries
+ * (IO_IRQ_BANK0_NS), core 1 and dormant wake (their INTE/INTF are stored,
+ * their INTS read 0). */
+#define IO_BANK0_IRQSUMMARY 0x200u
+#define IO_BANK0_INTR0      0x230u
+#define IO_BANK0_P0_INTE0   0x248u
+#define IO_BANK0_P0_INTF0   0x260u
+#define IO_BANK0_P0_INTS0   0x278u
+#define IO_BANK0_IRQ_END    0x320u
+#define IO_IRQ_BANK0        21u
+#define GPIO_MASK48         0x0000ffffffffffffull
+
+static mm_u64 g_irq_level;  /* inputs at the last sample */
+static mm_u64 g_irq_edge_lo;
+static mm_u64 g_irq_edge_hi;
+static mm_bool g_irq_sampled;
+
+static mm_u64 gpio_input_levels(void)
+{
+    sio_sync_inputs();
+    return ((mm_u64)sio.in_lo | ((mm_u64)sio.in_hi << 32)) & GPIO_MASK48;
+}
+
+/* INTR word w: four bits per GPIO 8w..8w+7 */
+static mm_u32 gpio_intr_word(mm_u32 w)
+{
+    mm_u32 v = 0u;
+    mm_u32 i;
+    for (i = 0; i < 8u; ++i) {
+        mm_u32 n = w * 8u + i;
+        mm_u64 bit = 1ull << n;
+        mm_u32 bits;
+        if (n >= RP2350_GPIO_COUNT) break;
+        bits = (g_irq_level & bit) != 0u ? 0x2u : 0x1u;
+        if ((g_irq_edge_lo & bit) != 0u) bits |= 0x4u;
+        if ((g_irq_edge_hi & bit) != 0u) bits |= 0x8u;
+        v |= bits << (4u * i);
+    }
+    return v;
+}
+
+static mm_u32 gpio_ints0_word(mm_u32 w)
+{
+    return (gpio_intr_word(w) | io_bank0.regs[(IO_BANK0_P0_INTF0 + 4u * w) / 4u]) &
+           io_bank0.regs[(IO_BANK0_P0_INTE0 + 4u * w) / 4u];
+}
+
+static mm_bool gpio_irq_line_now(void)
+{
+    mm_u32 w;
+    if (mm_rp2350_reset_asserted(RP2350_RESET_IO_BANK0)) return MM_FALSE;
+    for (w = 0; w < 6u; ++w) {
+        if (gpio_ints0_word(w) != 0u) return MM_TRUE;
+    }
+    return MM_FALSE;
+}
+
+mm_bool mm_rp2350_gpio_irq_line(mm_u32 irq)
+{
+    if (irq != IO_IRQ_BANK0) return MM_FALSE;
+    return gpio_irq_line_now();
+}
+
+static void gpio_irq_sample(void)
+{
+    mm_u64 cur = gpio_input_levels();
+    mm_u64 rises = mm_rp2350_jd9853_take_rises();
+    if (!g_irq_sampled) {
+        g_irq_level = cur;
+        g_irq_sampled = MM_TRUE;
+    }
+    g_irq_edge_hi |= cur & ~g_irq_level;
+    g_irq_edge_lo |= g_irq_level & ~cur;
+    if (rises != 0u) {
+        /* a TE pulse that started (and maybe ended) since the last sample */
+        int pin = mm_rp2350_jd9853_te_pin();
+        if (pin >= 0) {
+            mm_u64 bit = 1ull << pin;
+            g_irq_edge_hi |= bit;
+            if (rises > 1u || (cur & bit) == 0u) g_irq_edge_lo |= bit;
+        }
+    }
+    g_irq_level = cur;
+}
+
+void mm_rp2350_gpio_irq_poll(void)
+{
+    struct mm_nvic *nvic = rp2350_mc.nvic[0];
+    mm_u32 word = IO_IRQ_BANK0 / 32u;
+    mm_u32 mask = 1u << (IO_IRQ_BANK0 % 32u);
+    gpio_irq_sample();
+    if (nvic == 0 || !gpio_irq_line_now()) return;
+    if ((nvic->active_mask[word] & mask) != 0u) return;  /* re-sampled on exception return */
+    if ((nvic->pending_mask[word] & mask) != 0u) return;
+    mm_nvic_set_pending(nvic, IO_IRQ_BANK0, MM_TRUE);
+}
+
+static mm_u32 gpio_irq_read(mm_u32 off)
+{
+    gpio_irq_sample();
+    if (off == IO_BANK0_IRQSUMMARY || off == IO_BANK0_IRQSUMMARY + 4u) {
+        /* IRQSUMMARY_PROC0_SECURE0/1: a bit per GPIO with any INTS bit */
+        mm_u32 v = 0u;
+        mm_u32 base = (off - IO_BANK0_IRQSUMMARY) * 8u; /* GPIO 0 or 32 */
+        mm_u32 i;
+        for (i = 0; i < 32u && base + i < RP2350_GPIO_COUNT; ++i) {
+            mm_u32 n = base + i;
+            if (((gpio_ints0_word(n / 8u) >> (4u * (n % 8u))) & 0xfu) != 0u) v |= 1u << i;
+        }
+        return v;
+    }
+    if (off >= IO_BANK0_INTR0 && off < IO_BANK0_P0_INTE0) return gpio_intr_word((off - IO_BANK0_INTR0) / 4u);
+    if (off >= IO_BANK0_P0_INTS0 && off < IO_BANK0_P0_INTS0 + 24u) return gpio_ints0_word((off - IO_BANK0_P0_INTS0) / 4u);
+    if (off >= IO_BANK0_P0_INTE0 && off < IO_BANK0_P0_INTS0) return io_bank0.regs[off / 4u]; /* INTE, INTF */
+    if ((off >= 0x290u && off < 0x2c0u) || (off >= 0x2d8u && off < 0x308u)) {
+        return io_bank0.regs[off / 4u]; /* PROC1 / DORMANT_WAKE INTE, INTF */
+    }
+    return 0u; /* other summaries, PROC1/DORMANT_WAKE INTS */
+}
+
+static mm_bool gpio_bank_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
+{
+    mm_u32 alias;
+    mm_u32 base_off;
+    if (opaque != &io_bank0 || value_out == 0 || size_bytes == 0u || size_bytes > 4u) {
+        return bank_read(opaque, offset, size_bytes, value_out);
+    }
+    if ((offset + size_bytes) > MMIO_ALIAS_SIZE) return MM_FALSE;
+    base_off = alias_base_offset(offset, &alias);
+    if (base_off < IO_BANK0_IRQSUMMARY || base_off >= IO_BANK0_IRQ_END) {
+        return bank_read(opaque, offset, size_bytes, value_out);
+    }
+    *value_out = read_slice(gpio_irq_read(base_off & ~3u), base_off & 3u, size_bytes);
+    return MM_TRUE;
+}
+
 static mm_bool bank_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
     struct bank_regs *b = (struct bank_regs *)opaque;
@@ -2123,7 +2275,28 @@ static mm_bool sio_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
 /* IO_BANK0 / PADS_BANK0: function select and pad changes move pad drive. */
 static mm_bool gpio_bank_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
 {
-    mm_bool ok = bank_write(opaque, offset, size_bytes, value);
+    mm_bool ok;
+    if (opaque == &io_bank0 && size_bytes != 0u && size_bytes <= 4u &&
+        (offset + size_bytes) <= MMIO_ALIAS_SIZE) {
+        mm_u32 alias;
+        mm_u32 base_off = alias_base_offset(offset, &alias);
+        if (base_off >= IO_BANK0_INTR0 && base_off < IO_BANK0_P0_INTE0) {
+            /* INTRn: write 1 to clear an edge bit (also through the SET alias) */
+            mm_u32 w = (base_off - IO_BANK0_INTR0) / 4u;
+            mm_u32 clr = alias_value(base_off & 3u, size_bytes, value);
+            mm_u32 i;
+            if (alias == 1u || alias == 3u) return MM_TRUE;
+            gpio_irq_sample();
+            for (i = 0; i < 8u; ++i) {
+                mm_u64 bit = 1ull << (w * 8u + i);
+                if ((clr >> (4u * i)) & 0x4u) g_irq_edge_lo &= ~bit;
+                if ((clr >> (4u * i)) & 0x8u) g_irq_edge_hi &= ~bit;
+            }
+            return MM_TRUE;
+        }
+        if (base_off >= IO_BANK0_IRQSUMMARY && base_off < IO_BANK0_INTR0) return MM_TRUE; /* read-only */
+    }
+    ok = bank_write(opaque, offset, size_bytes, value);
     if (ok) mm_rp2350_gpio_publish();
     return ok;
 }
@@ -2738,7 +2911,7 @@ mm_bool mm_rp2350_register_mmio(struct mmio_bus *bus)
     reg.size = MMIO_ALIAS_SIZE;
     reg.base = IO_BANK0_BASE;
     reg.opaque = &io_bank0;
-    reg.read = bank_read;
+    reg.read = gpio_bank_read;
     reg.write = gpio_bank_write;
     if (!mmio_bus_register_region(bus, &reg)) return MM_FALSE;
 
@@ -2925,6 +3098,10 @@ void mm_rp2350_mmio_reset(void)
     g_ext_level = 0u;
     g_ext_valid = 0u;
     g_pub_valid = MM_FALSE;
+    g_irq_level = 0u;
+    g_irq_edge_lo = 0u;
+    g_irq_edge_hi = 0u;
+    g_irq_sampled = MM_FALSE;
     memset(&xosc, 0, sizeof(xosc));
     memset(&pll_sys, 0, sizeof(pll_sys));
     memset(&pll_usb, 0, sizeof(pll_usb));

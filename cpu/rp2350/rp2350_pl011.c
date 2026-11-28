@@ -541,6 +541,7 @@ static mm_bool rp2350_irq_level(mm_u32 irq)
     if (irq == UART0_IRQ) return (g_uart[0].ris & g_uart[0].imsc) != 0u ? MM_TRUE : MM_FALSE;
     if (irq == UART1_IRQ) return (g_uart[1].ris & g_uart[1].imsc) != 0u ? MM_TRUE : MM_FALSE;
     if (mm_rp2350_extra_i2c_line(irq)) return MM_TRUE; /* I2C1 slave model, off by default */
+    if (mm_rp2350_gpio_irq_line(irq)) return MM_TRUE;
     return mm_rp2350_dma_line(irq);
 }
 
