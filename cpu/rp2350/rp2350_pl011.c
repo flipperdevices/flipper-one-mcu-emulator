@@ -328,7 +328,11 @@ static void service(struct pl011 *u)
     tx_start_next(u);
     /* RX: sample the host once per character time */
     if ((u->cr & (CR_UARTEN | CR_RXE)) == (CR_UARTEN | CR_RXE)) {
-        if (g_now >= u->rx_next_at) {
+        if (g_now >= u->rx_next_at && u->rx_count >= fifo_depth(u)) {
+            /* FIFO full: the host's bytes wait on the host side, as a long
+             * step (a sleeping core) would otherwise overrun it in one go */
+            u->rx_next_at = g_now + char_cycles(u);
+        } else if (g_now >= u->rx_next_at) {
             mm_u64 cc = char_cycles(u);
             if (!mm_uart_io_has_rx(&u->io)) {
                 (void)mm_uart_io_poll(&u->io);
@@ -384,10 +388,12 @@ mm_u64 mm_rp2350_pl011_next_event(void)
         struct pl011 *u = &g_uart[i];
         if (!u->io_open || !clock_on(u)) continue;
         if (u->tx_shifting && u->tx_done_at < next) next = u->tx_done_at;
-        if (u->tx_count != 0u && g_now < next) next = g_now;
+        /* queued bytes start only while TX is enabled */
+        if (u->tx_count != 0u && !u->tx_shifting &&
+            (u->cr & (CR_UARTEN | CR_TXE)) == (CR_UARTEN | CR_TXE) && g_now < next) next = g_now;
         if ((u->cr & (CR_UARTEN | CR_RXE)) == (CR_UARTEN | CR_RXE)) {
             if (!mm_uart_io_has_rx(&u->io)) (void)mm_uart_io_poll(&u->io);
-            if (mm_uart_io_has_rx(&u->io) && u->rx_next_at < next) next = u->rx_next_at;
+            if (mm_uart_io_has_rx(&u->io) && u->rx_count < fifo_depth(u) && u->rx_next_at < next) next = u->rx_next_at;
             if (u->rx_count != 0u && (u->ris & INT_RT) == 0u) {
                 mm_u64 rt = u->rx_last_at + 32u * bit_cycles(u);
                 if (rt < next) next = rt;

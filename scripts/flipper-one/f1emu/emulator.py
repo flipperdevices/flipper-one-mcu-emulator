@@ -93,8 +93,12 @@ class Emulator:
             elf_path = elf_path or os.path.splitext(image)[0] + ".elf"
             if os.path.exists(elf_path):
                 funcs = elf.functions(elf_path, IDLE_FUNCTIONS)
-                if funcs:
+                # only when the ELF is the image's: a stale one would mark
+                # other code as the idle loop
+                if funcs and all(elf.read(elf_path, a, n) == elf.uf2_read(image, a, n) for a, n in funcs.values()):
                     self.env["M33MU_IDLE_PC"] = ",".join(f"0x{a:x}-0x{a + n:x}" for a, n in funcs.values())
+                elif funcs:
+                    print(f"f1emu: {elf_path} does not match {image}; idle skip off", file=sys.stderr)
         self.env.update(env or {})
         if self.env.get("M33MU_JD9853", "0") not in ("", "0"):
             # frames the firmware sends to the panel, see panel_frame()
