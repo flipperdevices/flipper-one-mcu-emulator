@@ -1,0 +1,207 @@
+# Instructions for AI agents: running the Flipper One MCU firmware in this emulator
+
+You were given two directories:
+
+- `EMU`: this repository, m33mu with the RP2350 models of the Flipper One;
+- `FW`: a checkout of flipperone-mcu-firmware.
+
+They are independent. Nothing here may be added to the firmware repository, and
+the firmware is never changed to suit the emulator: when the emulator cannot do
+something the firmware does, the emulator or its tools get fixed.
+
+The firmware's own agent tools (`FW/scripts/agent_tools`, f1.py) drive real
+hardware over a serial port and a debug probe. They do not work with the
+emulator; use `f1emu`, described below.
+
+## 1. Build the emulator
+
+m33mu builds on Linux only. On macOS it does not compile (it needs Linux
+headers), so build and run it in a Linux container. Any docker works (Docker
+Desktop, OrbStack, colima, ...); check that `docker info` answers. Some
+installs leave `docker` off `PATH`: look in the tool's own bin directory (for
+OrbStack `~/.orbstack/bin`).
+
+The tools look for the binary at `EMU/build-linux/m33mu`, then
+`EMU/build/m33mu` (the `M33MU` variable overrides). Build into `build-linux`:
+
+```sh
+# Linux host
+cmake -S EMU -B EMU/build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
+      -DM33MU_BUILD_TESTS=OFF -DM33MU_ENABLE_WASM=OFF -DM33MU_ENABLE_RUST_PLUGINS=OFF
+ninja -C EMU/build-linux m33mu
+
+# macOS, or any host, in a container (the same image f1emu runs it in)
+docker run --rm -v "EMU":/emu -w /emu ubuntu:24.04 bash -c '
+  apt-get update -qq && apt-get install -y -qq cmake ninja-build gcc g++ pkg-config >/dev/null &&
+  cmake -S . -B build-linux -G Ninja -DCMAKE_BUILD_TYPE=Release \
+        -DM33MU_BUILD_TESTS=OFF -DM33MU_ENABLE_WASM=OFF -DM33MU_ENABLE_RUST_PLUGINS=OFF >/dev/null &&
+  ninja -C build-linux m33mu'
+```
+
+Warnings about missing libcapstone, libtpms, libwolfssl, libelf or libdw are
+expected. After a change in `EMU`, rerun the `ninja` step.
+
+## 2. Build the firmware
+
+From `FW`, as its README says:
+
+```sh
+source scripts/toolchain/fbtenv.sh   # once per shell; downloads the toolchain the first time
+cmake --preset f2-release
+cmake --build --preset f2-release
+```
+
+The build directory `FW/build/f2-release` then has `flipperone-mcu-firmware.uf2`
+and `partition_table.uf2`; that directory is what the tools below take as
+`--build`.
+
+## 3. Drive the firmware: f1emu
+
+`EMU/scripts/flipper-one/f1emu.py` (standard library Python 3, no packages)
+boots an image and runs steps on it in the order given, all in one emulator:
+
+```sh
+EMU/scripts/flipper-one/f1emu.py --build FW/build/f2-release \
+    --cli device_info --cli "desktop stop_app" --press key4 --shot settings.png --press back --cli uptime
+```
+
+| Step | Does |
+|---|---|
+| `--cli LINE` | run a CLI command, print its output |
+| `--press BTN...` | click buttons: ok back up down left right key1 key2 key4 key5 power sw ptt |
+| `--shot PNG` | save the screen (258x144, enlarged `--scale` times, default 3) |
+| `--run SECONDS` | let the firmware run that much virtual time |
+| `--power-cycle` | power off and on (flash and OTP stay), then wait for the CLI |
+
+Other options:
+- `--keep` keeps the work dir and prints it; it has `rtt.log` (the firmware
+  log) and `m33mu.log` (the emulator's);
+- `-e NAME=VALUE` sets any emulator variable;
+- `--no-models` boots without the board device models;
+- `--otp FILE` starts from an OTP image instead of a blank one;
+- `--docker` forces the container; it is the default on macOS.
+
+The exit status is 1, with a one-line reason, on failure.
+
+For tests and anything longer, use the Python API in
+`EMU/scripts/flipper-one/f1emu/`:
+
+```python
+import sys; sys.path.insert(0, "EMU/scripts/flipper-one")
+from f1emu import Emulator, Device, write_png
+
+with Emulator("FW/build/f2-release/flipperone-mcu-firmware.uf2",
+              "FW/build/f2-release/partition_table.uf2") as emu:
+    dev = Device(emu)
+    dev.boot()                          # CLI prompt, then 1 s more for the UI
+    print(dev.cli("uptime"))
+    dev.cli("desktop stop_app")         # a boot starts the Self Check app
+    dev.press("key4")                   # RPC button events: Settings
+    w, h, pixels = dev.screenshot()     # last frame sent to the display
+    write_png("screen.png", w, h, pixels, 3)
+    emu.run(2.0)                        # two seconds of virtual time
+    emu.power_cycle(); dev.boot()
+```
+
+- **`Emulator`**: `run(s)`, `now()`, `power_cycle()`, `log()`, `panel_frame()`,
+  and the raw UART1 `write`/`read`/`read_until`/`read_until_quiet`.
+- **`Device`**: `boot`, `cli(line, timeout, answer)`, `press(*buttons, hold,
+  repeats)`, `screenshot()`, `screenshot_rpc()`, and `rpc()`, a session with
+  `click`, `button` and `touch`.
+- **Tests:** `EMU/scripts/flipper-one/tests/test_f1emu.py` is an example and the
+  smoke test of the tools:
+
+  ```sh
+  F1EMU_BUILD=FW/build/f2-release python3 -m unittest discover -s EMU/scripts/flipper-one/tests -v
+  ```
+
+## 4. Rules
+
+- **Time is virtual.** Every timeout and duration in f1emu is emulated time.
+  The firmware runs only while f1emu waits, so a test gives the same result on
+  a fast and a slow host. Do not add wall-clock sleeps; use `emu.run()`.
+- **Boot.** The CLI prompt comes before the display and the desktop are up, so
+  `boot()` runs one more second; a button pressed before that is lost.
+  - A boot starts the Self Check app. `dev.cli("desktop get_run_app")` tells
+    which app runs; `dev.cli("desktop stop_app")` returns to the desktop.
+  - On the desktop `key4` opens Settings, `key2` Help, `power` the power menu.
+- **Buttons and touch** go in as RPC events, as on hardware. Pin-level input
+  is fixed for a whole run (`M33MU_PCAL6416_EXT`): it can hold a button for a
+  boot, not press one mid-run.
+- **Screens.**
+  - `screenshot()` returns the last frame the firmware sent to the display
+    panel. It costs no firmware time, but the firmware sends a frame only when
+    the screen changes, so read it after the action, not before.
+  - `screenshot_rpc()` asks the firmware's RPC screen stream. It is slower and
+    makes the firmware redraw, but works without the display model.
+  - Both give the same bytes.
+- **Speed.**
+  - Without `idle_skip=False`, the core sleeps where the firmware only waits
+    for an interrupt, so most steps run at about real time or faster.
+  - Code that keeps the CPU busy (UI rendering) runs several times slower
+    than the chip.
+  - Prefer fewer, larger `run()` slices to many small ones.
+- **One emulator per process.** Each `Emulator` has its own work dir, OTP file
+  and port, so tests can run side by side. A boot takes about a second; reuse
+  one emulator per test class and `power_cycle()` between cases when you need
+  a clean state.
+
+## 5. What is and is not modelled
+
+Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
+
+**Modelled:**
+- **RP2350 core peripherals:** UART, DMA, timers, GPIO with interrupts, PIO,
+  OTP, SHA-256, flash with the partition table, watchdog.
+- **Display:** the TE output and frame capture of the JD9853 display.
+- **Control Expander:** a PCAL6416A on I2C0, with its INT line.
+- **Main bus (PIO I2C):** an INA219 at 0x45, and a plain register file for the
+  Main Expander at 0x20.
+- **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
+  `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`.
+
+**Not modelled:**
+
+| Part | Effect on the firmware |
+|---|---|
+| battery gauge (BQ28Z620) and charger (BQ2579X) | power service reports init errors; no charge data |
+| USB-C PD (FUSB302) and USB mux (HD3SS3220) | PD and USB mux services report init errors |
+| touchpad (IQS7211E) and haptic driver (DRV2605L) | init errors; touch still works through RPC |
+| Main Expander as a device | its inputs read 0, no INT |
+| display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
+| host CPU power, reset and interrupt pins | no Linux start/stop |
+| USB device (the USB CLI) | use the UART CLI |
+| headphones detect, ADC values, backlight, LEDs | pins only |
+| dormant and deep sleep power states | not tried |
+
+Init errors for these parts in `rtt.log` are expected; they are not findings.
+
+## 6. When something goes wrong
+
+1. Run with `--keep` and read:
+   - `rtt.log`: the firmware log, including crash dumps;
+   - `m33mu.log`: emulator messages, the timeout or fault register dump and
+     model statistics.
+2. Debug with gdb. The emulator runs under `--gdb --no-realtime`, and
+   `EMU/docs/gdb-monitor.md` lists the monitor commands the tools use. To debug
+   by hand, start m33mu with `--gdb --port N` and connect
+   `arm-none-eabi-gdb FW/build/f2-release/flipperone-mcu-firmware.elf` (the
+   firmware toolchain has it). Breakpoints in code the firmware runs from RAM
+   have not been checked to behave.
+3. Profile with `perf record` on the m33mu process. It works in a container
+   started with `--privileged` and Ubuntu's `linux-tools-generic`.
+
+## 7. Changing the emulator
+
+1. Before the change, run the same checks on the current build and keep the
+   results to compare against.
+2. Rebuild (section 1) and run:
+   - the f1emu tests (section 3);
+   - for anything that touches timing, interrupts, the UART, I2C or PIO, also
+     the I2C1 suite:
+     `EMU/scripts/flipper-one/run-suite.sh FW/build/f2-release/flipperone-mcu-firmware.uf2 FW/build/f2-release/partition_table.uf2`.
+3. The suite's mismatch counts depend on the firmware version, not on the
+   emulator alone: compare them with the run from step 1, not with a fixed
+   number.
+4. Document new variables in `docs/rp2350-flipper-one.md`, and f1emu changes
+   in `scripts/flipper-one/README.md`.
