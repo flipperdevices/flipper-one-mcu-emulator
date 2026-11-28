@@ -55,19 +55,23 @@ sent to the panel (`M33MU_JD9853_FRAME`): no firmware time, no transfer.
 sets `M33MU_IDLE_SLEEP`, so the core sleeps instead of spinning on a fixed
 point, the idle task between ticks; `idle_skip=False` turns that off.
 
-Speed, measured on dev `ecad3c0` on an Apple Silicon Mac in OrbStack, wall
-time per step:
+Speed, measured on dev `ecad3c0` on an Apple Silicon Mac in OrbStack: wall
+time per step, and in brackets virtual time over wall time (above 1 is faster
+than the chip):
 
 | Step | idle sleep off | on |
 |---|---|---|
-| boot to the prompt and one second more | 2.3 s | 1.6 s |
-| CLI command | 0.2 to 0.4 s | 0.1 s |
-| a button and the redraw | 4.1 s | 0.2 to 0.5 s |
+| boot to the prompt and one second more | 0.9 s (1.2x) | 0.6 s (1.7x) |
+| CLI command | 0.1 s | 0.06 s |
+| a button and the redraw | 1.3 s (0.16x) | 0.1 s (2x) |
 | screenshot (panel frame) | 0 | 0 |
-| screenshot over RPC | 8.4 s | 1.3 s |
-| three idle seconds | 0.3 s | 0.1 s |
+| screenshot over RPC | 2.8 s (0.14x) | 0.4 s (0.9x) |
+| three idle seconds | 0.1 s | 0.05 s |
 
-The test suite takes about 7 s.
+With idle sleep off, the column is the speed of executing code: busy firmware
+runs about 6 times slower than the chip. With it on, as `Emulator` runs by
+default, the core only executes what the chip would spend cycles on, and a
+test runs at or above real time. The test suite takes about 3 s.
 
 # I2C1 test scripts
 
