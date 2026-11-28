@@ -24,13 +24,15 @@ UART0 = 0x40070000
 UART1 = 0x40078000  # the CLI of the stock f1/f2 images
 
 # The device models of a Flipper One board that the image finds at boot:
-# display TE, Control Expander (I2C0), Main Expander and INA219 (PIO bus).
-# See docs/rp2350-flipper-one.md.
+# display TE, Control Expander (I2C0), Main Expander, INA219, charger and
+# fuel gauge (PIO bus). See docs/rp2350-flipper-one.md.
 BOARD_MODELS = {
     "M33MU_JD9853": "1",
     "M33MU_PCAL6416": "1",
     "M33MU_PCAL6416_MAIN": "1",
     "M33MU_INA219": "1",
+    "M33MU_BQ25798": "1",
+    "M33MU_BQ28Z620": "1",
 }
 
 

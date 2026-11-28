@@ -62,6 +62,8 @@ class DeviceTest(unittest.TestCase):
         self.assertNotIn("Display not connected", log)
         self.assertNotIn("Failed to initialize Control Expander", log)
         self.assertIn("INA219 device ready", log)
+        self.assertIn("Detected BQ25798", log)
+        self.assertIn("BQ28Z620 device ready", log)
 
     def test_panel_frame_matches_rpc(self):
         self.emu.run(0.1)
@@ -101,6 +103,26 @@ class DeviceTest(unittest.TestCase):
         self.assertTrue(reads, "the firmware did not read the expander after its INT")
         self.assertIn("val=0x00fb", reads[0])
         self.assertIn("INT   released", self.emu.log("main.log")[mark:])
+
+    def power_info(self):
+        pairs = (line.split(":", 1) for line in self.dev.cli("power info").splitlines() if ":" in line)
+        return {k.strip(): v.strip() for k, v in pairs}
+
+    def test_charger_plug_and_unplug(self):
+        self.emu.dev_set("pio", 0x6b, "vbus", 5000)
+        self.emu.run(0.3)
+        info = self.power_info()
+        self.assertEqual(info["state"], "charging")
+        self.assertEqual(info["USB.voltage"], "5000 mV")
+        self.emu.dev_set("pio", 0x6b, "vbus", 0)
+        self.emu.run(0.3)
+        self.assertEqual(self.power_info()["state"], "discharging")
+
+    def test_gauge_level(self):
+        self.emu.dev_set("pio", 0x55, "soc", 42)
+        self.emu.run(0.1)
+        self.assertEqual(self.power_info()["BAT.level"], "42%")
+        self.emu.dev_set("pio", 0x55, "soc", 80)
 
     def test_gpio_drive(self):
         self.emu.gpio(40, 1)

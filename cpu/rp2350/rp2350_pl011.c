@@ -44,6 +44,8 @@
 #include "rp2350/rp2350_ina219.h"
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_i2c_dev.h"
+#include "rp2350/rp2350_bq25798.h"
+#include "rp2350/rp2350_bq28z620.h"
 #include "rp2350/rp2350_dma.h"
 #include "m33mu/mmio.h"
 #include "m33mu/target_hal.h"
@@ -563,6 +565,8 @@ void mm_rp2350_exit_report(void)
     mm_rp2350_extra_stats();
     mm_rp2350_ina219_stats();
     mm_rp2350_i2c_dev_stats();
+    mm_rp2350_bq25798_stats();
+    mm_rp2350_bq28z620_stats();
     mm_rp2350_pcal6416_stats();
     mm_rp2350_dma_stats();
     if (getenv("M33MU_PIO_DUMP")) mm_rp2350_pio_dump();

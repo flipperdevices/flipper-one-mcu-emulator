@@ -161,7 +161,10 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   Control Expander on I2C0 and the Main Expander at 0x20 on the main bus (PIO
   I2C), through which the charger, PD controller and power-good lines reach
   the MCU.
-- **Main bus (PIO I2C):** an INA219 at 0x45.
+- **Main bus (PIO I2C):** an INA219 at 0x45, the BQ25798 charger at 0x6B
+  (plug a charger: `emu.dev_set("pio", 0x6b, "vbus", 5000)`; its INT goes
+  through the Main Expander) and the BQ28Z620 fuel gauge at 0x55
+  (`emu.dev_set("pio", 0x55, "soc", 42)`).
 - **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
   `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`.
 
@@ -169,9 +172,10 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 
 | Part | Effect on the firmware |
 |---|---|
-| battery gauge (BQ28Z620) and charger (BQ2579X) | power service reports init errors; no charge data |
 | USB-C PD (FUSB302) and USB mux (HD3SS3220) | PD and USB mux services report init errors |
 | touchpad (IQS7211E) and haptic driver (DRV2605L) | init errors; touch still works through RPC |
+| five INA4230 current monitors (0x40, 0x41, 0x43, 0x44, 0x46) | only `power consumption` uses them |
+| the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
 | host CPU power, reset and interrupt pins | no Linux start/stop |
 | USB device (the USB CLI) | use the UART CLI |

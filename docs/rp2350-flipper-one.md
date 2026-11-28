@@ -66,6 +66,8 @@ Device models:
 | `M33MU_INA219=1` | INA219 on the PIO bus (`_ADDR`, `_SHUNT_UV`, `_BUS_MV`, `_LOG`) |
 | `M33MU_INA219_EXTRA=0x40,...` | plain 16-bit register files at more addresses on the same pads |
 | `M33MU_PCAL6416=1` | Control Expander, a PCAL6416A (I2C0, 0x20, INT GPIO46, RESET GPIO43; `_BUS`, `_ADDR`, `_EXT`, `_INT`, `_RESET`, `_LOG`) |
+| `M33MU_BQ25798=1` | BQ25798 charger on the PIO bus, 0x6B, INT to P0_2 of the Main Expander (`_VBUS`, `_VBAT`, `_LOG`; inputs `vbus`, `vbat`, `load`, `tdie`) |
+| `M33MU_BQ28Z620=1` | BQ28Z620 fuel gauge on the PIO bus, 0x55 (`_SOC`, `_LOG`; inputs `soc`, `voltage`, `current`, `temp`, `fcc`, `cycles`, `soh`) |
 | `M33MU_PCAL6416_MAIN=1` | Main Expander, a PCAL6416A (PIO bus, 0x20, INT GPIO39, RESET GPIO38, EXT 0x007f; the same suffixes) |
 | `M33MU_JD9853=1` | TE output of the display panel (`_TE` GPIO, default 5; `_HZ`, default 60; `_TE_US`, default 1000 us high per frame) |
 | `M33MU_JD9853_FRAME=<file>` | write every frame sent to the panel to this file, a binary PGM (`_CS` GPIO, default 17; `_W`, `_H`, default 258x144) |
