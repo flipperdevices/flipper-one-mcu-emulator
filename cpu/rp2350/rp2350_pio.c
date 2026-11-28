@@ -1225,6 +1225,10 @@ static void pio_write32(struct pio_block *b, mm_u32 off, mm_u32 value)
     }
 }
 
+/* bumped on every PIO register access, so a quiet PIO (see
+ * mm_rp2350_pio_tick) runs again as soon as the CPU or DMA touches it */
+static mm_u32 g_pio_access;
+
 static mm_bool pio_mmio_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
 {
     struct pio_block *b = (struct pio_block *)opaque;
@@ -1232,6 +1236,7 @@ static mm_bool pio_mmio_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_
     mm_u32 reg;
     mm_u32 lane;
 
+    g_pio_access++;
     if (b == 0 || value_out == 0 || size_bytes == 0u || size_bytes > 4u) return MM_FALSE;
     if ((offset + size_bytes) > PIO_ALIAS_SIZE) return MM_FALSE;
     base_off = offset & 0xfffu;
@@ -1252,6 +1257,8 @@ static mm_bool pio_mmio_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm
     mm_u32 lane;
     mm_u32 mask;
     mm_u32 wdata;
+
+    g_pio_access++;
 
     if (b == 0 || size_bytes == 0u || size_bytes > 4u) return MM_FALSE;
     if ((offset + size_bytes) > PIO_ALIAS_SIZE) return MM_FALSE;
@@ -1422,19 +1429,57 @@ static void pio_run_cycles(mm_u64 cycles, mm_u32 active)
     }
 }
 
+/* Quiet PIO: every enabled state machine stalled, with no state change for
+ * longer than a clock-divider period, across ticks.  Nothing in it can move
+ * until a register access (CPU, DMA) or a change of the pad levels it reads,
+ * so ticks skip it until one of those happens. */
+static mm_bool g_pio_quiet;
+static mm_u32 g_quiet_access;
+static mm_u32 g_quiet_active;
+static mm_u64 g_quiet_pads;
+static mm_u64 g_quiet_sig;
+static mm_u64 g_quiet_run;
+
 void mm_rp2350_pio_tick(mm_u64 cycles)
 {
     mm_u32 active;
     mm_u32 i;
+    mm_bool all_stalled;
+    mm_u32 max_div;
+    mm_u64 sig;
 
     if (!mm_rp2350_active() || cycles == 0u) return;
     active = pio_active_mask();
-    if (active == 0u) return;
+    if (active == 0u) {
+        g_pio_quiet = MM_FALSE;
+        return;
+    }
     if (cycles > PIO_MAX_TICK_CYCLES) cycles = PIO_MAX_TICK_CYCLES;
     pio_pads_snapshot();
+    if (g_pio_quiet) {
+        if (g_pio_access == g_quiet_access && active == g_quiet_active &&
+            pio_pad_levels() == g_quiet_pads) {
+            return;
+        }
+        g_pio_quiet = MM_FALSE;
+        g_quiet_run = 0u;
+    }
     pio_run_cycles(cycles, active);
     for (i = 0; i < PIO_COUNT; ++i) pio_update_irqs(&g_pio[i]);
     mm_rp2350_gpio_publish();
+    sig = pio_state_sig(active, &all_stalled, &max_div);
+    if (all_stalled && sig == g_quiet_sig) {
+        g_quiet_run += cycles;
+        if (g_quiet_run > max_div) {
+            g_pio_quiet = MM_TRUE;
+            g_quiet_access = g_pio_access;
+            g_quiet_active = active;
+            g_quiet_pads = pio_pad_levels();
+        }
+    } else {
+        g_quiet_run = 0u;
+        g_quiet_sig = sig;
+    }
 }
 
 mm_bool mm_rp2350_pio_dreq_wait(mm_u32 addr, mm_bool is_write)

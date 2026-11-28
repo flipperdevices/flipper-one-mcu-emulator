@@ -1322,20 +1322,30 @@ mm_u32 mm_rp2350_gpio_funcsel(mm_u32 pin)
     return io_bank0.regs[off / 4u] & 0x1fu;
 }
 
+/* bumped on IO_BANK0/PADS_BANK0 writes and resets: what is derived from those
+ * registers (overrides, pulls, interrupt enables) is recomputed only then */
+static mm_u32 g_bank_gen = 1u;
+
 /* IO_BANK0 GPIOn_CTRL OEOVER/OUTOVER (0 normal, 1 invert, 2 low, 3 high) as
  * per-pin masks, so pad levels honour gpio_set_oeover()/gpio_set_outover(). */
 void mm_rp2350_gpio_overrides(mm_u64 masks[6])
 {
+    static mm_u32 gen = 0u;
+    static mm_u64 cache[6];
     mm_u32 pin;
     mm_u32 k;
-    for (k = 0; k < 6u; ++k) masks[k] = 0u;
-    for (pin = 0; pin < 48u; ++pin) {
-        mm_u32 ctrl = io_bank0.regs[(pin * 8u + 4u) / 4u];
-        mm_u32 outover = (ctrl >> 12) & 3u;
-        mm_u32 oeover = (ctrl >> 14) & 3u;
-        if (oeover != 0u) masks[oeover - 1u] |= 1ull << pin;      /* 0 inv,1 low,2 high */
-        if (outover != 0u) masks[3u + outover - 1u] |= 1ull << pin; /* 3 inv,4 low,5 high */
+    if (gen != g_bank_gen) {
+        for (k = 0; k < 6u; ++k) cache[k] = 0u;
+        for (pin = 0; pin < 48u; ++pin) {
+            mm_u32 ctrl = io_bank0.regs[(pin * 8u + 4u) / 4u];
+            mm_u32 outover = (ctrl >> 12) & 3u;
+            mm_u32 oeover = (ctrl >> 14) & 3u;
+            if (oeover != 0u) cache[oeover - 1u] |= 1ull << pin;      /* 0 inv,1 low,2 high */
+            if (outover != 0u) cache[3u + outover - 1u] |= 1ull << pin; /* 3 inv,4 low,5 high */
+        }
+        gen = g_bank_gen;
     }
+    for (k = 0; k < 6u; ++k) masks[k] = cache[k];
 }
 
 /* Pads driven by SIO, for the PIO model to fold into its input view. */
@@ -1460,11 +1470,16 @@ static mm_bool rp2350_gpio_set_external_input_cb(void *opaque, int bank, int pin
  * anything else undriven reads 0 (pull-down or floating). */
 mm_u64 mm_rp2350_pad_pullups(void)
 {
-    mm_u64 pu = 0u;
+    static mm_u32 gen = 0u;
+    static mm_u64 pu = 0u;
     mm_u32 pin;
-    for (pin = 0; pin < 48u; ++pin) {
-        mm_u32 v = pads_bank0.regs[(4u + 4u * pin) / 4u];
-        if ((v & (1u << 3)) != 0u) pu |= 1ull << pin;
+    if (gen != g_bank_gen) {
+        pu = 0u;
+        for (pin = 0; pin < 48u; ++pin) {
+            mm_u32 v = pads_bank0.regs[(4u + 4u * pin) / 4u];
+            if ((v & (1u << 3)) != 0u) pu |= 1ull << pin;
+        }
+        gen = g_bank_gen;
     }
     return pu;
 }
@@ -2120,14 +2135,41 @@ static mm_u32 gpio_ints0_word(mm_u32 w)
            io_bank0.regs[(IO_BANK0_P0_INTE0 + 4u * w) / 4u];
 }
 
+/* PROC0_INTE and INTE & INTF as one 48-bit mask per INTR bit (0 level low,
+ * 1 level high, 2 edge low, 3 edge high), rebuilt when IO_BANK0 changes */
+static mm_u64 g_irq_en[4];
+static mm_u64 g_irq_forced; /* GPIOs with an enabled forced bit */
+static mm_u32 g_irq_en_gen;
+
+static void gpio_irq_masks(void)
+{
+    mm_u32 w, i, k;
+    if (g_irq_en_gen == g_bank_gen) return;
+    for (k = 0; k < 4u; ++k) g_irq_en[k] = 0u;
+    g_irq_forced = 0u;
+    for (w = 0; w < 6u; ++w) {
+        mm_u32 inte = io_bank0.regs[(IO_BANK0_P0_INTE0 + 4u * w) / 4u];
+        mm_u32 intf = io_bank0.regs[(IO_BANK0_P0_INTF0 + 4u * w) / 4u];
+        for (i = 0; i < 8u && w * 8u + i < RP2350_GPIO_COUNT; ++i) {
+            mm_u64 bit = 1ull << (w * 8u + i);
+            mm_u32 en = (inte >> (4u * i)) & 0xfu;
+            for (k = 0; k < 4u; ++k) {
+                if ((en >> k) & 1u) g_irq_en[k] |= bit;
+            }
+            if ((en & (intf >> (4u * i))) != 0u) g_irq_forced |= bit;
+        }
+    }
+    g_irq_en_gen = g_bank_gen;
+}
+
 static mm_bool gpio_irq_line_now(void)
 {
-    mm_u32 w;
+    mm_u64 hit;
     if (mm_rp2350_reset_asserted(RP2350_RESET_IO_BANK0)) return MM_FALSE;
-    for (w = 0; w < 6u; ++w) {
-        if (gpio_ints0_word(w) != 0u) return MM_TRUE;
-    }
-    return MM_FALSE;
+    gpio_irq_masks();
+    hit = (~g_irq_level & g_irq_en[0]) | (g_irq_level & g_irq_en[1]) |
+          (g_irq_edge_lo & g_irq_en[2]) | (g_irq_edge_hi & g_irq_en[3]) | g_irq_forced;
+    return (hit & GPIO_MASK48) != 0u ? MM_TRUE : MM_FALSE;
 }
 
 mm_bool mm_rp2350_gpio_irq_line(mm_u32 irq)
@@ -2224,7 +2266,6 @@ static mm_bool bank_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
     return MM_TRUE;
 }
 
-static mm_u32 g_bank_gen = 1u; /* bumped on IO_BANK0/PADS_BANK0 writes */
 
 mm_u32 mm_rp2350_bank_generation(void)
 {
@@ -3111,6 +3152,7 @@ void mm_rp2350_mmio_reset(void)
     g_irq_edge_lo = 0u;
     g_irq_edge_hi = 0u;
     g_irq_sampled = MM_FALSE;
+    g_bank_gen++;
     memset(&xosc, 0, sizeof(xosc));
     memset(&pll_sys, 0, sizeof(pll_sys));
     memset(&pll_usb, 0, sizeof(pll_usb));

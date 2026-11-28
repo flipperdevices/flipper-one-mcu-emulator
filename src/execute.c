@@ -61,6 +61,17 @@ static mm_bool svc_stack_trace_enabled(void);
 static int g_ctrl_trace = -1;
 static int g_svc_stack_trace = -1;
 
+static int g_undef_trace = -1;
+
+static mm_bool undef_trace_enabled(void)
+{
+    if (g_undef_trace < 0) {
+        const char *v = getenv("M33MU_UNDEF_TRACE");
+        g_undef_trace = v ? 1 : 0;
+    }
+    return g_undef_trace ? MM_TRUE : MM_FALSE;
+}
+
 static mm_bool stack_trace_enabled(void)
 {
     if (g_stack_trace < 0) {
@@ -866,7 +877,7 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
     } \
 } while (0)
 #define EXEC_RAISE_UNDEF() do { \
-    if (getenv("M33MU_UNDEF_TRACE")) { \
+    if (undef_trace_enabled()) { \
         printf("[UNDEF_EXEC] pc=0x%08lx len=%u raw=0x%08lx kind=%u\n", \
                (unsigned long)f.pc_fetch, \
                (unsigned int)d.len, \
@@ -899,8 +910,10 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                         static mm_u32 g_last_kind = 0;
                         static mm_u32 g_last_raw = 0;
                         static int g_odd_pc_seen = 0;
+                        static int g_oddpc_trace = 0; /* r[15] keeps the Thumb bit: test the flag first */
                         if (!g_pc_trace_init) {
                             g_pc_trace_init = 1;
+                            g_oddpc_trace = getenv("M33MU_ODDPC_TRACE") != 0;
                             if (getenv("M33MU_PC_TRACE")) {
                                 g_pc_trace = fopen(getenv("M33MU_PC_TRACE"), "w");
                             }
@@ -908,7 +921,7 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                         if (g_pc_trace != 0) {
                             fprintf(g_pc_trace, "0x%08lx kind=%u\n", (unsigned long)pc_before_exec, (unsigned int)d.kind);
                         }
-                        if (getenv("M33MU_ODDPC_TRACE") && (pc_before_exec & 1u) && g_odd_pc_seen < 8) {
+                        if (g_oddpc_trace && (pc_before_exec & 1u) && g_odd_pc_seen < 8) {
                             g_odd_pc_seen++;
                             printf("[ODDPC] odd pc=0x%08lx (cur kind=%u raw=0x%08lx) prev pc=0x%08lx kind=%u raw=0x%08lx xpsr=0x%08lx\n",
                                    (unsigned long)pc_before_exec, (unsigned int)d.kind, (unsigned long)d.raw,
@@ -918,7 +931,7 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                         g_last_pc = pc_before_exec;
                         g_last_kind = d.kind;
                         g_last_raw = d.raw;
-                        if (getenv("M33MU_MEMDUMP") && (pc_before_exec & ~1u) == 0x340026f2u) {
+                        if ((pc_before_exec & ~1u) == 0x340026f2u && getenv("M33MU_MEMDUMP")) {
                             static FILE *g_memdump = 0;
                             mm_u32 w0 = 0, w1 = 0;
                             if (g_memdump == 0) {
@@ -3725,7 +3738,14 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                                             mm_bool is_tbh = (d.kind == MM_OP_TBH) ? MM_TRUE : MM_FALSE;
                                             mm_u32 rn_val;
                                             mm_u32 rm_val;
-                                            const char *tb_trace = getenv("M33MU_TB_TRACE");
+                                            static int tb_trace_init = 0;
+                                            static const char *tb_trace_env = 0;
+                                            const char *tb_trace;
+                                            if (!tb_trace_init) {
+                                                tb_trace_init = 1;
+                                                tb_trace_env = getenv("M33MU_TB_TRACE");
+                                            }
+                                            tb_trace = tb_trace_env;
 
                                             if (d.rn == 15u) {
                                                 rn_val = (f.pc_fetch + 4u) & ~1u;
@@ -5001,7 +5021,7 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                                                 }
                                                 if (d.kind == MM_OP_STM) {
                                                     mm_u32 val = (reg == 15u) ? (cpu.r[15] | 1u) : cpu.r[reg];
-                                                    if (getenv("M33MU_UNDEF_TRACE") && d.rn == 13u && (reg == 14u || reg == 15u)) {
+                                                    if (d.rn == 13u && (reg == 14u || reg == 15u) && undef_trace_enabled()) {
                                                         printf("[STACK_STORE] pc=0x%08lx addr=0x%08lx reg=%u val=0x%08lx\n",
                                                                (unsigned long)f.pc_fetch,
                                                                (unsigned long)addr,
@@ -5019,7 +5039,7 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                                                         break;
                                                     }
                                                 if (reg == 15u) {
-                                                    if (getenv("M33MU_UNDEF_TRACE") && d.rn == 13u) {
+                                                    if (d.rn == 13u && undef_trace_enabled()) {
                                                         printf("[STACK_LOAD_PC] pc=0x%08lx addr=0x%08lx val=0x%08lx\n",
                                                                (unsigned long)f.pc_fetch,
                                                                (unsigned long)addr,

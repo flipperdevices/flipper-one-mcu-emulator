@@ -91,7 +91,7 @@ struct mm_fetch_result mm_fetch_t32_memmap(struct mm_cpu *cpu, const struct mm_m
 
     res.pc_fetch = cpu->r[15] & ~1u;
 
-    if (getenv("M33MU_FETCH_TRACE") && res.pc_fetch == 0x340026f2u) {
+    if (res.pc_fetch == 0x340026f2u && getenv("M33MU_FETCH_TRACE")) {
         static FILE *g_ft = 0;
         if (g_ft == 0) {
             g_ft = fopen(getenv("M33MU_FETCH_TRACE"), "w");
@@ -107,7 +107,7 @@ struct mm_fetch_result mm_fetch_t32_memmap(struct mm_cpu *cpu, const struct mm_m
         return res;
     }
 
-    if (getenv("M33MU_FETCH_TRACE") && res.pc_fetch == 0x340026f2u) {
+    if (res.pc_fetch == 0x340026f2u && getenv("M33MU_FETCH_TRACE")) {
         static FILE *g_ft2 = 0;
         if (g_ft2 == 0) {
             g_ft2 = fopen(getenv("M33MU_FETCH_TRACE"), "a");
@@ -159,7 +159,7 @@ struct mm_fetch_result mm_fetch_t32_memmap_at(const struct mm_memmap *map, enum 
         return res;
     }
 
-    if (getenv("M33MU_FETCH_TRACE") && res.pc_fetch == 0x340026f2u) {
+    if (res.pc_fetch == 0x340026f2u && getenv("M33MU_FETCH_TRACE")) {
         static FILE *g_fta = 0;
         if (g_fta == 0) {
             g_fta = fopen(getenv("M33MU_FETCH_TRACE"), "w");

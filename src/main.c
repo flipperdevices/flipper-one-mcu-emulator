@@ -6136,7 +6136,10 @@ int main(int argc, char **argv)
                         done = MM_TRUE;
                         continue;
                     }
-                    {
+                    if (opt_gdb && gdb.client_fd >= 0) {
+                        /* halted under a debugger: wake as soon as it sends */
+                        (void)mm_gdb_stub_poll(&gdb, 10);
+                    } else {
                         struct timespec req;
                         req.tv_sec = 0;
                         req.tv_nsec = (long)IDLE_SLEEP_NS;
@@ -6215,10 +6218,14 @@ int main(int argc, char **argv)
                     mm_bool stopped = MM_FALSE;
                     stopped = !target_should_run(opt_gdb, &gdb, tui_paused, tui_step);
                     if (stopped) {
-                        struct timespec req;
-                        req.tv_sec = 0;
-                        req.tv_nsec = (long)IDLE_SLEEP_NS;
-                        nanosleep(&req, 0);
+                        if (opt_gdb && gdb.client_fd >= 0) {
+                            (void)mm_gdb_stub_poll(&gdb, 10);
+                        } else {
+                            struct timespec req;
+                            req.tv_sec = 0;
+                            req.tv_nsec = (long)IDLE_SLEEP_NS;
+                            nanosleep(&req, 0);
+                        }
                         continue;
                     }
                     /* Flush accumulated cycles into virtual time before idling. */
