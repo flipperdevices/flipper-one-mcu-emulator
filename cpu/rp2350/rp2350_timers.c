@@ -448,7 +448,6 @@ void mm_rp2350_timers_tick(mm_u64 cycles)
     int i;
 
     g_cycles_total += cycles;
-    mm_rp2350_ina219_tick(cycles);
     mm_rp2350_pio_tick(cycles);
     mm_rp2350_pl011_tick(cycles);
     mm_rp2350_extra_tick(cycles);

@@ -32,7 +32,7 @@
 #include <stdlib.h>
 #include "rp2350/rp2350_pio.h"
 #include "rp2350/rp2350_mmio.h"
-#include "rp2350/rp2350_ina219.h"
+#include "rp2350/rp2350_i2c_dev.h"
 #include "m33mu/mmio.h"
 #include "m33mu/nvic.h"
 
@@ -361,7 +361,7 @@ static void pio_ext_step(void)
 {
     mm_u32 guard;
     for (guard = 0; guard < 4u; ++guard) {
-        mm_u64 low = mm_rp2350_ina219_pads(pio_pad_levels());
+        mm_u64 low = mm_rp2350_i2c_pio_pads(pio_pad_levels());
         if (low == g_ext_low) break;
         g_ext_low = low;
         g_pads_dirty = MM_TRUE;
@@ -1322,7 +1322,7 @@ void mm_rp2350_pio_reset(void)
     g_sio_oe = 0u;
     g_pad_level = 0u;
     g_pads_dirty = MM_TRUE;
-    g_ext_on = mm_rp2350_ina219_enabled();
+    g_ext_on = mm_rp2350_i2c_has_devices(MM_RP2350_I2C_PIO);
     g_ext_low = 0u;
 }
 

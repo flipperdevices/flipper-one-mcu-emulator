@@ -11,23 +11,20 @@
  *   M33MU_INA219=1            enable (default: off, the bus stays empty)
  *   M33MU_INA219_LOG=<file>   register access log ("-" or unset: stdout)
  *   M33MU_INA219_ADDR=0x45    7-bit address
- *   M33MU_INA219_SDA=22       SDA pad (GPIO number)
- *   M33MU_INA219_SCL=23       SCL pad
+ *   (pads of the bus: M33MU_PIO_I2C_SDA / _SCL, rp2350_i2c_dev.c; the old
+ *   M33MU_INA219_SDA / _SCL still work)
  *   M33MU_INA219_SHUNT_UV=60000   simulated voltage across the shunt, in uV
  *                                 (signed; 60 mV = 6 A through 10 mOhm)
  *   M33MU_INA219_BUS_MV=7600      simulated bus voltage, in mV
- *   M33MU_INA219_EXTRA=0x40,0x41  more 7-bit addresses on the same pads.  Each
+ *   M33MU_INA219_EXTRA=0x40,0x41  more 7-bit addresses on the same bus.  Each
  *                                 one is a plain register file, not an INA219:
  *                                 256 16-bit registers (all 0 at reset), its own
  *                                 pointer, a write stores the value and a read
  *                                 returns it, MSB first.  Logged as XWR/XRD.
  *
- * Bus side (pad level, so it works with a PIO bit-banged master):
- *   START/STOP/repeated START detection, address match with ACK, every
- *   written byte ACKed, read data shifted out MSB first until the master
- *   NAKs.  The device reacts one master clock step after an edge (that stands
- *   in for the SDA hold time).  No clock stretching, no bus timeout, no
- *   general call, no high-speed mode.
+ * Bus side: a device on the PIO bus (rp2350_i2c_dev.c does the pads); the
+ *   address and every written byte are ACKed, read data goes out MSB first
+ *   until the master NAKs.
  *
  * Register side (INA219 datasheet SBOS448G, sections 8.5 and 8.6):
  *   write: first byte = register pointer, next two bytes = value, MSB first;
@@ -74,19 +71,15 @@
 #include <string.h>
 #include "rp2350/rp2350_ina219.h"
 #include "rp2350/rp2350_mmio.h"
-
-enum { ST_IDLE = 0, ST_ADDR, ST_ACK_ADDR, ST_RX, ST_ACK_RX, ST_TX, ST_TX_ACK, ST_DONE };
+#include "rp2350/rp2350_i2c_dev.h"
+#include "rp2350/rp2350_timers.h"
 
 struct ina219 {
     int enabled; /* -1 = environment not read yet */
     FILE *log;
     mm_u32 addr;
-    mm_u32 sda_pin;
-    mm_u32 scl_pin;
     mm_i32 vshunt_uv;
     mm_u32 vbus_mv;
-    /* time */
-    mm_u64 cycles;
     /* registers */
     mm_u16 config;
     mm_u16 calib;
@@ -102,16 +95,9 @@ struct ina219 {
     mm_u8 conv_logged;
     mm_u16 conv_cfg;
     mm_u64 conv_ready_us;
-    /* bit engine */
-    mm_u8 st;
-    mm_u8 scl_prev;
-    mm_u8 sda_prev;
-    mm_u8 sda_low;
-    mm_u8 nbits;
-    mm_u8 shift;
+    /* transfer in progress */
     mm_u8 rw;
     mm_u8 addressed;
-    mm_u8 master_ack;
     mm_u8 txbyte;
     mm_u8 wr_hi;
     mm_u32 wr_count;
@@ -120,9 +106,7 @@ struct ina219 {
     mm_u8 rd_reg;
     mm_u8 rd_stale;
     /* counters */
-    mm_u64 n_start;
     mm_u64 n_match;
-    mm_u64 n_other;
     mm_u64 n_wr;
     mm_u64 n_rd;
     mm_u64 n_cfg_wr;
@@ -130,15 +114,27 @@ struct ina219 {
     mm_u16 last_cfg_wr;
     /* extra register-file devices (M33MU_INA219_EXTRA) */
     mm_u8 extra[128];
-    mm_u8 cur; /* address of the device in the current transfer */
     mm_u64 n_xwr;
     mm_u64 n_xrd;
     mm_u64 n_xprobe;
 };
 
+/* One extra device: 256 16-bit registers, MSB first, with its own pointer. */
+struct regfile16 {
+    mm_u8 addr;
+    mm_u8 ptr;
+    mm_u8 rw;
+    mm_u8 addressed;
+    mm_u8 wr_hi;
+    mm_u8 rd_reg;
+    mm_u16 rd_val;
+    mm_u32 wr_count;
+    mm_u32 rd_bytes;
+    mm_u16 reg[256];
+};
+
 static struct ina219 g = {.enabled = -1};
-static mm_u16 g_xreg[128][256];
-static mm_u8 g_xptr[128];
+static struct regfile16 *g_xdev[128];
 
 static const char *const k_reg_name[6] = {"CONFIG", "SHUNT", "BUS", "POWER", "CURRENT", "CALIBRATION"};
 static const mm_i32 k_pga_fs[4] = {4000, 8000, 16000, 32000}; /* in 10 uV LSBs */
@@ -152,7 +148,7 @@ static mm_u64 now_us(void)
 {
     mm_u64 per_us = mm_rp2350_cpu_hz() / 1000000ull;
     if (per_us == 0u) per_us = 1u;
-    return g.cycles / per_us;
+    return mm_rp2350_now_cycles() / per_us;
 }
 
 /* Datasheet ADC setting table: conversion time in us for a BADC/SADC nibble. */
@@ -213,13 +209,9 @@ static void load_env(void)
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
     g.addr = 0x45u;
-    g.sda_pin = 22u;
-    g.scl_pin = 23u;
     g.vshunt_uv = 60000;
     g.vbus_mv = 7600u;
     if ((p = getenv("M33MU_INA219_ADDR")) != 0 && p[0] != '\0') g.addr = (mm_u32)strtoul(p, 0, 0) & 0x7fu;
-    if ((p = getenv("M33MU_INA219_SDA")) != 0 && p[0] != '\0') g.sda_pin = (mm_u32)strtoul(p, 0, 0) % 48u;
-    if ((p = getenv("M33MU_INA219_SCL")) != 0 && p[0] != '\0') g.scl_pin = (mm_u32)strtoul(p, 0, 0) % 48u;
     if ((p = getenv("M33MU_INA219_SHUNT_UV")) != 0 && p[0] != '\0') g.vshunt_uv = (mm_i32)strtol(p, 0, 0);
     if ((p = getenv("M33MU_INA219_BUS_MV")) != 0 && p[0] != '\0') g.vbus_mv = (mm_u32)strtoul(p, 0, 0);
     if ((p = getenv("M33MU_INA219_EXTRA")) != 0) {
@@ -235,31 +227,22 @@ static void load_env(void)
     p = getenv("M33MU_INA219_LOG");
     if (p != 0 && p[0] != '\0' && strcmp(p, "-") != 0) g.log = fopen(p, "w");
     if (g.log == 0) g.log = stdout;
-    g.scl_prev = 1u;
-    g.sda_prev = 1u;
     power_on();
-    fprintf(g.log, "# INA219 behavioural model (emulated, not silicon): addr=0x%02x SDA=GPIO%u SCL=GPIO%u "
+    fprintf(g.log, "# INA219 behavioural model (emulated, not silicon): addr=0x%02x on the PIO bus "
                    "vshunt=%lduV vbus=%lumV; t_us = emulated time since reset\n",
-            (unsigned)g.addr, (unsigned)g.sda_pin, (unsigned)g.scl_pin, (long)g.vshunt_uv,
-            (unsigned long)g.vbus_mv);
+            (unsigned)g.addr, (long)g.vshunt_uv, (unsigned long)g.vbus_mv);
     for (mm_u32 a = 0; a < 128u; a++) {
         if (g.extra[a]) fprintf(g.log, "# extra register file at 0x%02x\n", (unsigned)a);
     }
     fflush(g.log);
-    printf("[INA219] model on: addr=0x%02x SDA=GPIO%u SCL=GPIO%u vshunt=%lduV vbus=%lumV\n",
-           (unsigned)g.addr, (unsigned)g.sda_pin, (unsigned)g.scl_pin, (long)g.vshunt_uv,
-           (unsigned long)g.vbus_mv);
+    printf("[INA219] model on: addr=0x%02x on the PIO bus vshunt=%lduV vbus=%lumV\n",
+           (unsigned)g.addr, (long)g.vshunt_uv, (unsigned long)g.vbus_mv);
 }
 
 mm_bool mm_rp2350_ina219_enabled(void)
 {
     if (g.enabled < 0) load_env();
     return g.enabled ? MM_TRUE : MM_FALSE;
-}
-
-void mm_rp2350_ina219_tick(mm_u64 cycles)
-{
-    g.cycles += cycles;
 }
 
 static void logf_head(const char *what)
@@ -388,90 +371,34 @@ static mm_u16 reg_read(mm_u32 reg)
     return 0u;
 }
 
-/* Close the bookkeeping of the transfer that a STOP or a new START ends. */
-static void end_xfer(void)
+/* ---- the INA219 as a device on the bus ---- */
+
+static mm_bool ina_start(void *ctx, mm_u64 t, mm_u8 addr7, mm_bool read)
 {
-    if (g.addressed && g.cur != g.addr) {
-        if (g.rw) {
-            if (g.rd_bytes != 0u) {
-                g.n_xrd++;
-                logf_head("XRD");
-                fprintf(g.log, " addr=0x%02x reg=0x%02x val=0x%04x bytes=%lu\n", (unsigned)g.cur,
-                        (unsigned)g.rd_reg, (unsigned)g.rd_val, (unsigned long)g.rd_bytes);
-            }
-        } else if (g.wr_count == 0u) {
-            g.n_xprobe++;
-            logf_head("XPRB");
-            fprintf(g.log, " addr=0x%02x address ACKed, no data\n", (unsigned)g.cur);
-        }
-        fflush(g.log);
-    } else if (g.addressed) {
-        if (g.rw) {
-            if (g.rd_bytes != 0u) {
-                g.n_rd++;
-                logf_head("RD");
-                fprintf(g.log, " reg=0x%02x %-11s val=0x%04x bytes=%lu%s%s\n", (unsigned)g.rd_reg,
-                        reg_name(g.rd_reg), (unsigned)g.rd_val, (unsigned long)g.rd_bytes,
-                        (g.rd_reg > 5u) ? "  (no such register)" : "",
-                        g.rd_stale ? "  (conversion still running: previous result)" : "");
-            }
-        } else if (g.wr_count == 0u) {
-            logf_head("PROBE");
-            fprintf(g.log, " address ACKed, no data\n");
-        } else if (g.wr_count == 1u) {
-            logf_head("PTR");
-            fprintf(g.log, " reg=0x%02x %s\n", (unsigned)g.ptr, reg_name(g.ptr));
-        } else if (g.wr_count == 2u) {
-            logf_head("WR?");
-            fprintf(g.log, " reg=0x%02x %s: only one data byte (0x%02x), nothing written\n",
-                    (unsigned)g.ptr, reg_name(g.ptr), (unsigned)g.wr_hi);
-        } else if (g.wr_count > 3u) {
-            logf_head("WR+");
-            fprintf(g.log, " %lu extra byte(s) after the register value ignored\n",
-                    (unsigned long)(g.wr_count - 3u));
-        }
-        fflush(g.log);
-    }
-    g.addressed = 0u;
+    (void)ctx; (void)t; (void)addr7;
+    g.n_match++;
+    g.addressed = 1u;
+    g.rw = read ? 1u : 0u;
     g.wr_count = 0u;
     g.rd_bytes = 0u;
     g.rd_stale = 0u;
+    return MM_TRUE;
 }
 
-static void rx_byte(mm_u8 b)
+static mm_bool ina_write(void *ctx, mm_u64 t, mm_u8 b)
 {
-    if (g.cur != g.addr) {
-        if (g.wr_count == 0u) g_xptr[g.cur] = b;
-        else if (g.wr_count == 1u) g.wr_hi = b;
-        else if (g.wr_count == 2u) {
-            mm_u16 v = (mm_u16)(((mm_u16)g.wr_hi << 8) | b);
-            g_xreg[g.cur][g_xptr[g.cur]] = v;
-            g.n_xwr++;
-            logf_head("XWR");
-            fprintf(g.log, " addr=0x%02x reg=0x%02x val=0x%04x\n", (unsigned)g.cur, (unsigned)g_xptr[g.cur],
-                    (unsigned)v);
-        }
-        g.wr_count++;
-        return;
-    }
+    (void)ctx; (void)t;
     if (g.wr_count == 0u) g.ptr = b;
     else if (g.wr_count == 1u) g.wr_hi = b;
     else if (g.wr_count == 2u) reg_write(g.ptr, (mm_u16)(((mm_u16)g.wr_hi << 8) | b));
     g.wr_count++;
+    return MM_TRUE;
 }
 
-static void load_tx(void)
+static mm_u8 ina_read(void *ctx, mm_u64 t)
 {
-    if (g.cur != g.addr) {
-        if (g.rd_bytes == 0u) {
-            g.rd_reg = g_xptr[g.cur];
-            g.rd_val = g_xreg[g.cur][g.rd_reg];
-        }
-        g.txbyte = (g.rd_bytes & 1u) ? (mm_u8)(g.rd_val & 0xffu) : (mm_u8)(g.rd_val >> 8);
-        g.rd_bytes++;
-        return;
-    }
-    if (g.rd_bytes == 0u) {
+    (void)ctx; (void)t;
+    if (g.rd_bytes == 0u) { /* the value is latched at the first byte */
         mm_bool busy = update();
         g.rd_reg = g.ptr;
         g.rd_stale = (busy && g.ptr >= 1u && g.ptr <= 4u) ? 1u : 0u;
@@ -480,132 +407,130 @@ static void load_tx(void)
     }
     g.txbyte = (g.rd_bytes & 1u) ? (mm_u8)(g.rd_val & 0xffu) : (mm_u8)(g.rd_val >> 8);
     g.rd_bytes++;
+    return g.txbyte;
 }
 
-static void drive_bit(mm_u32 bit)
+static void ina_stop(void *ctx, mm_u64 t, mm_bool restart)
 {
-    g.sda_low = bit ? 0u : 1u;
-}
-
-static void on_scl_rise(mm_u32 sda)
-{
-    switch (g.st) {
-    case ST_ADDR:
-    case ST_RX:
-        g.shift = (mm_u8)((g.shift << 1) | (sda & 1u));
-        if (g.nbits < 8u) g.nbits++;
-        break;
-    case ST_TX_ACK:
-        g.master_ack = sda ? 0u : 1u;
-        break;
-    default:
-        break;
+    (void)ctx; (void)t; (void)restart;
+    if (!g.addressed) return;
+    if (g.rw) {
+        if (g.rd_bytes != 0u) {
+            g.n_rd++;
+            logf_head("RD");
+            fprintf(g.log, " reg=0x%02x %-11s val=0x%04x bytes=%lu%s%s\n", (unsigned)g.rd_reg,
+                    reg_name(g.rd_reg), (unsigned)g.rd_val, (unsigned long)g.rd_bytes,
+                    (g.rd_reg > 5u) ? "  (no such register)" : "",
+                    g.rd_stale ? "  (conversion still running: previous result)" : "");
+        }
+    } else if (g.wr_count == 0u) {
+        logf_head("PROBE");
+        fprintf(g.log, " address ACKed, no data\n");
+    } else if (g.wr_count == 1u) {
+        logf_head("PTR");
+        fprintf(g.log, " reg=0x%02x %s\n", (unsigned)g.ptr, reg_name(g.ptr));
+    } else if (g.wr_count == 2u) {
+        logf_head("WR?");
+        fprintf(g.log, " reg=0x%02x %s: only one data byte (0x%02x), nothing written\n",
+                (unsigned)g.ptr, reg_name(g.ptr), (unsigned)g.wr_hi);
+    } else if (g.wr_count > 3u) {
+        logf_head("WR+");
+        fprintf(g.log, " %lu extra byte(s) after the register value ignored\n",
+                (unsigned long)(g.wr_count - 3u));
     }
+    fflush(g.log);
+    g.addressed = 0u;
 }
 
-static void on_scl_fall(void)
+static const struct mm_rp2350_i2c_dev_ops k_ina_ops = {ina_start, ina_write, ina_read, 0, ina_stop};
+
+/* ---- the extra register files ---- */
+
+static mm_bool x_start(void *ctx, mm_u64 t, mm_u8 addr7, mm_bool read)
 {
-    switch (g.st) {
-    case ST_ADDR:
-        if (g.nbits == 8u) {
-            if ((mm_u32)(g.shift >> 1) == g.addr || g.extra[g.shift >> 1]) {
-                g.cur = (mm_u8)(g.shift >> 1);
-                if (g.cur == g.addr) g.n_match++;
-                g.addressed = 1u;
-                g.rw = g.shift & 1u;
-                g.sda_low = 1u; /* ACK */
-                g.st = ST_ACK_ADDR;
-            } else {
-                g.n_other++;
-                g.st = ST_DONE;
-            }
-        }
-        break;
-    case ST_ACK_ADDR:
-        if (g.rw) {
-            load_tx();
-            drive_bit((g.txbyte >> 7) & 1u);
-            g.nbits = 1u;
-            g.st = ST_TX;
-        } else {
-            g.sda_low = 0u;
-            g.nbits = 0u;
-            g.shift = 0u;
-            g.st = ST_RX;
-        }
-        break;
-    case ST_RX:
-        if (g.nbits == 8u) {
-            rx_byte(g.shift);
-            g.sda_low = 1u; /* ACK */
-            g.st = ST_ACK_RX;
-        }
-        break;
-    case ST_ACK_RX:
-        g.sda_low = 0u;
-        g.nbits = 0u;
-        g.shift = 0u;
-        g.st = ST_RX;
-        break;
-    case ST_TX:
-        if (g.nbits < 8u) {
-            drive_bit((g.txbyte >> (7u - g.nbits)) & 1u);
-            g.nbits++;
-        } else {
-            g.sda_low = 0u; /* release for the master's ACK/NAK */
-            g.master_ack = 0u;
-            g.st = ST_TX_ACK;
-        }
-        break;
-    case ST_TX_ACK:
-        if (g.master_ack) {
-            load_tx();
-            drive_bit((g.txbyte >> 7) & 1u);
-            g.nbits = 1u;
-            g.st = ST_TX;
-        } else {
-            g.st = ST_DONE; /* NAK: wait for STOP or a new START */
-        }
-        break;
-    default:
-        break;
-    }
+    struct regfile16 *x = (struct regfile16 *)ctx;
+    (void)t; (void)addr7;
+    x->addressed = 1u;
+    x->rw = read ? 1u : 0u;
+    x->wr_count = 0u;
+    x->rd_bytes = 0u;
+    return MM_TRUE;
 }
 
-mm_u64 mm_rp2350_ina219_pads(mm_u64 levels)
+static mm_bool x_write(void *ctx, mm_u64 t, mm_u8 b)
 {
-    mm_u8 scl;
-    mm_u8 sda;
-
-    if (g.enabled <= 0) return 0u;
-    scl = (mm_u8)((levels >> g.scl_pin) & 1u);
-    sda = (mm_u8)((levels >> g.sda_pin) & 1u);
-    if (scl != g.scl_prev) {
-        if (scl) on_scl_rise(sda);
-        else on_scl_fall();
-    } else if (scl && sda != g.sda_prev) {
-        end_xfer();
-        g.sda_low = 0u;
-        if (!sda) { /* START or repeated START */
-            g.n_start++;
-            g.nbits = 0u;
-            g.shift = 0u;
-            g.st = ST_ADDR;
-        } else {    /* STOP */
-            g.st = ST_IDLE;
-        }
+    struct regfile16 *x = (struct regfile16 *)ctx;
+    (void)t;
+    if (x->wr_count == 0u) x->ptr = b;
+    else if (x->wr_count == 1u) x->wr_hi = b;
+    else if (x->wr_count == 2u) {
+        mm_u16 v = (mm_u16)(((mm_u16)x->wr_hi << 8) | b);
+        x->reg[x->ptr] = v;
+        g.n_xwr++;
+        logf_head("XWR");
+        fprintf(g.log, " addr=0x%02x reg=0x%02x val=0x%04x\n", (unsigned)x->addr, (unsigned)x->ptr, (unsigned)v);
     }
-    g.scl_prev = scl;
-    g.sda_prev = sda;
-    return g.sda_low ? (1ull << g.sda_pin) : 0u;
+    x->wr_count++;
+    return MM_TRUE;
+}
+
+static mm_u8 x_read(void *ctx, mm_u64 t)
+{
+    struct regfile16 *x = (struct regfile16 *)ctx;
+    mm_u8 v;
+    (void)t;
+    if (x->rd_bytes == 0u) {
+        x->rd_reg = x->ptr;
+        x->rd_val = x->reg[x->rd_reg];
+    }
+    v = (x->rd_bytes & 1u) ? (mm_u8)(x->rd_val & 0xffu) : (mm_u8)(x->rd_val >> 8);
+    x->rd_bytes++;
+    return v;
+}
+
+static void x_stop(void *ctx, mm_u64 t, mm_bool restart)
+{
+    struct regfile16 *x = (struct regfile16 *)ctx;
+    (void)t; (void)restart;
+    if (!x->addressed) return;
+    if (x->rw) {
+        if (x->rd_bytes != 0u) {
+            g.n_xrd++;
+            logf_head("XRD");
+            fprintf(g.log, " addr=0x%02x reg=0x%02x val=0x%04x bytes=%lu\n", (unsigned)x->addr,
+                    (unsigned)x->rd_reg, (unsigned)x->rd_val, (unsigned long)x->rd_bytes);
+        }
+    } else if (x->wr_count == 0u) {
+        g.n_xprobe++;
+        logf_head("XPRB");
+        fprintf(g.log, " addr=0x%02x address ACKed, no data\n", (unsigned)x->addr);
+    }
+    fflush(g.log);
+    x->addressed = 0u;
+}
+
+static const struct mm_rp2350_i2c_dev_ops k_x_ops = {x_start, x_write, x_read, 0, x_stop};
+
+void mm_rp2350_ina219_attach(void)
+{
+    mm_u32 a;
+    if (!mm_rp2350_ina219_enabled()) return;
+    (void)mm_rp2350_i2c_attach(MM_RP2350_I2C_PIO, (mm_u8)g.addr, "INA219", &k_ina_ops, 0);
+    for (a = 0; a < 128u; a++) {
+        if (!g.extra[a]) continue;
+        g_xdev[a] = (struct regfile16 *)calloc(1, sizeof(struct regfile16));
+        if (g_xdev[a] == 0) continue;
+        g_xdev[a]->addr = (mm_u8)a;
+        (void)mm_rp2350_i2c_attach(MM_RP2350_I2C_PIO, (mm_u8)a, "register file", &k_x_ops, g_xdev[a]);
+    }
 }
 
 void mm_rp2350_ina219_stats(void)
 {
     if (g.enabled <= 0) return;
-    fprintf(stderr, "[INA219] starts=%llu addressed=%llu other_addr=%llu reg_writes=%llu (config=%llu, last=0x%04x) "
+    fprintf(stderr, "[INA219] addressed=%llu reg_writes=%llu (config=%llu, last=0x%04x) "
                     "reg_reads=%llu early_reads=%llu\n",
-            (unsigned long long)g.n_start, (unsigned long long)g.n_match, (unsigned long long)g.n_other,
+            (unsigned long long)g.n_match,
             (unsigned long long)g.n_wr, (unsigned long long)g.n_cfg_wr, (unsigned)g.last_cfg_wr,
             (unsigned long long)g.n_rd, (unsigned long long)g.n_stale);
     fprintf(stderr, "[INA219] extra register files: probes=%llu reg_writes=%llu reg_reads=%llu\n",

@@ -62,7 +62,8 @@ Device models:
 
 | Variable | Meaning |
 |---|---|
-| `M33MU_INA219=1` | INA219 on the PIO I2C pads (`_ADDR`, `_SDA`, `_SCL`, `_SHUNT_UV`, `_BUS_MV`, `_LOG`) |
+| `M33MU_PIO_I2C_SDA=22`, `_SCL=23` | pads of the PIO bit-banged bus (the main bus) the device models on it sit on |
+| `M33MU_INA219=1` | INA219 on the PIO bus (`_ADDR`, `_SHUNT_UV`, `_BUS_MV`, `_LOG`) |
 | `M33MU_INA219_EXTRA=0x40,...` | plain 16-bit register files at more addresses on the same pads |
 | `M33MU_PCAL6416=1` | PCAL6416A on a DW_apb_i2c bus (`_BUS`, `_ADDR`, `_EXT`, `_INT`, `_RESET`, `_LOG`) |
 | `M33MU_JD9853=1` | TE output of the display panel (`_TE` GPIO, default 5; `_HZ`, default 60; `_TE_US`, default 1000 us high per frame) |
@@ -77,6 +78,14 @@ Speed:
 | `M33MU_I2C1_MASTER_LOG=<file>` | results of the script (default stdout) |
 | `M33MU_I2C1_MASTER_HZ`, `_STRETCH_MS`, `_GAP_US` | SCL rate (400000), longest clock stretch (100), bus free time (50 us) |
 | `M33MU_I2C1_TRACE=1` | also log the firmware's I2C1 register accesses and slave events |
+
+Device models sit in one table per bus (`rp2350_i2c_dev.c`): I2C0, I2C1 and
+the PIO bus. The DW_apb_i2c engine and a pad-level decoder of the PIO bus turn
+what the master does into START with an address, bytes written and read, the
+master's ACK after a read and STOP or repeated START, and hand them to the
+device at that address; the address and each written byte are ACKed by the
+device. The exit report has a line per bus with the STARTs and the addresses
+nobody answered.
 
 The defaults of each model and the registers it covers are listed at the top
 of its source file (`rp2350_ina219.c`, `rp2350_pcal6416.c`,

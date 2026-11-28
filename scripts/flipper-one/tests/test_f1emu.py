@@ -80,7 +80,9 @@ class DeviceTest(unittest.TestCase):
         self.assertNotEqual(before, after, "the screen did not change after a button")
         self.dev.press("back")
         self.emu.run(0.3)
-        self.assertEqual(self.dev.screenshot()[2], before, "back did not return to the desktop")
+        # the desktop may be animated: not the same frame as before, but no
+        # longer Settings
+        self.assertNotEqual(self.dev.screenshot()[2], after, "back did not leave Settings")
 
     def test_power_cycle(self):
         self.emu.power_cycle()

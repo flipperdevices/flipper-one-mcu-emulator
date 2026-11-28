@@ -8,23 +8,17 @@
 #include "m33mu/types.h"
 
 /*
- * An optional behavioural model of a TI INA219 as an I2C
- * slave on two GPIO pads (the Flipper One main bus, a PIO bit-banged master
- * on GPIO22 = SDA / GPIO23 = SCL).  Off unless M33MU_INA219 is set, see
+ * An optional behavioural model of a TI INA219 as a device on the Flipper One
+ * main bus (the PIO bit-banged bus, rp2350_i2c_dev.c), with plain register
+ * files at more addresses.  Off unless M33MU_INA219 is set, see
  * rp2350_ina219.c for what is and is not modelled.
  */
 
 /* MM_TRUE when M33MU_INA219 is set to something other than "" or "0". */
 mm_bool mm_rp2350_ina219_enabled(void);
 
-/* Virtual time base for the model (system clock cycles). */
-void mm_rp2350_ina219_tick(mm_u64 cycles);
-
-/*
- * Feed the current pad levels (bit n = GPIO n, after pull-ups and whatever the
- * master drives); returns the pads the device pulls low (open drain).
- */
-mm_u64 mm_rp2350_ina219_pads(mm_u64 levels);
+/* Attach the INA219 and the M33MU_INA219_EXTRA register files to the PIO bus. */
+void mm_rp2350_ina219_attach(void);
 
 /* Counters, printed in the exit report. */
 void mm_rp2350_ina219_stats(void);

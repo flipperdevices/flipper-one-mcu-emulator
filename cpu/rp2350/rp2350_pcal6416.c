@@ -68,6 +68,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_pcal6416.h"
+#include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_timers.h"
 
@@ -489,4 +490,39 @@ void mm_rp2350_pcal6416_stats(void)
             (unsigned long long)g.n_rd, (unsigned long long)g.n_in_rd, (unsigned long long)g.n_int,
             (unsigned long long)g.n_reset);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
+}
+
+/* ---- as a device on the bus table ---- */
+
+static mm_bool dev_start(void *ctx, mm_u64 t, mm_u8 addr7, mm_bool read)
+{
+    (void)ctx;
+    return mm_rp2350_pcal6416_start(t, addr7, read);
+}
+
+static mm_bool dev_write(void *ctx, mm_u64 t, mm_u8 byte)
+{
+    (void)ctx;
+    return mm_rp2350_pcal6416_write(t, byte);
+}
+
+static mm_u8 dev_read(void *ctx, mm_u64 t)
+{
+    (void)ctx;
+    return mm_rp2350_pcal6416_read(t, MM_TRUE);
+}
+
+static void dev_stop(void *ctx, mm_u64 t, mm_bool restart)
+{
+    (void)ctx;
+    (void)restart; /* the next start closes nothing more */
+    mm_rp2350_pcal6416_stop(t);
+}
+
+static const struct mm_rp2350_i2c_dev_ops k_dev_ops = {dev_start, dev_write, dev_read, 0, dev_stop};
+
+void mm_rp2350_pcal6416_attach(void)
+{
+    if (!mm_rp2350_pcal6416_enabled()) return;
+    (void)mm_rp2350_i2c_attach(mm_rp2350_pcal6416_bus() & 1u, (mm_u8)g.addr, "PCAL6416A", &k_dev_ops, 0);
 }

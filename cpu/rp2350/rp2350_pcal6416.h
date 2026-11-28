@@ -41,6 +41,9 @@ void mm_rp2350_pcal6416_stop(mm_u64 t);
  */
 void mm_rp2350_pcal6416_pads(mm_u64 *high, mm_u64 *low);
 
+/* Attach the model to its bus in the I2C device table (rp2350_i2c_dev.h). */
+void mm_rp2350_pcal6416_attach(void);
+
 /* Counters, printed in the exit report. */
 void mm_rp2350_pcal6416_stats(void);
 

@@ -27,6 +27,7 @@
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
 #include "rp2350/rp2350_pcal6416.h"
+#include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_jd9853.h"
 #include "rp2350/rp2350_pl011.h"
 #include "rp2350/rp2350_i2c1_master.h"
@@ -267,6 +268,12 @@ enum { PH_IDLE = 0, PH_ADDR, PH_DATA, PH_STOP };
 
 static mm_bool g_i2c_dev_any = MM_FALSE;
 
+/* the device table bus (rp2350_i2c_dev.h) of a DW_apb_i2c instance */
+static mm_u32 dw_bus(const struct dw_i2c *c)
+{
+    return (c == &g_i2c[0]) ? MM_RP2350_I2C_BUS0 : MM_RP2350_I2C_BUS1;
+}
+
 static mm_u64 i2c_bit_cycles(const struct dw_i2c *c)
 {
     mm_bool std = (((c->regs[IC_CON / 4u] >> 1) & 3u) == 1u) ? MM_TRUE : MM_FALSE;
@@ -311,7 +318,7 @@ static void i2c_eng_run(struct dw_i2c *c)
         if (now < c->phase_end) return;
         t = c->phase_end;
         if (c->phase == PH_ADDR) {
-            mm_bool ack = mm_rp2350_pcal6416_start(t, c->regs[IC_TAR / 4u] & 0x7fu, rd);
+            mm_bool ack = mm_rp2350_i2c_start(dw_bus(c), t, (mm_u8)(c->regs[IC_TAR / 4u] & 0x7fu), rd);
             c->n_start++;
             c->raw |= RAW_START_DET;
             c->in_xfer = MM_TRUE;
@@ -325,7 +332,9 @@ static void i2c_eng_run(struct dw_i2c *c)
             }
         } else if (c->phase == PH_DATA) {
             if (rd) {
-                mm_u8 b = mm_rp2350_pcal6416_read(t, (c->cur & CMD_STOP) ? MM_FALSE : MM_TRUE);
+                mm_u8 b = mm_rp2350_i2c_read(dw_bus(c), t);
+                /* the master NAKs the last byte before a STOP */
+                mm_rp2350_i2c_read_ack(dw_bus(c), t, (c->cur & CMD_STOP) ? MM_FALSE : MM_TRUE);
                 c->n_rx++;
                 if (c->rx_n < 16u) {
                     c->rxf[(c->rx_head + c->rx_n) & 15u] = b;
@@ -335,7 +344,7 @@ static void i2c_eng_run(struct dw_i2c *c)
                 }
             } else {
                 c->n_tx++;
-                if (!mm_rp2350_pcal6416_write(t, (mm_u8)(c->cur & 0xffu))) {
+                if (!mm_rp2350_i2c_write(dw_bus(c), t, (mm_u8)(c->cur & 0xffu))) {
                     i2c_eng_abort(c, 1u << 3, t); /* ABRT_TXDATA_NOACK */
                     continue;
                 }
@@ -347,7 +356,7 @@ static void i2c_eng_run(struct dw_i2c *c)
                 c->phase = PH_IDLE;
             }
         } else { /* PH_STOP */
-            mm_rp2350_pcal6416_stop(t);
+            mm_rp2350_i2c_stop(dw_bus(c), t);
             c->n_stop++;
             c->in_xfer = MM_FALSE;
             c->raw |= RAW_STOP_DET;
@@ -363,7 +372,7 @@ static void i2c_eng_halt(struct dw_i2c *c, mm_bool release_bus)
     i2c_eng_run(c);
     if (c->phase == PH_STOP) {
         /* the STOP of a finished transfer still goes out */
-        mm_rp2350_pcal6416_stop(now);
+        mm_rp2350_i2c_stop(dw_bus(c), now);
         c->n_stop++;
         c->in_xfer = MM_FALSE;
         c->raw |= RAW_STOP_DET;
@@ -372,7 +381,7 @@ static void i2c_eng_halt(struct dw_i2c *c, mm_bool release_bus)
         c->n_cut++;
         printf("[I2C] %s: %s with a transfer in progress (phase %u), bus released\n", c->name,
                release_bus ? "block reset" : "disabled", (unsigned)c->phase);
-        mm_rp2350_pcal6416_stop(now);
+        mm_rp2350_i2c_stop(dw_bus(c), now);
         c->in_xfer = MM_FALSE;
     }
     c->phase = PH_IDLE;
@@ -1633,13 +1642,15 @@ mm_bool mm_rp2350_extra_register(struct mmio_bus *bus)
     }
     g_i2c[0].reset_bit = 1u << 4;
     g_i2c[1].reset_bit = 1u << 5;
-    if (mm_rp2350_pcal6416_enabled()) { /* slave model on one of the buses */
-        g_i2c[mm_rp2350_pcal6416_bus() & 1u].dev = MM_TRUE;
-        g_i2c_dev_any = MM_TRUE;
+    for (i = 0; i < 2u; ++i) { /* device models on the bus: run the master engine */
+        if (mm_rp2350_i2c_has_devices(i == 0u ? MM_RP2350_I2C_BUS0 : MM_RP2350_I2C_BUS1)) {
+            g_i2c[i].dev = MM_TRUE;
+            g_i2c_dev_any = MM_TRUE;
+        }
     }
     if (mm_rp2350_i2c1_master_enabled() && !g_i2c_slv_on) { /* I2C1 slave mode, external master */
         if (g_i2c[1].dev) {
-            printf("[I2C] I2C1 already has the PCAL6416 model attached; M33MU_I2C1_MASTER ignored\n");
+            printf("[I2C] I2C1 already has device models attached; M33MU_I2C1_MASTER ignored\n");
         } else {
             g_i2c[1].slv = MM_TRUE;
             g_i2c[1].s_state = SS_IDLE;
