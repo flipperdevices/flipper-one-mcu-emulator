@@ -20,6 +20,10 @@
  *   vbat <mV>   battery voltage
  *   load <mA>   what the system draws from the battery when not charging
  *   tdie <C>    die temperature
+ * VBUS is the shared net of rp2350_vbus.c: `vbus` sets the test's source on
+ * it (and the level at once); EN_OTG (REG12 bit 6) sources it at VOTG
+ * (REG0B), VBUS_PD_EN (REG16 bit 3) turns on its pull-down; a Type-C partner
+ * model may source it as well.
  * INT is open drain to P0_2 of the Main Expander (rp2350_pcal6416.c): a
  * pulse, pulled low and released at once; the expander's input latch keeps
  * it (the 256 us pulse width of the data sheet is not modelled).
@@ -53,6 +57,7 @@
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_timers.h"
+#include "rp2350/rp2350_vbus.h"
 
 #define NREG 0x49u
 
@@ -98,7 +103,6 @@ static struct {
     mm_u32 addr;
     mm_u8 r[NREG];
     /* physical inputs */
-    mm_u32 vbus_mv;
     mm_u32 vbat_mv;
     mm_u32 load_ma;
     mm_i32 tdie_c;
@@ -145,9 +149,29 @@ static void put16(mm_u32 reg, mm_u16 v)
     g.r[reg + 1u] = (mm_u8)v;
 }
 
+/* OTG drives the net only with nothing else sourcing it */
+static mm_bool otg_active(void)
+{
+    return ((g.r[0x12] & 0x40u) && mm_rp2350_vbus_source(MM_RP2350_VBUS_TEST) == 0u &&
+            mm_rp2350_vbus_source(MM_RP2350_VBUS_PARTNER) == 0u) ? MM_TRUE : MM_FALSE;
+}
+
+static mm_bool vbus_present(void)
+{
+    return (mm_rp2350_vbus_mv() > 3500u && !otg_active()) ? MM_TRUE : MM_FALSE;
+}
+
+/* the charger's own outputs to the VBUS net */
+static void drive_vbus(void)
+{
+    mm_u32 votg = ((mm_u32)get16(0x0b) & 0x7ffu) * 10u + 2800u;
+    mm_rp2350_vbus_set_pulldown((g.r[0x16] & 0x08u) ? MM_TRUE : MM_FALSE);
+    mm_rp2350_vbus_set_source(MM_RP2350_VBUS_OTG, (g.r[0x12] & 0x40u) ? votg : 0u);
+}
+
 static mm_bool charging(void)
 {
-    mm_bool present = (g.vbus_mv > 3500u) ? MM_TRUE : MM_FALSE;
+    mm_bool present = vbus_present();
     mm_bool en_chg = (g.r[0x0f] & 0x20u) ? MM_TRUE : MM_FALSE;
     mm_bool hiz = (g.r[0x0f] & 0x04u) ? MM_TRUE : MM_FALSE;
     return (present && en_chg && !hiz) ? MM_TRUE : MM_FALSE;
@@ -158,8 +182,9 @@ static mm_bool charging(void)
 static void refresh(mm_u64 t)
 {
     mm_u8 old0 = g.r[0x1b], old1 = g.r[0x1c];
-    mm_bool present = (g.vbus_mv > 3500u) ? MM_TRUE : MM_FALSE;
-    mm_bool otg = ((g.r[0x12] & 0x40u) && !present) ? MM_TRUE : MM_FALSE;
+    mm_u32 vbus_mv = mm_rp2350_vbus_mv();
+    mm_bool present = vbus_present();
+    mm_bool otg = otg_active();
     mm_u32 vreg = (mm_u32)get16(0x01) * 10u;
     mm_u32 chg = 0u;
     mm_u8 new_flags0, new_flags1, unmasked;
@@ -182,14 +207,14 @@ static void refresh(mm_u64 t)
         mm_u32 vsysmin = 2500u + 250u * (g.r[0x00] & 0x3fu);
         mm_i32 ibat = (chg == 3u) ? (mm_i32)ichg : (chg == 7u ? 0 : -(mm_i32)g.load_ma);
         mm_u32 ibus = 0u;
-        if (present && g.vbus_mv != 0u) {
-            ibus = (mm_u32)(((mm_u64)(ibat > 0 ? (mm_u32)ibat : 0u) + g.load_ma) * g.vbat_mv / g.vbus_mv);
+        if (present && vbus_mv != 0u) {
+            ibus = (mm_u32)(((mm_u64)(ibat > 0 ? (mm_u32)ibat : 0u) + g.load_ma) * g.vbat_mv / vbus_mv);
             if (ibus > iindpm) ibus = iindpm;
         }
         put16(0x31, (mm_u16)ibus);
         put16(0x33, (mm_u16)(mm_i16)ibat);
-        put16(0x35, (mm_u16)g.vbus_mv);
-        put16(0x37, (mm_u16)g.vbus_mv);
+        put16(0x35, (mm_u16)vbus_mv);
+        put16(0x37, (mm_u16)vbus_mv);
         put16(0x39, 0u);
         put16(0x3b, (mm_u16)g.vbat_mv);
         put16(0x3d, (mm_u16)(g.vbat_mv > vsysmin ? g.vbat_mv : vsysmin));
@@ -200,7 +225,7 @@ static void refresh(mm_u64 t)
     if ((g.r[0x1b] != old0 || g.r[0x1c] != old1) && g.log != 0) {
         logf_head(t, "STAT");
         fprintf(g.log, " REG1B=0x%02x REG1C=0x%02x (vbus %lu mV, vbat %lu mV, %s)\n", (unsigned)g.r[0x1b],
-                (unsigned)g.r[0x1c], (unsigned long)g.vbus_mv, (unsigned long)g.vbat_mv,
+                (unsigned)g.r[0x1c], (unsigned long)vbus_mv, (unsigned long)g.vbat_mv,
                 chg == 3u ? "charging" : chg == 7u ? "charge done" : "not charging");
     }
     if (unmasked != 0u) {
@@ -217,33 +242,42 @@ static void refresh(mm_u64 t)
 static void power_on(void)
 {
     memcpy(g.r, k_por, sizeof(g.r));
+    drive_vbus();
+}
+
+static void on_vbus(void *ctx, mm_u64 t, mm_u32 mv)
+{
+    (void)ctx; (void)mv;
+    refresh(t);
 }
 
 static void load_env(void)
 {
     const char *v = getenv("M33MU_BQ25798");
     const char *p;
+    mm_u32 vbus_mv = 0u;
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
     g.bus = MM_RP2350_I2C_PIO;
     g.addr = 0x6bu;
-    g.vbus_mv = 0u;
     g.vbat_mv = 7600u;
     g.load_ma = 0u;
     g.tdie_c = 30;
     if ((p = getenv("M33MU_BQ25798_BUS")) != 0 && p[0] != '\0') (void)mm_rp2350_i2c_bus_by_name(p, &g.bus);
     if ((p = getenv("M33MU_BQ25798_ADDR")) != 0 && p[0] != '\0') g.addr = (mm_u32)strtoul(p, 0, 0) & 0x7fu;
-    if ((p = getenv("M33MU_BQ25798_VBUS")) != 0 && p[0] != '\0') g.vbus_mv = (mm_u32)strtoul(p, 0, 0);
+    if ((p = getenv("M33MU_BQ25798_VBUS")) != 0 && p[0] != '\0') vbus_mv = (mm_u32)strtoul(p, 0, 0);
     if ((p = getenv("M33MU_BQ25798_VBAT")) != 0 && p[0] != '\0') g.vbat_mv = (mm_u32)strtoul(p, 0, 0);
     p = getenv("M33MU_BQ25798_LOG");
     if (p != 0 && p[0] != '\0' && strcmp(p, "-") != 0) g.log = fopen(p, "w");
     if (g.log == 0) g.log = stdout;
     power_on();
+    mm_rp2350_vbus_set_source(MM_RP2350_VBUS_TEST, vbus_mv);
+    mm_rp2350_vbus_listen(on_vbus, 0);
     fprintf(g.log, "# BQ25798 behavioural model (emulated, not silicon): addr=0x%02x vbus=%lu mV vbat=%lu mV; "
                    "t_us = emulated time since reset\n",
-            (unsigned)g.addr, (unsigned long)g.vbus_mv, (unsigned long)g.vbat_mv);
+            (unsigned)g.addr, (unsigned long)vbus_mv, (unsigned long)g.vbat_mv);
     fflush(g.log);
-    printf("[BQ25798] model on: addr=0x%02x vbus=%lu mV vbat=%lu mV\n", (unsigned)g.addr, (unsigned long)g.vbus_mv,
+    printf("[BQ25798] model on: addr=0x%02x vbus=%lu mV vbat=%lu mV\n", (unsigned)g.addr, (unsigned long)vbus_mv,
            (unsigned long)g.vbat_mv);
 }
 
@@ -279,6 +313,7 @@ static mm_bool dev_write(void *ctx, mm_u64 t, mm_u8 b)
                 power_on();
             }
             if (reg == 0x10u) g.r[0x10] &= (mm_u8)~0x08u; /* WD_RST reads back 0 */
+            drive_vbus();
             refresh(t);
         }
     }
@@ -334,7 +369,7 @@ static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err
         snprintf(err, err_len, "BQ25798: value must be a number");
         return MM_FALSE;
     }
-    if (strcmp(name, "vbus") == 0 && v >= 0) g.vbus_mv = (mm_u32)v;
+    if (strcmp(name, "vbus") == 0 && v >= 0) mm_rp2350_vbus_set_source(MM_RP2350_VBUS_TEST, (mm_u32)v);
     else if (strcmp(name, "vbat") == 0 && v >= 0) g.vbat_mv = (mm_u32)v;
     else if (strcmp(name, "load") == 0 && v >= 0) g.load_ma = (mm_u32)v;
     else if (strcmp(name, "tdie") == 0) g.tdie_c = (mm_i32)v;

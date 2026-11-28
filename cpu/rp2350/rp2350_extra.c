@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
 #include "rp2350/rp2350_pcal6416.h"
@@ -671,6 +672,10 @@ mm_u64 mm_rp2350_extra_next_event(void)
     if (g_i2c_slv_on) {
         mm_u64 m = mm_rp2350_i2c1_master_next_event();
         if (m < at) at = m;
+    }
+    {
+        mm_u64 ev = mm_rp2350_ev_next(); /* device model events */
+        if (ev < at) at = ev;
     }
     return at;
 }
@@ -1583,6 +1588,7 @@ void mm_rp2350_probe_dma(mm_u32 ch, mm_u32 dst, mm_u32 step, const mm_u32 *words
 
 void mm_rp2350_extra_tick(mm_u64 cycles)
 {
+    mm_rp2350_ev_run(); /* device model events due by now */
     if (g_i2c_dev_any) { /* keep a bus with a slave model moving */
         if (g_i2c[0].dev && g_i2c[0].phase != PH_IDLE) i2c_eng_run(&g_i2c[0]);
         if (g_i2c[1].dev && g_i2c[1].phase != PH_IDLE) i2c_eng_run(&g_i2c[1]);

@@ -1,0 +1,138 @@
+# FUSB302 model: chip behaviour to reproduce
+
+Groundwork for a behavioural model of the onsemi FUSB302B (USB Type-C/PD PHY,
+I2C) on the Flipper One main bus, detailed enough to test the firmware's
+Type-C/PD/UCSI stack (`lib/usb` on the firmware branch `zlo/usb-controller`).
+
+Status: stage 1 is in (`cpu/rp2350/rp2350_fusb302.c`, `rp2350_typec.c`,
+`rp2350_vbus.c`; tests in `scripts/flipper-one/tests/test_typec.py`):
+registers, interrupts, terminations, BC_LVL/COMP/VBUSOK, the TOGGLE state
+machine, a Type-C partner (source, sink, DRP, e-marked cable, audio adapter)
+and the VBUS net shared with the charger. Items 16 to 26 below are covered
+except the comparator settle time (23) and BC_LVL moving during PD traffic
+(25). Next: the FIFOs and PD (items 1 to 15), then a PD partner.
+
+The model reproduces what the real chip does, including what it does wrong:
+a test then shows that the firmware's workaround holds, and that the failure
+comes back when the workaround is taken out. Where the real behaviour is not
+known, the model has a parameter and the tests run with each setting.
+
+## Layers
+
+The FUSB302 may later be replaced by a HUSB311, a TCPCI port controller, so
+only the chip layer is FUSB302-specific:
+
+- **Chip:** registers, interrupts, FIFOs, TOGGLE, measurements. FUSB302 first;
+  a TCPCI model for the HUSB311 later.
+- **Cable and port:** CC terminations on both ends, VBUS, VCONN, frames by SOP
+  type (SOP, SOP', SOP''), GoodCRC, retries, collisions, Hard Reset ordered
+  sets, all timing in emulated time.
+- **Partner:** message-level behaviour: a source with PDOs, a sink, a DRP, a
+  Type-C-only device, an e-marked cable on SOP', DisplayPort alternate mode
+  (Discover Identity/SVIDs/Modes, Enter Mode, DP Status/Configure, Attention
+  with HPD), and faults injected per message type. The layout follows the
+  partner emulators in Chromium EC (`zephyr/emul/tcpc/emul_tcpci_partner_*`,
+  BSD-3): a common core plus extensions, a transmit call answered with a
+  delivery status, control-change and disconnect notifications.
+
+DisplayPort goes straight to the RK3576, whose USB/DP PHY does the lane
+switching and orientation, so the MCU side needs no mux model: alternate mode
+is PD messaging plus what the firmware reports to Linux over UCSI (checked
+through the scripted I2C1 master).
+
+## Chip behaviour
+
+Sources: **FW** firmware branch `zlo/usb-controller` (`lib/usb/src`, mostly
+measured on the bench, some with a PD analyser); **L** Linux
+`drivers/usb/typec/tcpm/fusb302.c`; **EC** Chromium EC
+`driver/tcpm/fusb302.c`; **C** [cynthion-workspace #633](https://github.com/awtoau/cynthion-workspace/issues/633);
+**DS** the FUSB302B datasheet.
+
+### GoodCRC and receive
+
+1. AUTO_CRC does not acknowledge messages with a type above 0x0D
+   (Get_Source_Cap_Extended 0x11, Vendor_Defined 0x0F). Measured on a CY4500:
+   137 of 137 received frames up to 0x0D acknowledged, 0 of 90 above. The
+   frame still lands in the RX FIFO, so the firmware sends GoodCRC itself
+   within tReceive. (FW `ucsi_ppm_prl.c`; also seen in
+   [flipperone-linux-build-scripts #195](https://github.com/flipperdevices/flipperone-linux-build-scripts/issues/195) and C)
+   - **Not verified:** whether the filter applies with SWITCHES1.SPEC_REV =
+     01b (R2.0); an R2.0 partner never sends these types. Parameter: filter
+     always (default) or only with SPEC_REV 10b/11b.
+2. SWITCHES1.SPEC_REV 10b/11b ("Do Not Use") breaks acknowledgement of those
+   types; the partner retries three times, Soft_Resets, in a loop. (FW
+   `ucsi_ppm_phy.c`)
+3. **Not verified:** whether AUTO_CRC acknowledges extended messages
+   (Extended = 1). Parameter: acknowledged or not.
+4. The partner's GoodCRC to our transmission also goes into the RX FIFO.
+   (L, FW)
+5. I_GCRCSENT and I_TXSENT sometimes come in the opposite order. (L, fix
+   ab69f6132114)
+6. Frames received before AUTO_CRC is on stay in the RX FIFO, unacknowledged
+   and with no interrupt. (FW)
+7. A read of FIFOS while RX is empty returns an undefined byte and shifts the
+   message boundaries. (FW) RX_FLUSH while receiving breaks framing; flush
+   only with RX off. (EC)
+8. A Hard Reset does not empty the FIFOs; frames from before it stay. (FW)
+
+### Transmit
+
+9. Without SWITCHES1.TX_CCx the chip does not transmit and NACKs writes to
+   FIFOS on I2C. (FW)
+10. TOGGLE on while transmitting: the TX FIFO fills and nothing goes out.
+    (C)
+11. One TX FIFO: a second frame written while the first is still going out
+    corrupts both. (FW)
+12. When the partner is already driving CC, the chip does not wait for an
+    idle line: it aborts and raises I_COLLISION. **Not known:** whether the
+    aborted bytes stay in the TX FIFO. Parameter. (FW)
+13. Half duplex: transmitting while frames are still being read out of the
+    RX FIFO disturbs reception; a long Source_Capabilities_Extended sent that
+    way made partners retransmit and Soft_Reset. (FW)
+14. After a Hard Reset the BMC receiver hangs: I_ACTIVITY for a frame that
+    never completes, until SW_RESET. (FW)
+15. After the sink-to-source switch in a PR_Swap the first source-role
+    transmission was refused (NACK); the firmware waits about 50 ms. (FW
+    `ucsi_ppm_pe.c`)
+
+### TOGGLE and CC
+
+16. The TOGGLE state machine starts on a 0-to-1 edge of CONTROL2.TOGGLE;
+    writing 1 over 1 does not restart it. (FW)
+17. After I_TOGDONE the state machine does not keep PU_EN: CC floats and
+    BC_LVL reads vNoRd until the firmware sets the termination. (FW)
+18. Without TOG_RD_ONLY, Ra from an e-marked cable with nothing on its far
+    end stops the toggle as SRC, every 160 ms. (FW)
+19. PD receive needs TOGGLE = 0 once TOGSS has settled. (FW)
+20. The toggle can settle as SRC on CC glitches (Ra-only adapters, Rd on the
+    other pin); Audio Accessory is not supported and needs a restart. (FW, L)
+21. VCONN must be off while toggling (DS, L). There is no VCONN enable switch
+    of its own: VCONN goes on through VCONN_CCx (EC). The chip cannot present
+    Ra; one pull-up is shared by CC1 and CC2 (EC).
+
+### Measurements and interrupts
+
+22. MDAC is one-based: threshold = (code + 1) x 42 mV, x 10 with MEAS_VBUS.
+    (FW, EC)
+23. The comparator settles in roughly 30 to 350 us after MEASURE or the
+    switches change; drivers wait 50 to 350 us, the firmware relies on I2C
+    round-trip time. Parameter: settle time. (FW, L, EC)
+24. At Rp 3.0 A a connected Rd reads as BC_LVL 0b11, so only the comparator
+    can tell a detach; the reset MDAC code (2.1 V) trips on a live partner.
+    (FW)
+25. I_BC_LVL fires only on a change: the first level has to be read. VBUSOK
+    already high before init has no edge and no interrupt. BC_LVL moves
+    during PD traffic. (FW, EC)
+26. SW_RESET restores HOST_CUR and the masks. After the power blocks come on
+    the reference needs about 250 us. (FW, EC)
+
+## Checking the unknowns
+
+On the bench, with a CY4500 as the partner:
+
+- send Get_Source_Cap_Extended with SWITCHES1.SPEC_REV = 01b and see whether
+  the chip acknowledges it (item 1);
+- send any extended message and see whether it is acknowledged (item 3);
+- force a collision and read the TX FIFO state afterwards (item 12).
+
+Each answer turns a parameter into fixed behaviour.

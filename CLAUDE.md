@@ -109,7 +109,8 @@ with Emulator("FW/build/f2-release/flipperone-mcu-firmware.uf2",
   repeats)`, `screenshot()`, `screenshot_rpc()`, and `rpc()`, a session with
   `click`, `button` and `touch`.
 - **Tests:** `EMU/scripts/flipper-one/tests/test_f1emu.py` is an example and the
-  smoke test of the tools:
+  smoke test of the tools; `test_typec.py` runs the PD stack against the
+  FUSB302 model and skips itself on a firmware without it:
 
   ```sh
   F1EMU_BUILD=FW/build/f2-release python3 -m unittest discover -s EMU/scripts/flipper-one/tests -v
@@ -168,6 +169,15 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   0x40, 0x41, 0x43, 0x44, 0x46 for `power consumption` (per channel bus and
   shunt voltage: `emu.dev_set("pio", 0x40, "ch1_vshunt", 10000)` in uV,
   `"ch1_vbus"` in mV; all 0 until set).
+- **USB-C port (main bus, 0x22):** the FUSB302B port controller, INT_N on
+  GPIO34 and P0_3 of the Main Expander, with a cable and a partner on its far
+  end and one VBUS net shared with the charger (its OTG output and pull-down
+  included). So far Type-C only: terminations, BC_LVL/COMP/VBUSOK, the TOGGLE
+  state machine; no PD messages yet (a Hard Reset only reports sent). Plug
+  something: `emu.dev_set("pio", 0x22, "partner", "src")` (`snk`, `drp`, `ra`
+  for an e-marked cable alone, `audio`, `none`), with `rp 1.5`, `flip 1`,
+  `emarker 1` (`EMU/cpu/rp2350/rp2350_typec.c`). The chip behaviour it is
+  meant to reproduce: `EMU/docs/fusb302-model.md`.
 - **Control bus (I2C0):** the DRV2605L haptic driver at 0x5A with EN on
   GPIO7: auto-calibration (at the first boot, the NVM is blank), effects
   played by GO, logged to `M33MU_DRV2605L_LOG`; `emu.dev_set("i2c0", 0x5a,
@@ -179,7 +189,8 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 
 | Part | Effect on the firmware |
 |---|---|
-| USB-C PD (FUSB302) and USB mux (HD3SS3220) | PD and USB mux services report init errors |
+| USB PD messages on the FUSB302 | a PD partner never answers; no contract above 5 V |
+| USB mux (HD3SS3220) | the USB mux service reports init errors |
 | touchpad (IQS7211E) | init errors; touch still works through RPC |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
