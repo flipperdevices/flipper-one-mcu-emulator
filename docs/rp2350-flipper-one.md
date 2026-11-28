@@ -65,6 +65,13 @@ Device models:
 | `M33MU_INA219_EXTRA=0x40,...` | plain 16-bit register files at more addresses on the same pads |
 | `M33MU_PCAL6416=1` | PCAL6416A on a DW_apb_i2c bus (`_BUS`, `_ADDR`, `_EXT`, `_INT`, `_RESET`, `_LOG`) |
 | `M33MU_JD9853=1` | TE output of the display panel (`_TE` GPIO, default 5; `_HZ`, default 60; `_TE_US`, default 1000 us high per frame) |
+| `M33MU_JD9853_FRAME=<file>` | write every frame sent to the panel to this file, a binary PGM (`_CS` GPIO, default 17; `_W`, `_H`, default 258x144) |
+
+Speed:
+
+| Variable | Meaning |
+|---|---|
+| `M33MU_IDLE_PC=<start>-<end>[,...]` | code ranges, the RTOS idle task (`prvIdleTask` in the firmware's ELF), where core 0 sleeps as on WFI once it has spun 4096 cycles with no interrupt masked |
 | `M33MU_I2C1_MASTER=<script>` | I2C1 in slave mode with a scripted master, see below |
 | `M33MU_I2C1_MASTER_LOG=<file>` | results of the script (default stdout) |
 | `M33MU_I2C1_MASTER_HZ`, `_STRETCH_MS`, `_GAP_US` | SCL rate (400000), longest clock stretch (100), bus free time (50 us) |
@@ -78,8 +85,19 @@ Without `M33MU_JD9853` the firmware waits about a second for TE at boot, spinnin
 on a thread yield, which costs some 20 s of wall time, and then runs without a
 display. With it the panel is found and frames go out: the firmware starts a
 frame on a TE rising edge (a GPIO interrupt) and sends it by DMA to the HSTX
-FIFO, which takes every word at once. Pixels are not decoded; screenshots come
-through the RPC screen stream.
+FIFO, which takes every word at once. With `M33MU_JD9853_FRAME` the model
+keeps each frame (chip select low, a 4-word header, then the canvas bytes) and
+replaces the file with it; that is the firmware's canvas byte for byte, the
+same as the RPC screen stream gives, at no cost to the firmware.
+
+When the next tick is less than 4 ms away, FreeRTOS does not sleep: the idle
+task spins until the next interrupt, and the emulator runs every instruction
+of it, some 20 times slower than the chip while the UI is busy.
+`M33MU_IDLE_PC` makes that spinning a sleep. The idle task still runs 4096
+cycles after each wake before it may sleep again, so it gets through
+resuming the scheduler and switching to a task the interrupt made ready; only
+the spinning between interrupts is skipped. The UARTs move a character per
+character time while the core sleeps, as they do while it runs.
 
 GPIO interrupts work as on the chip for core 0: `INTR` (input levels, edges
 latched in virtual time and cleared by writing 1), `PROC0_INTE`/`INTF`/`INTS`

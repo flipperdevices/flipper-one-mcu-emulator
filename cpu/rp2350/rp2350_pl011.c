@@ -353,11 +353,49 @@ static void service(struct pl011 *u)
 
 void mm_rp2350_pl011_tick(mm_u64 cycles)
 {
-    g_now += cycles;
-    if (g_now < g_next_event) return;
-    service(&g_uart[0]);
-    service(&g_uart[1]);
-    recompute_next_event();
+    mm_u64 target = g_now + cycles;
+    int guard;
+    /* every event due in this step at its own time: a long step (a core
+     * asleep until its next interrupt) still moves one character per
+     * character time, not one per step */
+    for (guard = 0; guard < 100000 && g_next_event <= target; ++guard) {
+        if (g_next_event > g_now) g_now = g_next_event;
+        service(&g_uart[0]);
+        service(&g_uart[1]);
+        recompute_next_event();
+        if (g_next_event <= g_now) break; /* nothing moves forward: finish at target */
+    }
+    g_now = target;
+    if (g_next_event <= g_now) {
+        service(&g_uart[0]);
+        service(&g_uart[1]);
+        recompute_next_event();
+    }
+}
+
+mm_u64 mm_rp2350_pl011_next_event(void)
+{
+    /* cycles until a character is done (TX) or one the host sent can come in
+     * (RX); an idle RX line is left out, so a sleeping core is not woken to
+     * sample it */
+    mm_u64 next = (mm_u64)-1;
+    int i;
+    for (i = 0; i < 2; ++i) {
+        struct pl011 *u = &g_uart[i];
+        if (!u->io_open || !clock_on(u)) continue;
+        if (u->tx_shifting && u->tx_done_at < next) next = u->tx_done_at;
+        if (u->tx_count != 0u && g_now < next) next = g_now;
+        if ((u->cr & (CR_UARTEN | CR_RXE)) == (CR_UARTEN | CR_RXE)) {
+            if (!mm_uart_io_has_rx(&u->io)) (void)mm_uart_io_poll(&u->io);
+            if (mm_uart_io_has_rx(&u->io) && u->rx_next_at < next) next = u->rx_next_at;
+            if (u->rx_count != 0u && (u->ris & INT_RT) == 0u) {
+                mm_u64 rt = u->rx_last_at + 32u * bit_cycles(u);
+                if (rt < next) next = rt;
+            }
+        }
+    }
+    if (next == (mm_u64)-1) return next;
+    return (next > g_now) ? next - g_now : 1u;
 }
 
 static mm_u32 read_reg(struct pl011 *u, mm_u32 off)

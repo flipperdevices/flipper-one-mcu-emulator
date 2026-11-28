@@ -811,6 +811,62 @@ static mm_bool reload_images(struct mm_image_spec *images,
     return MM_TRUE;
 }
 
+/* M33MU_IDLE_PC=<start>-<end>[,<start>-<end>...]: code ranges (an RTOS idle
+ * task) where core 0, in thread mode with no interrupt masked, only waits for
+ * an interrupt.  Once it has run there for IDLE_SPIN_CYCLES on end, it sleeps
+ * as on WFI instead of spinning: virtual time jumps to the next interrupt.
+ * After each wake it runs IDLE_SPIN_CYCLES again before it may sleep, so
+ * the loop gets through whatever it does after an interrupt (FreeRTOS: resume
+ * the scheduler, switch to a task the interrupt made ready); only the
+ * spinning is skipped.  A range that does work without an interrupt would
+ * lose that work. */
+#define IDLE_RANGES_MAX 8
+#define IDLE_SPIN_CYCLES 4096u
+static mm_bool g_idle_in;      /* in an idle range since g_idle_since */
+static mm_u64 g_idle_since;
+static mm_u32 g_idle_start[IDLE_RANGES_MAX];
+static mm_u32 g_idle_end[IDLE_RANGES_MAX];
+static int g_idle_ranges = -1; /* -1: not read yet */
+
+static void idle_ranges_load(void)
+{
+    const char *v = getenv("M33MU_IDLE_PC");
+    g_idle_ranges = 0;
+    while (v != 0 && *v != '\0' && g_idle_ranges < IDLE_RANGES_MAX) {
+        char *end = 0;
+        unsigned long a = strtoul(v, &end, 0);
+        unsigned long b;
+        if (end == v || *end != '-') break;
+        v = end + 1;
+        b = strtoul(v, &end, 0);
+        if (end == v || b <= a) break;
+        g_idle_start[g_idle_ranges] = (mm_u32)a & ~1u;
+        g_idle_end[g_idle_ranges] = (mm_u32)b;
+        printf("[IDLE] core 0 sleeps in 0x%08lx-0x%08lx when it would spin\n", a, b);
+        g_idle_ranges++;
+        v = end;
+        if (*v == ',') v++;
+    }
+}
+
+static mm_bool idle_loop_reached(const struct mm_cpu *cpu)
+{
+    mm_u32 pc;
+    int i;
+    if (g_idle_ranges < 0) idle_ranges_load();
+    if (g_idle_ranges == 0 || cpu->mode != MM_THREAD) return MM_FALSE;
+    if (cpu->sec_state == MM_SECURE) {
+        if (cpu->primask_s != 0u || cpu->basepri_s != 0u || cpu->faultmask_s != 0u) return MM_FALSE;
+    } else {
+        if (cpu->primask_ns != 0u || cpu->basepri_ns != 0u || cpu->faultmask_ns != 0u) return MM_FALSE;
+    }
+    pc = cpu->r[15] & ~1u;
+    for (i = 0; i < g_idle_ranges; ++i) {
+        if (pc >= g_idle_start[i] && pc < g_idle_end[i]) return MM_TRUE;
+    }
+    return MM_FALSE;
+}
+
 static mm_bool target_should_run(mm_bool opt_gdb,
                                  const struct mm_gdb_stub *gdb,
                                  mm_bool tui_paused,
@@ -6098,6 +6154,20 @@ int main(int argc, char **argv)
                     }
                     reload_pending = MM_FALSE;
                     continue;
+                }
+
+                /* M33MU_IDLE_PC: core 0 spinning in an idle loop sleeps as on WFI */
+                if (execution.cores[0].cpu.sleeping || !idle_loop_reached(&execution.cores[0].cpu)) {
+                    g_idle_in = MM_FALSE;
+                } else if (!g_idle_in) {
+                    g_idle_in = MM_TRUE;
+                    g_idle_since = execution.clock.cycle_total;
+                } else if (execution.clock.cycle_total - g_idle_since >= IDLE_SPIN_CYCLES &&
+                           !(opt_gdb && mm_gdb_stub_needs_precise(&gdb)) &&
+                           !mm_nvic_any_pending_enabled(&execution.cores[0].nvic)) {
+                    execution.cores[0].cpu.sleeping = MM_TRUE;
+                    execution.cores[0].cpu.sleep_wfe = MM_FALSE;
+                    g_idle_in = MM_FALSE;
                 }
 
                 /* If CPU is sleeping (WFI/WFE), stay in low-power loop until an event or pending exception arrives. */

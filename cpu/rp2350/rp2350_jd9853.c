@@ -2,10 +2,10 @@
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  *
- * TE output of the JD9853 display panel on the Flipper One.  It exists so
- * that a firmware which waits for TE before it sends a frame finds the panel
- * there; it is NOT a model of the panel: commands and pixels on the HSTX
- * lines are not decoded.
+ * TE output and frame capture of the JD9853 display panel on the Flipper One.
+ * It exists so that a firmware which waits for TE before it sends a frame
+ * finds the panel there, and so that a test can see what was sent; it is NOT
+ * a model of the panel: register commands are not decoded.
  *
  * Environment:
  *   M33MU_JD9853=1              enable (default: off, the TE pin stays as the
@@ -13,6 +13,16 @@
  *   M33MU_JD9853_TE=5           GPIO the TE output is wired to
  *   M33MU_JD9853_HZ=60          frame rate
  *   M33MU_JD9853_TE_US=1000     how long TE stays high in each frame
+ *   M33MU_JD9853_FRAME=<file>   write every complete frame to this file, as
+ *                               a binary PGM (P5) of WxH 8-bit pixels; replaced
+ *                               atomically, so a reader never sees half a frame
+ *   M33MU_JD9853_CS=17          GPIO of the panel's chip select
+ *   M33MU_JD9853_W=258, _H=144  frame size in bytes per row, rows
+ *
+ * A frame is what the firmware's driver sends in 4-line mode: chip select low
+ * through SIO, then the HSTX FIFO gets a 4-word header and W*H bytes, a word
+ * at a time with the bytes swapped by DMA (the first byte of the buffer in
+ * bits 31:24).  The bytes are the firmware's canvas as it is in memory.
  *
  * TE is high for TE_US at the start of every frame, from virtual time 0 on,
  * whatever the panel was told (sleep, display off, TE off are not modelled).
@@ -31,7 +41,17 @@ static struct {
     mm_u64 hz;
     mm_u64 te_us;
     mm_u64 last_frame; /* frame index at the previous take_rises */
-} g = {-1, 5, 60u, 1000u, 0u};
+    /* capture */
+    const char *frame_path;
+    int cs_pin;
+    mm_u32 width, height;
+    mm_u8 *buf;
+    mm_u32 words;      /* FIFO words of the frame in progress, header included */
+    mm_bool done;      /* this CS-low span already gave a frame */
+    mm_u64 frames;
+} g = {-1, 5, 60u, 1000u, 0u, 0, 17, 258u, 144u, 0, 0u, MM_FALSE, 0u};
+
+#define HEADER_WORDS 4u
 
 static mm_u64 env_u64(const char *name, mm_u64 def)
 {
@@ -53,6 +73,21 @@ static void load_env(void)
     if (g.te_us == 0u || g.te_us * g.hz >= 1000000u) g.te_us = 1000000u / g.hz / 2u;
     printf("[JD9853] TE on GPIO%d, %llu Hz, high %llu us of each frame\n",
            g.pin, (unsigned long long)g.hz, (unsigned long long)g.te_us);
+    g.frame_path = getenv("M33MU_JD9853_FRAME");
+    if (g.frame_path != 0 && g.frame_path[0] == '\0') g.frame_path = 0;
+    if (g.frame_path != 0) {
+        g.cs_pin = (int)env_u64("M33MU_JD9853_CS", 17u);
+        g.width = (mm_u32)env_u64("M33MU_JD9853_W", 258u);
+        g.height = (mm_u32)env_u64("M33MU_JD9853_H", 144u);
+        if (g.cs_pin < 0 || g.cs_pin > 47) g.cs_pin = 17;
+        if (g.width == 0u || g.height == 0u || (g.width * g.height) % 4u != 0u) {
+            g.width = 258u;
+            g.height = 144u;
+        }
+        g.buf = (mm_u8 *)malloc(g.width * g.height);
+        if (g.buf == 0) g.frame_path = 0;
+        else printf("[JD9853] frames (%ux%u, CS GPIO%d) to %s\n", g.width, g.height, g.cs_pin, g.frame_path);
+    }
 }
 
 mm_bool mm_rp2350_jd9853_enabled(void)
@@ -110,4 +145,67 @@ mm_u64 mm_rp2350_jd9853_take_rises(void)
     n = frame - g.last_frame;
     g.last_frame = frame;
     return n;
+}
+
+/* chip select as SIO drives it: MM_TRUE when the pin is SIO, output, low */
+static mm_bool cs_low(void)
+{
+    mm_u32 out_lo, out_hi, oe_lo, oe_hi;
+    mm_u64 out, oe, bit = 1ull << g.cs_pin;
+    if (mm_rp2350_gpio_funcsel((mm_u32)g.cs_pin) != 5u) return MM_FALSE;
+    mm_rp2350_sio_pad_state(&out_lo, &out_hi, &oe_lo, &oe_hi);
+    out = (mm_u64)out_lo | ((mm_u64)out_hi << 32);
+    oe = (mm_u64)oe_lo | ((mm_u64)oe_hi << 32);
+    return ((oe & bit) != 0u && (out & bit) == 0u) ? MM_TRUE : MM_FALSE;
+}
+
+static void write_frame(void)
+{
+    char tmp[1024];
+    FILE *f;
+    snprintf(tmp, sizeof(tmp), "%s.tmp", g.frame_path);
+    f = fopen(tmp, "wb");
+    if (f == 0) return;
+    fprintf(f, "P5\n%u %u\n255\n", g.width, g.height);
+    fwrite(g.buf, 1, g.width * g.height, f);
+    fclose(f);
+    if (rename(tmp, g.frame_path) == 0) g.frames++;
+}
+
+void mm_rp2350_jd9853_sio_written(void)
+{
+    if (g.enabled <= 0 || g.frame_path == 0) return;
+    if (!cs_low()) {  /* chip select up: the next low starts a frame */
+        g.words = 0u;
+        g.done = MM_FALSE;
+    }
+}
+
+void mm_rp2350_jd9853_hstx_word(mm_u32 word)
+{
+    mm_u32 total;
+    if (!mm_rp2350_jd9853_enabled() || g.frame_path == 0) return;
+    if (!cs_low()) {
+        g.words = 0u;
+        g.done = MM_FALSE;
+        return;
+    }
+    if (g.done) return;
+    total = HEADER_WORDS + g.width * g.height / 4u;
+    if (g.words >= HEADER_WORDS) {
+        mm_u32 i = (g.words - HEADER_WORDS) * 4u;
+        g.buf[i] = (mm_u8)(word >> 24);
+        g.buf[i + 1u] = (mm_u8)(word >> 16);
+        g.buf[i + 2u] = (mm_u8)(word >> 8);
+        g.buf[i + 3u] = (mm_u8)word;
+    }
+    if (++g.words == total) {
+        write_frame();
+        g.done = MM_TRUE;
+    }
+}
+
+mm_u64 mm_rp2350_jd9853_frames(void)
+{
+    return g.frames;
 }

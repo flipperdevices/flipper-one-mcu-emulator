@@ -2264,11 +2264,19 @@ static mm_bool bank_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32
     return MM_TRUE;
 }
 
+/* SIO GPIO outputs or output enables were written (registers or the GPIO
+ * coprocessor): tell the pad listeners and the display model (chip select). */
+static void sio_outputs_written(void)
+{
+    mm_rp2350_gpio_publish();
+    mm_rp2350_jd9853_sio_written();
+}
+
 static mm_bool sio_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
 {
     mm_bool ok = sio_write_regs(opaque, offset, size_bytes, value);
     /* GPIO OUT/OE and their HI/SET/CLR/XOR forms: 0x010..0x04c. */
-    if (ok && offset >= SIO_GPIO_OUT && offset < SIO_GPIO_OE_XOR + 8u) mm_rp2350_gpio_publish();
+    if (ok && offset >= SIO_GPIO_OUT && offset < SIO_GPIO_OE_XOR + 8u) sio_outputs_written();
     return ok;
 }
 
@@ -2332,6 +2340,7 @@ static mm_bool hstx_fifo_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, m
     }
     if (offset == HSTX_FIFO_FIFO) {
         csr = hstx_ctrl.regs[HSTX_CTRL_CSR / 4u];
+        mm_rp2350_jd9853_hstx_word(value);
         if ((csr & 1u) != 0u) {
             fifo->count = 0u;
             fifo->head = 0u;
@@ -3240,7 +3249,7 @@ static void cp0_apply_oe_bit(mm_u8 bit, mm_u8 op, mm_bool conditional, mm_u32 co
     cp0_apply_oe_mask_64((mm_u32)mask, (mm_u32)(mask >> 32), op, allowed_lo, allowed_hi);
 }
 
-mm_bool mm_rp2350_cp0_mcr(enum mm_sec_state sec, mm_u8 op1, mm_u8 crn, mm_u8 crm, mm_u8 op2, mm_u32 value)
+static mm_bool cp0_mcr(enum mm_sec_state sec, mm_u8 op1, mm_u8 crn, mm_u8 crm, mm_u8 op2, mm_u32 value)
 {
     mm_u8 group;
     mm_bool hi;
@@ -3302,7 +3311,7 @@ mm_bool mm_rp2350_cp0_mrc(enum mm_sec_state sec, mm_u8 op1, mm_u8 crn, mm_u8 crm
     return MM_FALSE;
 }
 
-mm_bool mm_rp2350_cp0_mcrr(enum mm_sec_state sec, mm_u8 op1, mm_u8 crm, mm_u32 lo, mm_u32 hi)
+static mm_bool cp0_mcrr(enum mm_sec_state sec, mm_u8 op1, mm_u8 crm, mm_u32 lo, mm_u32 hi)
 {
     mm_u8 group;
     mm_u32 allowed_lo = access_mask_lo(sec);
@@ -3345,6 +3354,21 @@ mm_bool mm_rp2350_cp0_mcrr(enum mm_sec_state sec, mm_u8 op1, mm_u8 crm, mm_u32 l
         }
     }
     return MM_FALSE;
+}
+
+/* GPIO coprocessor writes move SIO outputs like SIO register writes do */
+mm_bool mm_rp2350_cp0_mcr(enum mm_sec_state sec, mm_u8 op1, mm_u8 crn, mm_u8 crm, mm_u8 op2, mm_u32 value)
+{
+    if (!cp0_mcr(sec, op1, crn, crm, op2, value)) return MM_FALSE;
+    sio_outputs_written();
+    return MM_TRUE;
+}
+
+mm_bool mm_rp2350_cp0_mcrr(enum mm_sec_state sec, mm_u8 op1, mm_u8 crm, mm_u32 lo, mm_u32 hi)
+{
+    if (!cp0_mcrr(sec, op1, crm, lo, hi)) return MM_FALSE;
+    sio_outputs_written();
+    return MM_TRUE;
 }
 
 mm_bool mm_rp2350_cp0_mrrc(enum mm_sec_state sec, mm_u8 op1, mm_u8 crm, mm_u32 *lo_out, mm_u32 *hi_out)
