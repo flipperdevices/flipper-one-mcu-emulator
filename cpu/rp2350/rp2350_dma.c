@@ -7,10 +7,13 @@
  * (NVIC 10..13, level sensitive), CHAN_ABORT, MULTI_CHAN_TRIGGER and the
  * atomic register aliases.  (Replaces the channel-0-only model.)
  *
- * Timing is not modelled: a triggered channel runs to completion at once,
- * except that transfers to/from a PIO FIFO are paced by running the state
- * machine (mm_rp2350_pio_dreq_wait), as the original model did.  TIMER
- * pacing, sniffer CRC and the DMA MPU/SECCFG are register files only.
+ * Timing: a triggered channel moves data at once, except that a transfer to
+ * or from a PIO FIFO is paced by its DREQ, as on the chip: while the FIFO is
+ * full (TX) or empty (RX) the channel stays BUSY with the rest of its count,
+ * the core goes on, and the PIO wakes the channel after each state machine
+ * cycle (mm_rp2350_dma_service).  A channel whose state machine never moves
+ * stays BUSY, as on the chip.  Other DREQs, TIMER pacing, sniffer CRC and the
+ * DMA MPU/SECCFG are register files only.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -45,7 +48,11 @@ struct dma_ch {
     mm_u32 count_reload;/* TRANS_COUNT as written (mode in 31:28) */
     mm_u32 ctrl;
     mm_u64 transfers;
+    mm_u64 dreq_waits;  /* times it stopped for its DREQ */
 };
+
+/* channels stopped mid-transfer for a PIO DREQ, bit n = channel n */
+mm_u32 mm_rp2350_dma_waiting;
 
 static struct {
     struct dma_ch ch[DMA_NCH];
@@ -92,6 +99,7 @@ mm_bool mm_rp2350_dma_line(mm_u32 irq)
 
 void mm_rp2350_dma_poll(void)
 {
+    mm_rp2350_dma_service();
     /* level-sensitive lines: re-pend after the handler returned */
     dma_update_irq();
 }
@@ -117,7 +125,7 @@ static mm_u32 next_addr(mm_u32 addr, mm_u32 step, mm_bool incr, mm_bool rev, mm_
 
 static void dma_trigger(mm_u32 c);
 
-static void dma_run(mm_u32 c)
+static void dma_run(mm_u32 c, mm_bool resume)
 {
     struct dma_ch *ch = &g_dma.ch[c];
     struct mm_memmap *map = mm_memmap_current();
@@ -143,7 +151,7 @@ static void dma_run(mm_u32 c)
                     ? MM_TRUE : MM_FALSE;
     }
 
-    if (mode == 0xfu) {
+    if (mode == 0xfu && !resume) {
         /* endless: run one reload's worth so the CPU makes progress */
         n = ch->count_reload & 0x0fffffffu;
     }
@@ -151,10 +159,19 @@ static void dma_run(mm_u32 c)
         printf("[DMA] ch%u run %u x %uB %08x -> %08x ctrl=%08x\n", c, n, step, ch->read_addr, ch->write_addr, ch->ctrl);
     }
     ch->ctrl |= CTRL_BUSY;
+    mm_rp2350_dma_waiting &= ~(1u << c);
     for (i = 0; i < n && map != 0; ++i) {
         mm_u32 v = 0u;
-        (void)mm_rp2350_pio_dreq_wait(ch->read_addr, MM_FALSE);
-        (void)mm_rp2350_pio_dreq_wait(ch->write_addr, MM_TRUE);
+        if (!mm_rp2350_pio_dreq_ready(ch->read_addr, MM_FALSE) ||
+            !mm_rp2350_pio_dreq_ready(ch->write_addr, MM_TRUE)) {
+            /* the DREQ holds the channel: keep the rest for later */
+            ch->transfers += i;
+            ch->count = (ch->count & 0xf0000000u) | (n - i);
+            ch->dreq_waits++;
+            mm_rp2350_dma_waiting |= 1u << c;
+            if (probe) mm_rp2350_probe_dma(c, probe_dst, step, probe_words, probe_n, i);
+            return;
+        }
         (void)mm_memmap_read(map, MM_SECURE, ch->read_addr, step, &v);
         if (ch->ctrl & CTRL_BSWAP) v = bswap_val(v, step);
         if (probe && probe_n < 32u) probe_words[probe_n++] = v;
@@ -165,7 +182,7 @@ static void dma_run(mm_u32 c)
     }
     ch->transfers += i;
     if (probe) mm_rp2350_probe_dma(c, probe_dst, step, probe_words, probe_n, i);
-    ch->count = (mode == 0xfu) ? ch->count : 0u;
+    ch->count = (mode == 0xfu) ? (ch->count_reload & 0x0fffffffu) : 0u;
     ch->ctrl &= ~CTRL_BUSY;
     if ((ch->ctrl & CTRL_IRQ_QUIET) == 0u) {
         g_dma.intr |= 1u << c;
@@ -182,11 +199,27 @@ static void dma_trigger(mm_u32 c)
 {
     struct dma_ch *ch = &g_dma.ch[c & 0xfu];
     if ((ch->ctrl & CTRL_EN) == 0u) return;
+    if (mm_rp2350_dma_waiting & (1u << (c & 0xfu))) return; /* busy: a trigger does nothing */
     if (g_dma.depth > 64) return; /* runaway chain/self-trigger guard */
     ch->count = ch->count_reload & 0x0fffffffu;
     g_dma.depth++;
-    dma_run(c & 0xfu);
+    dma_run(c & 0xfu, MM_FALSE);
     g_dma.depth--;
+}
+
+/* Let channels held by a PIO DREQ move what they can now. */
+void mm_rp2350_dma_service(void)
+{
+    mm_u32 c;
+    mm_u32 waiting = mm_rp2350_dma_waiting;
+    if (waiting == 0u || g_dma.depth > 0) return;
+    for (c = 0; c < DMA_NCH; ++c) {
+        if ((waiting & (1u << c)) == 0u) continue;
+        if ((g_dma.ch[c].ctrl & CTRL_EN) == 0u) continue; /* paused while disabled */
+        g_dma.depth++;
+        dma_run(c, MM_TRUE);
+        g_dma.depth--;
+    }
 }
 
 static mm_u32 ch_read(mm_u32 c, mm_u32 r)
@@ -267,7 +300,13 @@ static void dma_reg_write(mm_u32 off, mm_u32 v)
         for (i = 0; i < DMA_NCH; ++i) if (v & (1u << i)) dma_trigger(i);
         break;
     case 0x464: /* CHAN_ABORT */
-        for (i = 0; i < DMA_NCH; ++i) if (v & (1u << i)) { g_dma.ch[i].count = 0u; g_dma.ch[i].ctrl &= ~CTRL_BUSY; }
+        for (i = 0; i < DMA_NCH; ++i) {
+            if (v & (1u << i)) {
+                g_dma.ch[i].count = 0u;
+                g_dma.ch[i].ctrl &= ~CTRL_BUSY;
+                mm_rp2350_dma_waiting &= ~(1u << i);
+            }
+        }
         break;
     default:
         g_dma.misc[(off & 0xfffu) / 4u] = v; break;
@@ -329,8 +368,10 @@ void mm_rp2350_dma_stats(void)
 {
     mm_u32 i;
     for (i = 0; i < DMA_NCH; ++i) {
-        if (g_dma.ch[i].transfers) {
-            fprintf(stderr, "[DMA] ch%u: %llu transfers\n", i, (unsigned long long)g_dma.ch[i].transfers);
+        if (g_dma.ch[i].transfers || (mm_rp2350_dma_waiting & (1u << i))) {
+            fprintf(stderr, "[DMA] ch%u: %llu transfers, %llu DREQ waits%s\n", i,
+                    (unsigned long long)g_dma.ch[i].transfers, (unsigned long long)g_dma.ch[i].dreq_waits,
+                    (mm_rp2350_dma_waiting & (1u << i)) ? ", still waiting for its DREQ" : "");
         }
     }
 }

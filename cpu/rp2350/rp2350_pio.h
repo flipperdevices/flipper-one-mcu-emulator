@@ -30,10 +30,10 @@ void mm_rp2350_pio_dump(void);
 void mm_rp2350_pio_pad_state(mm_u32 *out_lo, mm_u32 *out_hi, mm_u32 *oe_lo, mm_u32 *oe_hi);
 
 /*
- * DMA pacing helper: if `addr` is a PIO TX (write) or RX (read) FIFO register
- * of an enabled state machine, run the PIO until the transfer can proceed.
- * Returns MM_TRUE when the FIFO is ready, MM_FALSE when it stayed blocked.
+ * DREQ of a PIO FIFO, for DMA pacing: MM_FALSE when `addr` is the TX (write)
+ * FIFO of an enabled state machine and it is full, or its RX (read) FIFO and
+ * it is empty; MM_TRUE otherwise (any other address is not paced).
  */
-mm_bool mm_rp2350_pio_dreq_wait(mm_u32 addr, mm_bool is_write);
+mm_bool mm_rp2350_pio_dreq_ready(mm_u32 addr, mm_bool is_write);
 
 #endif /* M33MU_CPU_RP2350_PIO_H */

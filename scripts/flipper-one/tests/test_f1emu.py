@@ -113,5 +113,21 @@ class DeviceTest(unittest.TestCase):
         self.assertRegex(self.dev.cli("uptime"), r"Uptime: 0h0m[01]s")
 
 
+@unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
+class HostPoweredTest(unittest.TestCase):
+    def test_dma_waiting_on_pio_does_not_stop_the_core(self):
+        # host rails read as on: the firmware starts the CPU app and a DMA
+        # channel waits for screen data from the host through a PIO state
+        # machine that never gets any; the core must go on
+        with Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
+                      os.path.join(BUILD, "partition_table.uf2"),
+                      env={"M33MU_PCAL6416_MAIN_EXT": "0xffff"}) as emu:
+            dev = Device(emu)
+            dev.boot()
+            emu.run(2.0)
+            self.assertIn("cpu_app", dev.cli("desktop get_run_app"))
+            self.assertIn("Uptime:", dev.cli("uptime"))
+
+
 if __name__ == "__main__":
     unittest.main()

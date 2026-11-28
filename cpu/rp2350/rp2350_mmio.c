@@ -2578,14 +2578,6 @@ static void dma_do_transfer(void)
     if (map != 0) {
         for (i = 0; i < count; ++i) {
             value = 0u;
-            /*
-             * The channel model transfers in one go, so a PIO FIFO at either
-             * end is paced here: the state machine is run until the FIFO can
-             * take (or supply) the next word. Transfers that do not touch a
-             * PIO FIFO are unaffected.
-             */
-            (void)mm_rp2350_pio_dreq_wait(read_addr, MM_FALSE);
-            (void)mm_rp2350_pio_dreq_wait(write_addr, MM_TRUE);
             (void)mm_memmap_read(map, MM_NONSECURE, read_addr, step, &value);
             (void)mm_memmap_write(map, MM_NONSECURE, write_addr, step, value);
             if (incr_read) read_addr += step;

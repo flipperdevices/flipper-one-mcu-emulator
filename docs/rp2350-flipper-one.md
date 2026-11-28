@@ -171,6 +171,12 @@ An image that keeps the two writes apart reads `11 11 00 00 00 00 22 22`.
 [scripts/flipper-one](../scripts/flipper-one/README.md) has the scripts used
 for #263 and #284, a runner and a checker.
 
+DMA moves data at once, except to or from a PIO FIFO, where it follows the
+FIFO's DREQ as on the chip: a channel whose FIFO is full (TX) or empty (RX)
+stays BUSY with the rest of its count while the core runs, and goes on after
+the state machine cycles that make room or data. A channel whose state
+machine never moves stays BUSY; the exit report lists it.
+
 ## Not modelled
 
 - Time is emulated time. Durations in the logs are not board timings.

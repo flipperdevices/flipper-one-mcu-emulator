@@ -33,6 +33,7 @@
 #include "rp2350/rp2350_pio.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_i2c_dev.h"
+#include "rp2350/rp2350_dma.h"
 #include "m33mu/mmio.h"
 #include "m33mu/nvic.h"
 
@@ -1352,7 +1353,6 @@ mm_bool mm_rp2350_pio_register(struct mmio_bus *bus)
 
 /* Bound so a long idle skip cannot turn into an unbounded loop. */
 #define PIO_MAX_TICK_CYCLES  (1u << 20)
-#define PIO_DREQ_MAX_CYCLES  (1u << 20)
 
 static mm_u32 pio_active_mask(void)
 {
@@ -1411,6 +1411,8 @@ static void pio_run_cycles(mm_u64 cycles, mm_u32 active)
                 if (g_ext_on) pio_ext_step();
             }
         }
+        /* DMA channels held by a FIFO's DREQ move what they can now */
+        if (mm_rp2350_dma_waiting != 0u) mm_rp2350_dma_service();
         /* once every enabled state machine has sat stalled with no
          * state change for a whole clock-divider period, nothing can change
          * until the CPU touches the PIO again, so skip the rest of the tick
@@ -1482,14 +1484,12 @@ void mm_rp2350_pio_tick(mm_u64 cycles)
     }
 }
 
-mm_bool mm_rp2350_pio_dreq_wait(mm_u32 addr, mm_bool is_write)
+mm_bool mm_rp2350_pio_dreq_ready(mm_u32 addr, mm_bool is_write)
 {
     struct pio_block *b = 0;
     struct pio_sm *s;
     mm_u32 off = 0u;
     mm_u32 smi;
-    mm_u32 active;
-    mm_u32 guard;
 
     for (smi = 0; smi < PIO_COUNT; ++smi) {
         mm_u32 base = PIO0_BASE + smi * PIO_INSTANCE_STRIDE;
@@ -1508,21 +1508,9 @@ mm_bool mm_rp2350_pio_dreq_wait(mm_u32 addr, mm_bool is_write)
         smi = (off - PIO_RXF0) / 4u;
     }
     s = &b->sm[smi];
-    active = pio_active_mask();
-    if ((active & (1u << b->index)) == 0u || (b->sm_enable & (1u << smi)) == 0u) {
-        /* Nothing is draining the FIFO; behave as an unpaced transfer. */
-        return MM_TRUE;
+    if ((pio_active_mask() & (1u << b->index)) == 0u || (b->sm_enable & (1u << smi)) == 0u) {
+        return MM_TRUE; /* nothing drains or fills the FIFO: not paced */
     }
-    pio_pads_snapshot();
-    for (guard = 0; guard < PIO_DREQ_MAX_CYCLES; ++guard) {
-        if (is_write) {
-            if ((mm_u32)s->tx.count < sm_tx_depth(s)) break;
-        } else {
-            if (s->rx.count != 0u) break;
-        }
-        pio_run_cycles(1u, active);
-    }
-    for (smi = 0; smi < PIO_COUNT; ++smi) pio_update_irqs(&g_pio[smi]);
     if (is_write) return ((mm_u32)s->tx.count < sm_tx_depth(s)) ? MM_TRUE : MM_FALSE;
     return (s->rx.count != 0u) ? MM_TRUE : MM_FALSE;
 }

@@ -12,6 +12,10 @@
 mm_bool mm_rp2350_dma_register(struct mmio_bus *bus);
 void mm_rp2350_dma_set_nvic(struct mm_nvic *nvic);
 void mm_rp2350_dma_poll(void);
+/* Channels held by a PIO DREQ (bit n = channel n), and the call that lets
+ * them move what they can; the PIO calls it after each state machine cycle. */
+extern mm_u32 mm_rp2350_dma_waiting;
+void mm_rp2350_dma_service(void);
 mm_bool mm_rp2350_dma_line(mm_u32 irq);
 void mm_rp2350_dma_stats(void);
 
