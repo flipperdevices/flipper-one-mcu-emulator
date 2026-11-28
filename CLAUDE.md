@@ -154,9 +154,11 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 - **RP2350 core peripherals:** UART, DMA, timers, GPIO with interrupts, PIO,
   OTP, SHA-256, flash with the partition table, watchdog.
 - **Display:** the TE output and frame capture of the JD9853 display.
-- **Control Expander:** a PCAL6416A on I2C0, with its INT line.
-- **Main bus (PIO I2C):** an INA219 at 0x45, and a plain register file for the
-  Main Expander at 0x20.
+- **Expanders:** PCAL6416A models with INT, RESET and input latching: the
+  Control Expander on I2C0 and the Main Expander at 0x20 on the main bus (PIO
+  I2C), through which the charger, PD controller and power-good lines reach
+  the MCU.
+- **Main bus (PIO I2C):** an INA219 at 0x45.
 - **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
   `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`.
 
@@ -167,7 +169,6 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 | battery gauge (BQ28Z620) and charger (BQ2579X) | power service reports init errors; no charge data |
 | USB-C PD (FUSB302) and USB mux (HD3SS3220) | PD and USB mux services report init errors |
 | touchpad (IQS7211E) and haptic driver (DRV2605L) | init errors; touch still works through RPC |
-| Main Expander as a device | its inputs read 0, no INT |
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
 | host CPU power, reset and interrupt pins | no Linux start/stop |
 | USB device (the USB CLI) | use the UART CLI |

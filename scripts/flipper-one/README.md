@@ -9,7 +9,7 @@ further down.
 
 `f1emu/` is a Python package (standard library only) and `f1emu.py` its
 command line. It starts m33mu with `--gdb --no-realtime` and the board models
-(display TE, Control Expander, INA219, Main Expander register file), attaches
+(display TE, Control and Main Expander, INA219), attaches
 UART1, the firmware's CLI, through the GDB monitor commands
 ([docs/gdb-monitor.md](../../docs/gdb-monitor.md)), and moves virtual time
 forward only while it waits for output. Every timeout is virtual time. On

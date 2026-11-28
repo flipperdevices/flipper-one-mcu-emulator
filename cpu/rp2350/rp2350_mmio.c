@@ -9,7 +9,7 @@
 #include "rp2350/cpu_config.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
-#include "rp2350/rp2350_pcal6416.h"
+#include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_jd9853.h"
 #include "rp2350/rp2350_dma.h"
 #include "rp2350/rp2350_pio.h"
@@ -1509,12 +1509,14 @@ static void sio_sync_inputs(void)
                 ((mm_u32)(pu >> 32) & ~sio.oe_hi & ~oe_hi);
     /* pads an external device model holds (the INT line of the
      * PCAL6416A model with its pull-up, M33MU_PCAL6416=1) */
-    if (mm_rp2350_pcal6416_enabled()) {
+    /* pins device models hold (the PCAL6416A INT lines with their pull-ups) */
+    {
         mm_u64 high = 0u;
         mm_u64 low = 0u;
-        mm_rp2350_pcal6416_pads(&high, &low);
-        sio.in_lo = (sio.in_lo | ((mm_u32)high & ~sio.oe_lo & ~oe_lo)) & ~(mm_u32)low;
-        sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~sio.oe_hi & ~oe_hi)) & ~(mm_u32)(low >> 32);
+        if (mm_rp2350_i2c_dev_pads(&high, &low)) {
+            sio.in_lo = (sio.in_lo | ((mm_u32)high & ~sio.oe_lo & ~oe_lo)) & ~(mm_u32)low;
+            sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~sio.oe_hi & ~oe_hi)) & ~(mm_u32)(low >> 32);
+        }
     }
     /* TE output of the display panel (M33MU_JD9853=1) */
     if (mm_rp2350_jd9853_enabled()) {

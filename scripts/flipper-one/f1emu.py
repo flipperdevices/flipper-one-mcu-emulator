@@ -11,8 +11,7 @@ time:
   --shot PNG         save the screen (the last frame sent to the panel)
   --run SECONDS      let the firmware run
   --power-cycle      off and on again, then wait for the prompt
-The board models (display TE, Control Expander, INA219, Main Expander register
-file) are on; --no-models turns them off, -e NAME=VALUE sets any M33MU_*.
+The board models (display TE, Control and Main Expander, INA219) are on; --no-models turns them off, -e NAME=VALUE sets any M33MU_*.
 Exit status 1 with a one-line reason on failure.
 """
 

@@ -301,6 +301,22 @@ mm_u64 mm_rp2350_i2c_pio_pads(mm_u64 levels)
     return g_pads.sda_low ? (1ull << g_pads.sda_pin) : 0u;
 }
 
+mm_bool mm_rp2350_i2c_dev_pads(mm_u64 *high, mm_u64 *low)
+{
+    mm_bool any = MM_FALSE;
+    mm_u32 i, k;
+    mm_rp2350_i2c_devices_init();
+    for (i = 0; i < MM_RP2350_I2C_BUSES; ++i) {
+        for (k = 0; k < g_bus[i].n; ++k) {
+            const struct i2c_dev *d = &g_bus[i].dev[k];
+            if (d->ops->pads == 0) continue;
+            d->ops->pads(d->ctx, high, low);
+            any = MM_TRUE;
+        }
+    }
+    return any;
+}
+
 void mm_rp2350_i2c_dev_stats(void)
 {
     mm_u32 i;

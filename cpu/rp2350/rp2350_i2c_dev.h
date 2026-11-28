@@ -36,6 +36,10 @@ struct mm_rp2350_i2c_dev_ops {
     void (*read_ack)(void *ctx, mm_u64 t, mm_bool ack);
     /* the transfer ends: STOP, or a repeated START (restart) */
     void (*stop)(void *ctx, mm_u64 t, mm_bool restart);
+    /* pins the device presents to the MCU besides the bus (INT, ...), bit n =
+     * GPIOn: *high pulled up unless the MCU drives the pin, *low pulled low;
+     * also where a device samples its input pins (RESET); may be 0 */
+    void (*pads)(void *ctx, mm_u64 *high, mm_u64 *low);
 };
 
 /* Attach a device at addr7 on a bus; MM_FALSE when the address is taken. */
@@ -61,6 +65,10 @@ void mm_rp2350_i2c_stop(mm_u32 bus, mm_u64 t);
  * GPIOn).  The devices react one step after an edge (their hold time).
  */
 mm_u64 mm_rp2350_i2c_pio_pads(mm_u64 levels);
+
+/* The pins of every attached device (ops.pads), OR-ed together; MM_FALSE when
+ * no device has any. */
+mm_bool mm_rp2350_i2c_dev_pads(mm_u64 *high, mm_u64 *low);
 
 /* Counters, printed in the exit report. */
 void mm_rp2350_i2c_dev_stats(void);
