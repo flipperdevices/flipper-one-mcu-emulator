@@ -37,9 +37,15 @@
  * MODE_SELECT decides who attaches: DRP either, UFP a host only, DFP a device
  * only; DISABLE_TERM nobody.
  *
- * The switches: on 3 ms after their enable (soft start), PG high then; PG
- * low at once when the enable goes or a fault is set (`usba_fault 1`,
- * `typec_fault 1`).  No load, no current limit, no VBUS of these ports.
+ * The switches: on 3 ms after their enable (soft start), off at once when the
+ * enable goes or a fault is set (`usba_fault 1`, `typec_fault 1`).  PG is open
+ * drain, pulled up to VCC3V3_CONTROL: high while the switch is on, low while
+ * it has its input (the rail) but the output is not up, and high again with
+ * the rail off, the switch unpowered.  The Type-C switch's enable is a NOR of
+ * MUX_ID (the mux's ID, low as DFP) and MUX_EN (P0_7): on only with both low.
+ * INT_N reaches P0_4 through a level shifter that is off without the mux's
+ * 3.3 V, so it reads high then.  No load, no current limit, no VBUS of these
+ * ports.
  *
  * Environment:
  *   M33MU_HD3SS3220=1          enable (default: off; needs M33MU_PCAL6416_MAIN)
@@ -74,6 +80,8 @@ struct sw {
     mm_bool en;
     mm_bool on;
     int fault;
+    mm_bool pg_known;
+    mm_bool pg_high;
     struct mm_rp2350_ev ev;
 };
 
@@ -142,6 +150,19 @@ static void drive_int(mm_u64 t)
 
 /* ---- the switches ---- */
 
+/* PG: open drain, pulled up to VCC3V3_CONTROL (always there); low only while
+ * the switch has its input and its output is not up */
+static void pg_drive(mm_u64 t, struct sw *s)
+{
+    mm_bool high = (!g.powered || s->on) ? MM_TRUE : MM_FALSE;
+    if (s->pg_known && s->pg_high == high) return;
+    s->pg_known = MM_TRUE;
+    s->pg_high = high;
+    exp_inputs(s->pg_bit, high ? s->pg_bit : 0u);
+    logf_head(t, s->name);
+    fprintf(g.log, " PG %s%s\n", high ? "high" : "low", g.powered ? "" : " (no input: pulled up)");
+}
+
 static void sw_update(mm_u64 t, struct sw *s, mm_bool en)
 {
     s->en = en;
@@ -153,10 +174,10 @@ static void sw_update(mm_u64 t, struct sw *s, mm_bool en)
         mm_rp2350_ev_cancel(&s->ev);
         if (s->on) {
             s->on = MM_FALSE;
-            exp_inputs(s->pg_bit, 0u);
             logf_head(t, s->name);
-            fprintf(g.log, " off%s, PG low\n", s->fault && en ? " (fault)" : "");
+            fprintf(g.log, " off%s\n", s->fault && en ? " (fault)" : "");
         }
+        pg_drive(t, s);
         return;
     }
     if (!s->on && !s->ev.armed) {
@@ -164,6 +185,7 @@ static void sw_update(mm_u64 t, struct sw *s, mm_bool en)
         logf_head(t, s->name);
         fprintf(g.log, " enabled, soft start\n");
     }
+    pg_drive(t, s);
 }
 
 static void on_sw(void *ctx, mm_u64 at)
@@ -171,9 +193,9 @@ static void on_sw(void *ctx, mm_u64 at)
     struct sw *s = (struct sw *)ctx;
     if (!s->en || s->fault) return;
     s->on = MM_TRUE;
-    exp_inputs(s->pg_bit, s->pg_bit);
     logf_head(at, s->name);
-    fprintf(g.log, " on, PG high\n");
+    fprintf(g.log, " on\n");
+    pg_drive(at, s);
     fflush(g.log);
 }
 
@@ -414,8 +436,8 @@ void mm_rp2350_upports_attach(void)
         g.enabled = 0;
         return;
     }
-    /* nothing powered yet: both power-good lines low, INT_N released */
-    exp_inputs((mm_u16)(BIT_A_PG | BIT_C_PG | BIT_INT), BIT_INT);
+    /* INT_N released: the level shifter is off without the mux's 3.3 V */
+    exp_inputs(BIT_INT, BIT_INT);
     on_expander(0, mm_rp2350_now_cycles(), mm_rp2350_pcal6416_driven_high(MM_RP2350_I2C_PIO, EXP_ADDR));
     fprintf(g.log, "# upper USB ports (emulated, not silicon): HD3SS3220 at 0x47 on the VCC5V0_DEVICE rail, "
                    "two TPS25210 switches; t_us = emulated time since reset\n");

@@ -195,7 +195,8 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   the TPS25210 switches of the upper Type-C and USB-A, on the VCC5V0_DEVICE
   rail. All of it follows the Main Expander's outputs (P1_3 rail, P1_2 USB-A
   enable, P0_7 nMUX_EN; the lines are pulled down): the mux answers on I2C
-  only with the rail on, the switches report power good on P0_5/P0_6, the
+  only with the rail on, the switches report power good on P0_5/P0_6 (pulled
+  up: high without the rail too, low only while a powered switch is off), the
   mux's INT_N goes to P0_4. Plug into the upper Type-C:
   `emu.dev_set("pio", 0x47, "attach", "snk")` (`src`, `audio`, `debug`,
   `none`; `flip`, `current`, `usba_fault`, `typec_fault`;

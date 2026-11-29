@@ -88,7 +88,8 @@ class UpperPortsTest(unittest.TestCase):
         self.plug("snk")
         self.assertEqual(self.reg(0x09), 0x70)  # Attached.SRC, CC1, interrupt
         self.assertIn("INT_N     low", self.log())
-        self.assertIn("TYPE-C SW on, PG high", self.log())
+        self.assertIn("TYPE-C SW on", self.log())
+        self.assertIn("TYPE-C SW PG high", self.log())
 
     def test_the_type_c_switch_needs_mux_en(self):
         self.ext(RAIL, 1)
@@ -129,9 +130,21 @@ class UpperPortsTest(unittest.TestCase):
         self.assertNotIn("USB-A SW  on", self.log())  # no rail, no switch
         self.ext(RAIL, 1)
         self.emu.run(0.01)
-        self.assertIn("USB-A SW  on, PG high", self.log())
+        self.assertIn("USB-A SW  on", self.log())
         self.set("usba_fault", 1)
-        self.assertIn("USB-A SW  off (fault), PG low", self.log())
+        self.assertIn("USB-A SW  off (fault)", self.log())
+        self.assertTrue(self.log().rstrip().endswith("USB-A SW  PG low"))
+
+    def test_power_good_reads_high_without_the_rail(self):
+        # PG is pulled up to VCC3V3_CONTROL: an unpowered switch reads as good
+        out = self.dev.cli("i2c read main 20 00 1")  # the Main Expander's input port 0
+        m = re.search(r"register 0x00: ([0-9A-Fa-f]{2})", out)
+        self.assertIsNotNone(m, out)
+        self.assertEqual(int(m.group(1), 16) & 0x60, 0x60)
+        self.ext(RAIL, 1)
+        self.emu.run(0.01)
+        out = self.dev.cli("i2c read main 20 00 1")
+        self.assertEqual(int(re.search(r"register 0x00: ([0-9A-Fa-f]{2})", out).group(1), 16) & 0x60, 0)
 
 
 if __name__ == "__main__":
