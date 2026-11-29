@@ -305,12 +305,19 @@ class Emulator:
         e.g. "write_read 69 05 04 : 4") and return its RESULT line; the
         emulator runs until the transfer is over. Needs the emulator started
         with env M33MU_I2C1_MASTER=live."""
-        self.gdb.must(f"i2c1 {command}")
+        queued = self.gdb.must(f"i2c1 {command}").strip()
+        mine = f"RESULT {queued} " if queued.startswith("line=") else None
         waited = 0.0
         while True:
-            state, _, last = self.gdb.must("i2c1").partition("\n")
-            if state.strip() == "idle":
-                return last.strip()
+            state, _, results = self.gdb.must("i2c1").partition("\n")
+            lines = [r.strip() for r in results.splitlines() if r.strip()]
+            if mine is not None:
+                # other masters of the queue (the host model) add results too
+                found = [r for r in lines if r.startswith(mine)]
+                if found:
+                    return found[0]
+            elif state.strip() == "idle":
+                return lines[0] if lines else ""  # newest first
             if waited >= timeout:
                 raise TimeoutError(f"i2c1 {command}: still busy after {timeout} s")
             self.run(step)

@@ -79,6 +79,7 @@
 #define M_MAX_CMDS  256u
 #define M_MAX_BYTES 64u
 #define M_MAX_TEXT  200u
+#define M_HIST      16u
 
 enum { K_WAIT_LOG = 1, K_DELAY_US, K_WRITE, K_READ, K_WRITE_READ, K_LOG, K_GAP_US, K_IRQ_HOLD };
 enum { R_NEXT = 0, R_DELAY, R_WAIT, R_XFER, R_DONE };
@@ -140,6 +141,10 @@ static struct {
     mm_bool live;
     int live_line;
     char last[3u * M_MAX_BYTES + M_MAX_TEXT + 64u]; /* the last RESULT line */
+    char hist[M_HIST][3u * M_MAX_BYTES + M_MAX_TEXT + 64u]; /* the last RESULT lines */
+    mm_u32 n_hist;
+    mm_rp2350_i2c1_result_fn listen_fn;
+    void *listen_ctx;
     /* counters */
     mm_u64 n_xfer, n_ok, n_nack, n_timeout, n_released;
     /* irq_hold_us */
@@ -489,6 +494,12 @@ static void m_finish_xfer(mm_u64 t)
     m_logf(g_m.x_t0, "line=%d XFER %s dur_us=%llu stretch_us=%llu holds=%u", c->line, g_m.ev,
            (unsigned long long)m_us(t - g_m.x_t0), (unsigned long long)m_us(g_m.hold_total), g_m.holds);
     snprintf(g_m.last, sizeof(g_m.last), "RESULT line=%d %s -> %s%s", c->line, c->text, g_m.status, rd);
+    snprintf(g_m.hist[g_m.n_hist % M_HIST], sizeof(g_m.hist[0]), "%s", g_m.last);
+    g_m.n_hist++;
+    if (g_m.listen_fn != 0) {
+        g_m.listen_fn(g_m.listen_ctx, c->line, strcmp(g_m.status, "OK") == 0 ? MM_TRUE : MM_FALSE, g_m.rd,
+                      g_m.n_rdone);
+    }
     if (g_m.log != 0) {
         fprintf(g_m.log, "%s\n", g_m.last);
         fflush(g_m.log);
@@ -725,36 +736,59 @@ void mm_rp2350_i2c1_master_run(void)
 
 mm_bool mm_rp2350_i2c1_master_append(const char *line, char *err, size_t err_len)
 {
+    return mm_rp2350_i2c1_master_submit(line, err, err_len) > 0 ? MM_TRUE : MM_FALSE;
+}
+
+void mm_rp2350_i2c1_master_listen(mm_rp2350_i2c1_result_fn fn, void *ctx)
+{
+    g_m.listen_fn = fn;
+    g_m.listen_ctx = ctx;
+}
+
+int mm_rp2350_i2c1_master_submit(const char *line, char *err, size_t err_len)
+{
     char buf[512];
     const char *e;
     mm_u64 now;
+    int line_no;
     if (!mm_rp2350_i2c1_master_enabled() || !g_m.live) {
         snprintf(err, err_len, "i2c1: the master is not live (M33MU_I2C1_MASTER=live)");
-        return MM_FALSE;
+        return 0;
     }
     if (g_m.run == R_DONE && g_m.pc >= g_m.n_cmds) g_m.pc = g_m.n_cmds = 0u; /* all done: start over */
     if (g_m.n_cmds >= M_MAX_CMDS) {
         snprintf(err, err_len, "i2c1: %u commands queued already", (unsigned)M_MAX_CMDS);
-        return MM_FALSE;
+        return 0;
     }
     snprintf(buf, sizeof(buf), "%s", line);
     e = m_parse_line(m_trim(buf), ++g_m.live_line, &g_m.cmds[g_m.n_cmds]);
     if (e != 0) {
         snprintf(err, err_len, "i2c1: %s", e);
-        return MM_FALSE;
+        return 0;
     }
     g_m.n_cmds++;
+    line_no = g_m.live_line;
     if (g_m.run == R_DONE) {
         now = mm_rp2350_now_cycles();
         if (now > g_m.t) g_m.t = now;
         g_m.run = R_NEXT;
     }
-    return MM_TRUE;
+    return line_no;
 }
 
 void mm_rp2350_i2c1_master_state(char *out, size_t out_len)
 {
-    snprintf(out, out_len, "%s\n%s", (g_m.run == R_DONE && g_m.pc >= g_m.n_cmds) ? "idle" : "busy", g_m.last);
+    size_t pos;
+    mm_u32 k, first = g_m.n_hist > M_HIST ? g_m.n_hist - M_HIST : 0u;
+    /* newest first: what does not fit in out is the oldest */
+    int w = snprintf(out, out_len, "%s", (g_m.run == R_DONE && g_m.pc >= g_m.n_cmds) ? "idle" : "busy");
+    if (w < 0 || (size_t)w >= out_len) return;
+    pos = (size_t)w;
+    for (k = g_m.n_hist; k > first; --k) {
+        w = snprintf(out + pos, out_len - pos, "\n%s", g_m.hist[(k - 1u) % M_HIST]);
+        if (w < 0 || (size_t)w >= out_len - pos) return;
+        pos += (size_t)w;
+    }
 }
 
 mm_bool mm_rp2350_i2c1_master_irq_held(void)

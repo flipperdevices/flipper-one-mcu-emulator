@@ -19,7 +19,16 @@ mm_bool mm_rp2350_i2c1_master_enabled(void);
 /* Live mode (M33MU_I2C1_MASTER=live): queue one script command; the state
  * ("idle" or "busy") and the last RESULT line. */
 mm_bool mm_rp2350_i2c1_master_append(const char *line, char *err, size_t err_len);
+/* The same, giving the command's line number (0 when it was refused): its
+ * RESULT line and the listener below carry it. */
+int mm_rp2350_i2c1_master_submit(const char *line, char *err, size_t err_len);
+/* "idle" or "busy", then the last RESULT lines, newest first. */
 void mm_rp2350_i2c1_master_state(char *out, size_t out_len);
+
+/* A device model on the master's side (the host) hears every transfer's end:
+ * its line number, whether it was acknowledged, and the bytes read. */
+typedef void (*mm_rp2350_i2c1_result_fn)(void *ctx, int line, mm_bool ok, const mm_u8 *rd, mm_u32 n_rd);
+void mm_rp2350_i2c1_master_listen(mm_rp2350_i2c1_result_fn fn, void *ctx);
 
 /* Advance the script and the bus up to the current emulated time. */
 void mm_rp2350_i2c1_master_run(void);

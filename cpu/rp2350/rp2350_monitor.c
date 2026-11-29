@@ -94,8 +94,11 @@ static int cmd_i2c1(const char *args, char *out, size_t out_len)
         mm_rp2350_i2c1_master_state(out, out_len);
         return 1;
     }
-    if (!mm_rp2350_i2c1_master_append(args, out, out_len)) return -1;
-    out[0] = '\0';
+    {
+        int line = mm_rp2350_i2c1_master_submit(args, out, out_len);
+        if (line <= 0) return -1;
+        snprintf(out, out_len, "line=%d\n", line);
+    }
     return 1;
 }
 
