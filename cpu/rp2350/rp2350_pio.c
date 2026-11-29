@@ -1146,6 +1146,9 @@ static void sm_write_instr(struct pio_block *b, mm_u32 smi, mm_u32 value)
     s->exec_instr = (mm_u16)(value & 0xffffu);
     s->exec_valid = 1u;
     s->delay = 0u;
+    /* the instruction it replaces is abandoned, a stall on an IRQ WAIT too:
+     * left set, the next IRQ WAIT would neither raise its flag nor stop */
+    s->irq_wait = 0u;
     if ((b->sm_enable & (1u << smi)) == 0u) {
         /* Not clocked: the write takes effect immediately, as in hardware. */
         mm_bool jumped = MM_FALSE;
