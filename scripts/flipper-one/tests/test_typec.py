@@ -1,4 +1,4 @@
-"""Type-C tests of the firmware's PD stack against the FUSB302 model.
+"""Type-C and PD tests of the firmware's PD stack against the FUSB302 model.
 
     F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -v
 
@@ -48,6 +48,9 @@ class TypeCTest(unittest.TestCase):
         self.set("flip", 0)
         self.set("emarker", 0)
         self.set("rp", "default")
+        self.set("pd", 1)
+        self.set("pdos", "5000:3000,9000:3000")
+        self.set("req", 1)
         self.emu.run(0.5)
         self.mark = len(self.rtt())
 
@@ -111,9 +114,58 @@ class TypeCTest(unittest.TestCase):
     def test_type_c_source_without_pd_gets_hard_resets(self):
         # no Source_Capabilities ever comes: the sink's SinkWaitCapTimer runs
         # out and it sends a Hard Reset, which the chip reports as sent
-        self.plug("src", seconds=1.5)
+        self.plug("src", seconds=1.5, pd=0)
         self.assertRegex(self.since(), re.compile(r"hard reset .*SnkWaitForCaps -> PendingHardResetSent", re.S))
         self.assertIn("I_HARDSENT", self.emu.log("fusb302.log"))
+
+    # ---- PD ----
+
+    def fusb_log(self):
+        return self.emu.log("fusb302.log")
+
+    def test_contract_as_sink(self):
+        log = self.plug("src", seconds=1.5)
+        self.assertIn("contract: 9000 mV 3000 mA, we are sink/UFP", log)
+        self.assertIn("sink limit: 3000 mA (pd contract)", log)
+
+    def test_contract_as_source(self):
+        mark = len(self.fusb_log())
+        log = self.plug("snk")
+        self.assertIn("contract: 5000 mV 3000 mA, we are source/DFP", log)
+        self.assertIn("PARTNER PD contract: 5000 mV", self.fusb_log()[mark:])
+
+    def test_hard_reset_from_the_partner(self):
+        # the receiver hangs after a Hard Reset until SW_RESET
+        # (docs/fusb302-model.md, item 14): the firmware re-arms the chip
+        self.plug("src", seconds=1.5)
+        mark, fmark = len(self.rtt()), len(self.fusb_log())
+        self.set("send", "Hard_Reset")
+        self.emu.run(1.5)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("(I_HARDRST)", fusb)
+        self.assertLess(fusb.index("(I_HARDRST)"), fusb.index("SW_RESET"))
+        self.assertIn("contract: 9000 mV 3000 mA", self.rtt()[mark:])
+
+    def test_sink_detach_at_rp_3a(self):
+        # at Rp 3.0 A a live Rd already reads as BC_LVL 3, so the detach is
+        # the comparator's (docs/fusb302-model.md, item 24)
+        log = self.plug("snk")
+        self.assertIn("source rp -> 3.0A", log)
+        self.set("partner", "none")
+        self.emu.run(0.5)
+        self.assertIn("Attached.SRC -> Unattached (src detach: comp above mdac)", self.since())
+
+    @unittest.expectedFailure
+    def test_get_source_cap_extended_is_acknowledged(self):
+        # AUTO_CRC does not answer type 0x11 (item 1), the firmware sends
+        # GoodCRC itself, but it hears of the frame only through an interrupt:
+        # without GCRCSENT only I_CRC_CHK is raised, and the firmware masks it,
+        # so the partner retries, gives up and Soft_Resets
+        self.plug("src", seconds=1.5)
+        mark = len(self.fusb_log())
+        self.set("send", "Get_Source_Cap_Extended")
+        self.emu.run(0.1)
+        self.assertNotIn("no GoodCRC to Get_Source_Cap_Extended", self.fusb_log()[mark:])
 
 
 if __name__ == "__main__":

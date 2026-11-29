@@ -4,13 +4,34 @@ Groundwork for a behavioural model of the onsemi FUSB302B (USB Type-C/PD PHY,
 I2C) on the Flipper One main bus, detailed enough to test the firmware's
 Type-C/PD/UCSI stack (`lib/usb` on the firmware branch `zlo/usb-controller`).
 
-Status: stage 1 is in (`cpu/rp2350/rp2350_fusb302.c`, `rp2350_typec.c`,
-`rp2350_vbus.c`; tests in `scripts/flipper-one/tests/test_typec.py`):
-registers, interrupts, terminations, BC_LVL/COMP/VBUSOK, the TOGGLE state
-machine, a Type-C partner (source, sink, DRP, e-marked cable, audio adapter)
-and the VBUS net shared with the charger. Items 16 to 26 below are covered
-except the comparator settle time (23) and BC_LVL moving during PD traffic
-(25). Next: the FIFOs and PD (items 1 to 15), then a PD partner.
+Status (`cpu/rp2350/rp2350_fusb302.c`, `rp2350_typec.c`, `rp2350_vbus.c`,
+`rp2350_pd_partner.c`; tests in `scripts/flipper-one/tests/test_typec.py`):
+
+- stage 1: registers, interrupts, terminations, BC_LVL/COMP/VBUSOK, the
+  TOGGLE state machine, a Type-C partner (source, sink, DRP, e-marked cable,
+  audio adapter), the VBUS net shared with the charger;
+- stage 2: the FIFOs and PD on the chip (frames timed on the CC wire, AUTO_CRC,
+  retries, collisions, Hard Reset both ways) and a PD partner on SOP that
+  reaches a contract as a source or a sink and sends what a test asks for.
+
+Covered: items 1 to 4, 6 to 12, 14, 16 to 22, 24, 26. Not yet: 5 (interrupt
+order), 13 (emerges only as collisions), 15 (PR_Swap), 23 (comparator settle
+time), BC_LVL moving during PD traffic (25); cable plugs on SOP'/SOP''.
+
+Parameters for what is not known (`M33MU_FUSB302_*`):
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `_GCRC_FILTER` | 1 | AUTO_CRC skips types above 0x0D: 0 never, 1 always, 2 only with SPEC_REV 10b/11b (item 1) |
+| `_EXT_ACK` | 1 | AUTO_CRC answers extended messages (item 3) |
+| `_COLL_KEEP` | 1 | after I_COLLISION the frame stays in the TX FIFO (item 12) |
+| `_HR_HANG` | 1 | a Hard Reset, sent or received, hangs the receiver until SW_RESET (item 14) |
+
+Also assumed, not checked on the chip: a frame AUTO_CRC does not answer
+raises I_CRC_CHK but no I_GCRCSENT; a GoodCRC written to the TX FIFO by the
+firmware goes out once, with no wait for an answer, and raises I_TXSENT; the
+chip waits 1 ms for the partner's GoodCRC; a frame written to the TX FIFO
+while another goes out spoils both (item 11, from the firmware's comments).
 
 The model reproduces what the real chip does, including what it does wrong:
 a test then shows that the firmware's workaround holds, and that the failure
@@ -133,6 +154,8 @@ On the bench, with a CY4500 as the partner:
 - send Get_Source_Cap_Extended with SWITCHES1.SPEC_REV = 01b and see whether
   the chip acknowledges it (item 1);
 - send any extended message and see whether it is acknowledged (item 3);
-- force a collision and read the TX FIFO state afterwards (item 12).
+- force a collision and read the TX FIFO state afterwards (item 12);
+- send a message AUTO_CRC does not answer and read INTERRUPT/INTERRUPTB: is
+  anything but I_CRC_CHK raised?
 
 Each answer turns a parameter into fixed behaviour.

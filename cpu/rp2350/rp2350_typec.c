@@ -29,6 +29,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_typec.h"
+#include "rp2350/rp2350_pd_partner.h"
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_vbus.h"
 #include "rp2350/rp2350_mmio.h"
@@ -63,6 +64,23 @@ static struct {
     mm_typec_fn fn[MAX_LISTEN];
     void *ctx[MAX_LISTEN];
     mm_u32 n;
+    int pd_role; /* what the PD partner was told last */
+    mm_bool src_powered; /* a source partner turned VBUS on since it attached */
+    /* the CC wire for PD frames */
+    mm_typec_pd_fn chip_fn;
+    void *chip_ctx;
+    mm_u64 chip_until;         /* end of our frame on the wire */
+    struct mm_pd_frame chip_frame;
+    int chip_cc;
+    mm_bool chip_corrupt;
+    struct mm_rp2350_ev ev_chip_end;
+    struct mm_pd_frame pq[4];  /* the partner's frames waiting for the wire */
+    mm_u32 pq_n;
+    mm_bool p_on_wire;         /* pq[0] is on the wire */
+    mm_bool p_corrupt;
+    mm_u64 p_until;
+    struct mm_rp2350_ev ev_p_start;
+    struct mm_rp2350_ev ev_p_end;
 } g = {.rp = MM_TYPEC_RP_DEF, .src_mv = 5000u, .debounce_ms = 150u, .vbus_on_ms = 20u, .drp_ms = 35u};
 
 static mm_u64 to_us(mm_u64 cycles)
@@ -136,19 +154,34 @@ mm_u32 mm_typec_cc_mv(int cc)
     return V_OPEN_MV;
 }
 
+static void init_once(void);
+
 static void notify(mm_u64 t)
 {
     mm_u32 i;
     for (i = 0; i < g.n; i++) g.fn[i](g.ctx[i], t);
 }
 
+/* tells the PD partner whether it is attached and as what */
+static void pd_role_update(mm_u64 t)
+{
+    int role = MM_PD_ROLE_NONE;
+    if (g.st == S_ATTACHED_SRC && g.src_powered) role = MM_PD_ROLE_SRC;
+    else if (g.st == S_ATTACHED_SNK) role = MM_PD_ROLE_SNK;
+    if (role == g.pd_role) return;
+    g.pd_role = role;
+    mm_pd_partner_role(t, role);
+}
+
 static void vbus_off(mm_u64 t)
 {
     mm_rp2350_ev_cancel(&g.ev_vbus);
+    g.src_powered = MM_FALSE;
     if (mm_rp2350_vbus_source(MM_RP2350_VBUS_PARTNER) != 0u) {
         mm_rp2350_vbus_set_source(MM_RP2350_VBUS_PARTNER, 0u);
         logf_t(t, "VBUS off%s%s", "", "");
     }
+    pd_role_update(t);
 }
 
 static void set_state(mm_u64 t, enum state st, const char *why)
@@ -158,6 +191,7 @@ static void set_state(mm_u64 t, enum state st, const char *why)
     if (g.st == st) return;
     g.st = st;
     logf_t(t, "%s (%s)", names[st], why);
+    pd_role_update(t);
 }
 
 /* the partner looks at what we present on its CC pin */
@@ -178,6 +212,10 @@ static void evaluate(mm_u64 t)
             vbus_off(t);
             set_state(t, S_IDLE, "Rd gone");
         }
+        break;
+    case P_SNK:
+        if (g.st == S_IDLE && sees_rp) set_state(t, S_ATTACHED_SNK, "sees Rp");
+        else if (g.st == S_ATTACHED_SNK && !sees_rp) set_state(t, S_IDLE, "Rp gone");
         break;
     case P_DRP:
         if (g.st == S_TOGGLING && g.drp_rp && sees_rd) {
@@ -217,8 +255,10 @@ static void on_vbus(void *ctx, mm_u64 at)
     (void)ctx;
     if (g.st != S_ATTACHED_SRC) return;
     mm_rp2350_vbus_set_source(MM_RP2350_VBUS_PARTNER, g.src_mv);
+    g.src_powered = MM_TRUE;
     snprintf(mv, sizeof(mv), "%lu", (unsigned long)g.src_mv);
     logf_t(at, "VBUS on, %s mV%s", mv, "");
+    pd_role_update(at);
 }
 
 static void on_toggle(void *ctx, mm_u64 at)
@@ -231,6 +271,128 @@ static void on_toggle(void *ctx, mm_u64 at)
     evaluate(at);
 }
 
+/* ---- PD frames on the CC wire ----
+ * Half duplex: one frame at a time.  Our frames go out when the port
+ * controller says (it checks mm_typec_pd_busy first, as the chip does); the
+ * partner's wait for the wire to be free and a 25 us gap.  Frames that overlap
+ * reach nobody intact.  A frame crosses only on the pin the partner's CC is
+ * on, and only to a partner that speaks PD. */
+
+#define GAP_US 25u
+
+static mm_bool wire_connected(int cc)
+{
+    return (g.kind != P_NONE && cc - 1 == partner_pin()) ? MM_TRUE : MM_FALSE;
+}
+
+void mm_typec_pd_chip_corrupt(void)
+{
+    g.chip_corrupt = MM_TRUE;
+}
+
+int mm_typec_pd_partner_cc(void)
+{
+    return g.kind == P_NONE ? 0 : partner_pin() + 1;
+}
+
+mm_bool mm_typec_pd_chip_busy(mm_u64 t)
+{
+    return t < g.chip_until ? MM_TRUE : MM_FALSE;
+}
+
+mm_bool mm_typec_pd_busy(mm_u64 t)
+{
+    return (g.p_on_wire && t < g.p_until) ? MM_TRUE : MM_FALSE;
+}
+
+void mm_typec_pd_chip(mm_typec_pd_fn fn, void *ctx)
+{
+    g.chip_fn = fn;
+    g.chip_ctx = ctx;
+}
+
+static void p_try_start(mm_u64 t);
+
+static void on_chip_end(void *ctx, mm_u64 at)
+{
+    struct mm_pd_frame f = g.chip_frame;
+    (void)ctx;
+    if (g.chip_corrupt) f.crc_ok = MM_FALSE;
+    if (wire_connected(g.chip_cc)) mm_pd_partner_rx(at, &f);
+    p_try_start(at);
+}
+
+mm_u64 mm_typec_pd_chip_send(mm_u64 t, int cc, const struct mm_pd_frame *f)
+{
+    mm_u32 us = mm_pd_frame_us((f->sop == MM_PD_HARD_RESET || f->sop == MM_PD_CABLE_RESET) ? 0u : f->n);
+    init_once();
+    g.chip_frame = *f;
+    g.chip_cc = cc;
+    g.chip_corrupt = MM_FALSE;
+    g.chip_until = t + mm_rp2350_us_to_cycles(us);
+    if (mm_typec_pd_busy(t)) { /* talking over the partner: both lost */
+        g.chip_corrupt = MM_TRUE;
+        g.p_corrupt = MM_TRUE;
+    }
+    mm_rp2350_ev_arm(&g.ev_chip_end, g.chip_until);
+    return g.chip_until;
+}
+
+static void on_p_start(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    if (g.pq_n == 0u || g.p_on_wire) return;
+    g.p_on_wire = MM_TRUE;
+    g.p_corrupt = (at < g.chip_until) ? MM_TRUE : MM_FALSE;
+    g.p_until = at + mm_rp2350_us_to_cycles(mm_pd_frame_us(
+        (g.pq[0].sop == MM_PD_HARD_RESET || g.pq[0].sop == MM_PD_CABLE_RESET) ? 0u : g.pq[0].n));
+    if (g.chip_fn != 0 && wire_connected(partner_pin() + 1)) g.chip_fn(g.chip_ctx, at, &g.pq[0], MM_TRUE);
+    mm_rp2350_ev_arm(&g.ev_p_end, g.p_until);
+}
+
+static void on_p_end(void *ctx, mm_u64 at)
+{
+    struct mm_pd_frame f;
+    mm_u32 i;
+    (void)ctx;
+    if (!g.p_on_wire) return;
+    f = g.pq[0];
+    if (g.p_corrupt) f.crc_ok = MM_FALSE;
+    for (i = 1; i < g.pq_n; i++) g.pq[i - 1u] = g.pq[i];
+    g.pq_n--;
+    g.p_on_wire = MM_FALSE;
+    mm_pd_partner_sent(at, &f);
+    if (g.chip_fn != 0 && wire_connected(partner_pin() + 1)) g.chip_fn(g.chip_ctx, at, &f, MM_FALSE);
+    p_try_start(at);
+}
+
+/* the partner's next frame goes out once the wire is free */
+static void p_try_start(mm_u64 t)
+{
+    mm_u64 free_at = t;
+    if (g.pq_n == 0u || g.p_on_wire || g.ev_p_start.armed) return;
+    if (g.chip_until > free_at) free_at = g.chip_until;
+    mm_rp2350_ev_arm(&g.ev_p_start, free_at + mm_rp2350_us_to_cycles(GAP_US));
+}
+
+void mm_typec_pd_partner_send(mm_u64 t, const struct mm_pd_frame *f)
+{
+    init_once();
+    if (g.pq_n >= sizeof(g.pq) / sizeof(g.pq[0])) {
+        logf_t(t, "PD frame dropped: %s%s", "the partner's queue is full", "");
+        return;
+    }
+    g.pq[g.pq_n++] = *f;
+    p_try_start(t);
+}
+
+void mm_typec_pd_partner_flush(void)
+{
+    mm_u32 keep = g.p_on_wire ? 1u : 0u;
+    g.pq_n = g.pq_n < keep ? g.pq_n : keep;
+    if (!g.p_on_wire) mm_rp2350_ev_cancel(&g.ev_p_start);
+}
+
 static void init_once(void)
 {
     if (g.init) return;
@@ -238,6 +400,9 @@ static void init_once(void)
     mm_rp2350_ev_init(&g.ev_debounce, on_debounce, 0);
     mm_rp2350_ev_init(&g.ev_vbus, on_vbus, 0);
     mm_rp2350_ev_init(&g.ev_toggle, on_toggle, 0);
+    mm_rp2350_ev_init(&g.ev_chip_end, on_chip_end, 0);
+    mm_rp2350_ev_init(&g.ev_p_start, on_p_start, 0);
+    mm_rp2350_ev_init(&g.ev_p_end, on_p_end, 0);
 }
 
 void mm_typec_local(mm_u64 t, enum mm_typec_term cc1, enum mm_typec_term cc2)
@@ -260,10 +425,12 @@ void mm_typec_listen(mm_typec_fn fn, void *ctx)
 void mm_typec_set_log(FILE *log)
 {
     g.log = log;
+    mm_pd_partner_set_log(log);
 }
 
 static void plug(mm_u64 t, enum kind kind)
 {
+    mm_typec_pd_partner_flush();
     mm_rp2350_ev_cancel(&g.ev_debounce);
     mm_rp2350_ev_cancel(&g.ev_toggle);
     vbus_off(t);
@@ -308,8 +475,11 @@ mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_
         notify(t);
         return MM_TRUE;
     }
+    if (strcmp(name, "flip") != 0 && strcmp(name, "emarker") != 0 && strcmp(name, "src_mv") != 0 &&
+        strcmp(name, "debounce_ms") != 0 && strcmp(name, "vbus_on_ms") != 0 && strcmp(name, "drp_ms") != 0)
+        return mm_pd_partner_set(name, value, err, err_len);
     v = strtol(value, &end, 0);
-    if (end == value || *end != '\0' || v < 0) {
+    if (end == value || *end != '\0' || v < 0 || (strcmp(name, "drp_ms") == 0 && v == 0)) {
         snprintf(err, err_len, "%s: a number >= 0", name);
         return MM_FALSE;
     }
@@ -318,12 +488,7 @@ mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_
     else if (strcmp(name, "src_mv") == 0) g.src_mv = (mm_u32)v;
     else if (strcmp(name, "debounce_ms") == 0) g.debounce_ms = (mm_u32)v;
     else if (strcmp(name, "vbus_on_ms") == 0) g.vbus_on_ms = (mm_u32)v;
-    else if (strcmp(name, "drp_ms") == 0 && v > 0) g.drp_ms = (mm_u32)v;
-    else {
-        snprintf(err, err_len, "partner settings: partner, rp, flip, emarker, src_mv, debounce_ms, vbus_on_ms, "
-                               "drp_ms");
-        return MM_FALSE;
-    }
+    else g.drp_ms = (mm_u32)v;
     logf_t(t, "%s = %s", name, value);
     if (strcmp(name, "flip") == 0 || strcmp(name, "emarker") == 0) {
         notify(t);

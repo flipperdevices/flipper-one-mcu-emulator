@@ -8,6 +8,7 @@
 #include <stddef.h>
 #include <stdio.h>
 #include "m33mu/types.h"
+#include "rp2350/rp2350_pd.h"
 
 /* The USB-C cable and the device on its far end (the partner), independent
  * of the port controller model that sits on our side (rp2350_fusb302.c).
@@ -41,5 +42,25 @@ void mm_typec_set_log(FILE *log);
  * port controller model): returns MM_FALSE with a message for an unknown
  * name or a bad value. */
 mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_len);
+
+/* PD frames on the CC wire (half duplex, timed: mm_pd_frame_us).
+ * The port controller registers for the partner's frames: start is MM_TRUE
+ * when one begins on the wire, MM_FALSE when it has ended (f->crc_ok is
+ * MM_FALSE when it was talked over). */
+typedef void (*mm_typec_pd_fn)(void *ctx, mm_u64 t, const struct mm_pd_frame *f, mm_bool start);
+void mm_typec_pd_chip(mm_typec_pd_fn fn, void *ctx);
+/* Our frame on our CC pin cc (1 or 2) from t; returns when it ends. */
+mm_u64 mm_typec_pd_chip_send(mm_u64 t, int cc, const struct mm_pd_frame *f);
+/* A frame of the partner's is on the wire at t. */
+mm_bool mm_typec_pd_busy(mm_u64 t);
+/* One of ours is. */
+mm_bool mm_typec_pd_chip_busy(mm_u64 t);
+/* Ours, on the wire now, is garbage (the chip's FIFO was written meanwhile). */
+void mm_typec_pd_chip_corrupt(void);
+/* Our pin (1 or 2) the partner's CC is on; 0 with nothing plugged. */
+int mm_typec_pd_partner_cc(void);
+/* The partner's side: queue a frame; drop the queued ones. */
+void mm_typec_pd_partner_send(mm_u64 t, const struct mm_pd_frame *f);
+void mm_typec_pd_partner_flush(void);
 
 #endif /* M33MU_CPU_RP2350_TYPEC_H */

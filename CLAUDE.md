@@ -172,12 +172,16 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 - **USB-C port (main bus, 0x22):** the FUSB302B port controller, INT_N on
   GPIO34 and P0_3 of the Main Expander, with a cable and a partner on its far
   end and one VBUS net shared with the charger (its OTG output and pull-down
-  included). So far Type-C only: terminations, BC_LVL/COMP/VBUSOK, the TOGGLE
-  state machine; no PD messages yet (a Hard Reset only reports sent). Plug
-  something: `emu.dev_set("pio", 0x22, "partner", "src")` (`snk`, `drp`, `ra`
-  for an e-marked cable alone, `audio`, `none`), with `rp 1.5`, `flip 1`,
-  `emarker 1` (`EMU/cpu/rp2350/rp2350_typec.c`). The chip behaviour it is
-  meant to reproduce: `EMU/docs/fusb302-model.md`.
+  included): terminations, BC_LVL/COMP/VBUSOK, the TOGGLE state machine, the
+  FIFOs and PD on SOP; the partner reaches a contract as a source or a sink.
+  Plug something: `emu.dev_set("pio", 0x22, "partner", "src")` (`snk`, `drp`,
+  `ra` for an e-marked cable alone, `audio`, `none`), with `rp 1.5`, `flip 1`,
+  `emarker 1`, `pdos 5000:3000,9000:3000`, `req 2`, `pd 0` for a Type-C-only
+  device; make it send something: `"send", "Get_Source_Cap_Extended"` (or
+  `Hard_Reset`, `Soft_Reset`, ...). Frames, interrupts and the partner's
+  steps go to `M33MU_FUSB302_LOG` (`EMU/cpu/rp2350/rp2350_typec.c`,
+  `rp2350_pd_partner.c`). The chip behaviour it reproduces and what is still
+  missing: `EMU/docs/fusb302-model.md`.
 - **Control bus (I2C0):** the DRV2605L haptic driver at 0x5A with EN on
   GPIO7: auto-calibration (at the first boot, the NVM is blank), effects
   played by GO, logged to `M33MU_DRV2605L_LOG`; `emu.dev_set("i2c0", 0x5a,
@@ -189,7 +193,7 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 
 | Part | Effect on the firmware |
 |---|---|
-| USB PD messages on the FUSB302 | a PD partner never answers; no contract above 5 V |
+| cable plugs (SOP'/SOP''), PR_Swap timing quirks, alternate modes | the partner does not answer them |
 | USB mux (HD3SS3220) | the USB mux service reports init errors |
 | touchpad (IQS7211E) | init errors; touch still works through RPC |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |

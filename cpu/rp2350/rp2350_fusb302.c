@@ -6,11 +6,9 @@
  * device in the I2C device table (the Flipper One main bus, 0x22).  The far
  * end of the cable is rp2350_typec.c, VBUS is rp2350_vbus.c.  What the model
  * has to reproduce, including the chip's quirks, is listed in
- * docs/fusb302-model.md; this is stage 1 of it: registers, interrupts,
- * terminations, CC and VBUS measurements and the TOGGLE state machine.  Not
- * yet: the FIFOs and everything PD (FIFOS reads 0, writes are dropped; a Hard
- * Reset only raises I_HARDSENT 300 us later), VCONN, WAKE, OCP and
- * over-temperature.
+ * docs/fusb302-model.md (with what is still missing): registers, interrupts,
+ * terminations, CC and VBUS measurements, the TOGGLE state machine, the FIFOs
+ * and PD.  Not modelled: VCONN, WAKE, OCP, over-temperature, BIST.
  *
  * Environment:
  *   M33MU_FUSB302=1            enable (default: off)
@@ -49,6 +47,25 @@
  * (MDAC + 1) x 42 mV, or with MEAS_VBUS VBUS above (MDAC + 1) x 420 mV;
  * VBUSOK: VBUS at 4.0 V or more.  A change raises I_BC_LVL, I_COMP_CHNG or
  * I_VBUSOK; they settle at once (no comparator delay yet).
+ *
+ * PD: writes to FIFOS fill the 48-byte TX FIFO (refused, NACK, with no
+ * SWITCHES1.TX_CCx); TXON as a token (not inside PACKSYM data) or TX_START
+ * sends what it holds as one frame on the TX_CC pin (rp2350_typec.c times it
+ * on the wire), unless TOGGLE is 1 (it stays in the FIFO) or the partner is
+ * on the wire (I_COLLISION, the frame stays: M33MU_FUSB302_COLL_KEEP).  Then
+ * the chip waits 1 ms for GoodCRC: I_TXSENT, or N_RETRIES more tries with
+ * AUTO_RETRY, then I_RETRYFAIL.  A GoodCRC from the FIFO is not waited on.
+ * Writing the FIFO while a frame goes out spoils it and the next.  Received
+ * frames (receiver powered, TOGGLE 0, on the TX_CC pin, SOP' and SOP'' only
+ * when enabled) go to the 80-byte RX FIFO as token, header, data and CRC-32,
+ * GoodCRCs included; I_CRC_CHK for each; with AUTO_CRC the chip answers
+ * GoodCRC 25 us after the frame (roles and revision from SWITCHES1) and raises
+ * I_GCRCSENT, except for types above 0x0D (M33MU_FUSB302_GCRC_FILTER) and,
+ * by M33MU_FUSB302_EXT_ACK, extended messages.  A Hard Reset either way
+ * (I_HARDSENT, I_HARDRST) leaves the FIFOs as they are and the receiver deaf
+ * until SW_RESET (M33MU_FUSB302_HR_HANG).  Reading FIFOS when it is empty
+ * gives 0.  RX_FLUSH while a frame comes in: that frame lands without its
+ * token.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -61,6 +78,7 @@
 #include "rp2350/rp2350_timers.h"
 #include "rp2350/rp2350_typec.h"
 #include "rp2350/rp2350_vbus.h"
+#include "rp2350/rp2350_pd.h"
 
 #define NREG 0x44u
 
@@ -91,12 +109,35 @@
 #define I_BC_LVL 0x01u
 #define I_COMP_CHNG 0x20u
 #define I_VBUSOK 0x80u
+#define I_COLLISION 0x02u
+#define I_ALERT 0x08u
+#define I_CRC_CHK 0x10u
+#define I_ACTIVITY 0x40u
 /* INTERRUPTA bits */
+#define I_HARDRST 0x01u
+#define I_SOFTRST 0x02u
+#define I_TXSENT 0x04u
 #define I_HARDSENT 0x08u
+#define I_RETRYFAIL 0x10u
 #define I_TOGDONE 0x40u
+/* INTERRUPTB bits */
+#define I_GCRCSENT 0x01u
 
-/* preamble and the four K-codes of the Hard Reset ordered set at 300 kbit/s */
-#define HARD_RESET_US 300u
+#define TX_FIFO 48u
+#define RX_FIFO 80u
+/* TX tokens */
+#define T_TXON 0xa1u
+#define T_SYNC1 0x12u
+#define T_SYNC2 0x13u
+#define T_SYNC3 0x1bu
+#define T_RST1 0x15u
+#define T_RST2 0x16u
+#define T_PACKSYM 0x80u
+#define T_JAMCRC 0xffu
+#define T_EOP 0x14u
+#define T_TXOFF 0xfeu
+#define GAP_US 25u
+
 
 enum phase { PH_SNK = 0, PH_SRC, PH_DIS };
 
@@ -120,6 +161,33 @@ static struct {
     enum phase phase;
     struct mm_rp2350_ev ev_toggle;
     struct mm_rp2350_ev ev_hardsent;
+    /* PD */
+    mm_u8 txf[TX_FIFO];
+    mm_u32 txn;
+    mm_u8 rxf[RX_FIFO];
+    mm_u32 rxn;
+    mm_bool tx_waiting;        /* for the partner's GoodCRC */
+    struct mm_pd_frame tx;     /* for the retries */
+    mm_u32 tx_retries;
+    mm_bool tx_corrupt_next;   /* FIFO written while a frame was going out */
+    mm_u32 tx_data_left;       /* bytes after PACKSYM: data, not tokens */
+    mm_bool rx_on_wire;
+    mm_bool rx_flushed_mid;    /* RX_FLUSH while a frame came in */
+    mm_bool rx_hung;           /* after a Hard Reset, until SW_RESET */
+    struct mm_pd_frame ack;    /* our auto GoodCRC */
+    struct mm_rp2350_ev ev_gcrc_wait;
+    struct mm_rp2350_ev ev_ack_start;
+    struct mm_rp2350_ev ev_ack_end;
+    struct mm_rp2350_ev ev_tx_start;
+    struct mm_rp2350_ev ev_tx_sent; /* a GoodCRC of the firmware's own is out */
+    /* parameters for what is not known of the chip (docs/fusb302-model.md) */
+    int q_gcrc_filter;  /* 0: none, 1: types above 0x0D never acked (default), 2: only with SPEC_REV 10b/11b */
+    int q_ext_ack;      /* AUTO_CRC acks extended messages (1) */
+    int q_coll_keep;    /* a collision leaves the frame in the TX FIFO (1) */
+    int q_hr_hang;      /* a Hard Reset hangs the receiver until SW_RESET (1) */
+    mm_u32 t_gcrc_us;   /* how long the chip waits for GoodCRC (1000) */
+    mm_u64 n_tx;
+    mm_u64 n_rx;
     /* what the pins and the measurements are now */
     enum mm_typec_term local[2];
     mm_u32 cc_mv[2];
@@ -132,7 +200,7 @@ static struct {
     mm_u8 addressed;
     mm_u32 nbytes;
     mm_u8 first;
-    mm_u8 seen[16];
+    mm_u8 seen[48];
     /* counters */
     mm_u64 n_wr;
     mm_u64 n_rd;
@@ -170,6 +238,14 @@ static void por(void)
     g.sw0_written = MM_FALSE;
     mm_rp2350_ev_cancel(&g.ev_toggle);
     mm_rp2350_ev_cancel(&g.ev_hardsent);
+    mm_rp2350_ev_cancel(&g.ev_gcrc_wait);
+    mm_rp2350_ev_cancel(&g.ev_ack_start);
+    mm_rp2350_ev_cancel(&g.ev_tx_start);
+    g.txn = g.rxn = 0u;
+    g.tx_data_left = 0u;
+    g.tx_waiting = MM_FALSE;
+    g.tx_corrupt_next = MM_FALSE;
+    g.rx_hung = MM_FALSE;
 }
 
 static enum mm_typec_term host_rp(void)
@@ -377,13 +453,311 @@ static void control2_written(mm_u64 t, mm_u8 old)
     }
 }
 
+
+/* ---- PD ---- */
+
+static void fifo_status(void)
+{
+    mm_u8 s1 = (mm_u8)(g.r[R_STATUS1] & ~0x3cu);
+    if (g.txn == 0u) s1 |= 0x08u;
+    if (g.txn >= TX_FIFO) s1 |= 0x04u;
+    if (g.rxn == 0u) s1 |= 0x20u;
+    if (g.rxn >= RX_FIFO) s1 |= 0x10u;
+    g.r[R_STATUS1] = s1;
+}
+
+static int tx_cc(void)
+{
+    mm_u8 sw1 = g.r[R_SWITCHES1];
+    return (sw1 & 1u) ? 1 : (sw1 & 2u) ? 2 : 0;
+}
+
+static void log_frame(mm_u64 t, const char *dir, const struct mm_pd_frame *f, const char *note)
+{
+    logf_head(t, dir);
+    if (f->sop == MM_PD_HARD_RESET || f->sop == MM_PD_CABLE_RESET) {
+        fprintf(g.log, " %s%s\n", mm_pd_sop_name(f->sop), note);
+    } else {
+        mm_u16 h = mm_pd_header(f);
+        fprintf(g.log, " %s %s id=%lu ndo=%lu%s%s\n", mm_pd_sop_name(f->sop), mm_pd_msg_name(h),
+                (unsigned long)MM_PD_HDR_ID(h), (unsigned long)MM_PD_HDR_NDO(h), f->crc_ok ? "" : " (bad CRC)", note);
+    }
+    fflush(g.log);
+}
+
+/* the TX FIFO's tokens as one frame; MM_FALSE when they do not make one */
+static mm_bool parse_tx(struct mm_pd_frame *f)
+{
+    mm_u32 i = 0u, k, n;
+    mm_u8 s[4];
+    memset(f, 0, sizeof(*f));
+    f->crc_ok = MM_TRUE;
+    if (g.txn < 4u) return MM_FALSE;
+    for (k = 0; k < 4u; k++) s[k] = g.txf[k];
+    i = 4u;
+    if (s[0] == T_SYNC1 && s[1] == T_SYNC1 && s[2] == T_SYNC1 && s[3] == T_SYNC2) f->sop = MM_PD_SOP;
+    else if (s[0] == T_SYNC1 && s[1] == T_SYNC1 && s[2] == T_SYNC3 && s[3] == T_SYNC3) f->sop = MM_PD_SOP1;
+    else if (s[0] == T_SYNC1 && s[1] == T_SYNC3 && s[2] == T_SYNC1 && s[3] == T_SYNC3) f->sop = MM_PD_SOP2;
+    else if (s[0] == T_SYNC1 && s[1] == T_RST2 && s[2] == T_RST2 && s[3] == T_SYNC3) f->sop = MM_PD_SOP1_DBG;
+    else if (s[0] == T_SYNC1 && s[1] == T_RST2 && s[2] == T_SYNC3 && s[3] == T_SYNC2) f->sop = MM_PD_SOP2_DBG;
+    else if (s[0] == T_RST1 && s[1] == T_RST1 && s[2] == T_RST1 && s[3] == T_RST2) {
+        f->sop = MM_PD_HARD_RESET;
+        return MM_TRUE;
+    } else if (s[0] == T_RST1 && s[1] == T_SYNC1 && s[2] == T_RST1 && s[3] == T_SYNC3) {
+        f->sop = MM_PD_CABLE_RESET;
+        return MM_TRUE;
+    } else return MM_FALSE;
+    if (i >= g.txn || (g.txf[i] & 0xe0u) != T_PACKSYM) return MM_FALSE;
+    n = g.txf[i++] & 0x1fu;
+    if (n < 2u || n > MM_PD_MAX_BYTES || i + n > g.txn) return MM_FALSE;
+    memcpy(f->b, &g.txf[i], n);
+    f->n = n;
+    i += n;
+    return (i < g.txn && g.txf[i] == T_JAMCRC) ? MM_TRUE : MM_FALSE;
+}
+
+static void send_now(mm_u64 t, const struct mm_pd_frame *f)
+{
+    mm_u64 end = mm_typec_pd_chip_send(t, tx_cc(), f);
+    g.n_tx++;
+    log_frame(t, "PD ->", f, g.tx_retries ? " (retry)" : "");
+    if (f->sop == MM_PD_HARD_RESET || f->sop == MM_PD_CABLE_RESET) {
+        mm_rp2350_ev_arm(&g.ev_hardsent, end);
+        return;
+    }
+    if (MM_PD_HDR_TYPE(mm_pd_header(f)) == MM_PD_GOODCRC && MM_PD_HDR_NDO(mm_pd_header(f)) == 0u) {
+        /* a GoodCRC from the FIFO: nothing to wait for (not known on the chip) */
+        mm_rp2350_ev_arm(&g.ev_tx_sent, end);
+        return;
+    }
+    g.tx_waiting = MM_TRUE;
+    mm_rp2350_ev_arm(&g.ev_gcrc_wait, end + mm_rp2350_us_to_cycles(g.t_gcrc_us));
+}
+
+/* TXON or TX_START */
+static void start_tx(mm_u64 t)
+{
+    struct mm_pd_frame f;
+    if (g.r[R_CONTROL2] & 1u) {
+        logf_head(t, "PD ->");
+        fprintf(g.log, " TXON with TOGGLE = 1: nothing goes out, %lu bytes stay in the TX FIFO\n",
+                (unsigned long)g.txn);
+        return;
+    }
+    if (mm_typec_pd_chip_busy(t)) { /* our auto GoodCRC is still going out */
+        mm_rp2350_ev_arm(&g.ev_tx_start, t + mm_rp2350_us_to_cycles(GAP_US));
+        return;
+    }
+    if (mm_typec_pd_busy(t)) {
+        g.r[R_INTERRUPT] |= I_COLLISION;
+        logf_head(t, "PD ->");
+        fprintf(g.log, " collision: the partner is on the wire (I_COLLISION)%s\n",
+                g.q_coll_keep ? ", the frame stays in the TX FIFO" : "");
+        if (!g.q_coll_keep) g.txn = 0u;
+        g.tx_data_left = 0u;
+        fifo_status();
+        update(t);
+        return;
+    }
+    if (!parse_tx(&f)) {
+        logf_head(t, "PD ->");
+        fprintf(g.log, " the TX FIFO holds no frame (%lu bytes), dropped\n", (unsigned long)g.txn);
+        g.txn = 0u;
+        g.tx_data_left = 0u;
+        fifo_status();
+        return;
+    }
+    if (g.tx_corrupt_next) {
+        f.crc_ok = MM_FALSE;
+        g.tx_corrupt_next = MM_FALSE;
+    }
+    g.txn = 0u;
+        g.tx_data_left = 0u;
+    fifo_status();
+    g.r[R_STATUS0A] &= (mm_u8)~0x30u; /* RETRYFAIL, SOFTFAIL */
+    g.tx = f;
+    g.tx_retries = 0u;
+    send_now(t, &f);
+}
+
+static void on_tx_start(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    start_tx(at);
+}
+
+static void on_tx_sent(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    g.r[R_INTERRUPTA] |= I_TXSENT;
+    update(at);
+}
+
+static void on_gcrc_wait(void *ctx, mm_u64 at)
+{
+    mm_u32 max = (g.r[R_CONTROL3] & 1u) ? (g.r[R_CONTROL3] >> 1) & 3u : 0u;
+    (void)ctx;
+    if (!g.tx_waiting) return;
+    if (g.rx_on_wire) { /* a GoodCRC may be on its way */
+        mm_rp2350_ev_arm(&g.ev_gcrc_wait, at + mm_rp2350_us_to_cycles(50u));
+        return;
+    }
+    if (g.tx_retries < max) {
+        g.tx_retries++;
+        send_now(at, &g.tx);
+        return;
+    }
+    g.tx_waiting = MM_FALSE;
+    g.r[R_INTERRUPTA] |= I_RETRYFAIL;
+    g.r[R_STATUS0A] |= 0x10u;
+    logf_head(at, "PD ->");
+    fprintf(g.log, " no GoodCRC after %lu retries (I_RETRYFAIL)\n", (unsigned long)g.tx_retries);
+    update(at);
+}
+
 static void on_hardsent(void *ctx, mm_u64 at)
 {
     (void)ctx;
     g.r[R_INTERRUPTA] |= I_HARDSENT;
     logf_head(at, "HARDRST");
-    fprintf(g.log, " sent (I_HARDSENT); no PD partner yet to act on it\n");
+    fprintf(g.log, " sent (I_HARDSENT)%s\n", g.q_hr_hang ? "; the receiver hangs until SW_RESET" : "");
+    if (g.q_hr_hang) g.rx_hung = MM_TRUE;
     update(at);
+}
+
+static void on_ack_start(void *ctx, mm_u64 at)
+{
+    mm_u64 end;
+    (void)ctx;
+    end = mm_typec_pd_chip_send(at, tx_cc(), &g.ack);
+    log_frame(at, "PD ->", &g.ack, " (auto)");
+    mm_rp2350_ev_arm(&g.ev_ack_end, end);
+}
+
+static void on_ack_end(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    g.r[R_INTERRUPTB] |= I_GCRCSENT;
+    update(at);
+}
+
+/* does AUTO_CRC answer this frame? */
+static mm_bool auto_acks(mm_u16 h)
+{
+    mm_u32 rev = (g.r[R_SWITCHES1] >> 5) & 3u;
+    if (!(g.r[R_SWITCHES1] & 0x04u)) return MM_FALSE;
+    if (MM_PD_HDR_EXT(h)) return g.q_ext_ack ? MM_TRUE : MM_FALSE;
+    if (MM_PD_HDR_TYPE(h) > 0x0du && (g.q_gcrc_filter == 1 || (g.q_gcrc_filter == 2 && rev >= 2u))) return MM_FALSE;
+    return MM_TRUE;
+}
+
+static void rx_store(const struct mm_pd_frame *f)
+{
+    static const mm_u8 k_tok[5] = {0xe0u, 0xc0u, 0xa0u, 0x80u, 0x60u};
+    mm_u32 crc = mm_pd_crc32(f->b, f->n), need = 1u + f->n + 4u, i;
+    if (g.rxn + need > RX_FIFO) {
+        g.r[R_INTERRUPT] |= I_ALERT;
+        g.r[R_STATUS0] |= 0x08u;
+        return;
+    }
+    if (!g.rx_flushed_mid) g.rxf[g.rxn++] = k_tok[f->sop];
+    for (i = 0; i < f->n; i++) g.rxf[g.rxn++] = f->b[i];
+    for (i = 0; i < 4u; i++) g.rxf[g.rxn++] = (mm_u8)(crc >> (8u * i));
+    g.r[R_STATUS1A] = (mm_u8)((g.r[R_STATUS1A] & ~0x07u) | (f->sop == MM_PD_SOP ? 1u : f->sop == MM_PD_SOP1_DBG ? 2u :
+                                                             f->sop == MM_PD_SOP2_DBG ? 4u : 0u));
+    g.r[R_STATUS1] = (mm_u8)((g.r[R_STATUS1] & ~0xc0u) | (f->sop == MM_PD_SOP1 ? 0x40u : f->sop == MM_PD_SOP2 ? 0x80u : 0u));
+    fifo_status();
+}
+
+/* a frame of the partner's begins or ends on the wire */
+static void on_wire(void *ctx, mm_u64 t, const struct mm_pd_frame *f, mm_bool start)
+{
+    mm_u16 h;
+    mm_bool rx_on = (g.r[R_POWER] & 0x02u) && !(g.r[R_CONTROL2] & 1u) && tx_cc() == mm_typec_pd_partner_cc();
+    (void)ctx;
+    if (start) {
+        g.rx_on_wire = MM_TRUE;
+        g.rx_flushed_mid = MM_FALSE;
+        g.r[R_STATUS0] |= 0x40u;
+        g.r[R_INTERRUPT] |= I_ACTIVITY;
+        update(t);
+        return;
+    }
+    g.rx_on_wire = MM_FALSE;
+    g.r[R_STATUS0] &= (mm_u8)~0x40u;
+    g.r[R_INTERRUPT] |= I_ACTIVITY;
+    if (!rx_on) {
+        log_frame(t, "PD <-", f, (g.r[R_CONTROL2] & 1u) ? " (not received: TOGGLE = 1)" : " (not received)");
+        update(t);
+        return;
+    }
+    if (g.rx_hung) {
+        g.r[R_STATUS0] |= 0x40u; /* ACTIVITY for a frame that never completes */
+        log_frame(t, "PD <-", f, " (lost: the receiver hangs after a Hard Reset)");
+        update(t);
+        return;
+    }
+    g.n_rx++;
+    if (f->sop == MM_PD_HARD_RESET) {
+        log_frame(t, "PD <-", f, " (I_HARDRST)");
+        g.r[R_INTERRUPTA] |= I_HARDRST;
+        g.r[R_STATUS0A] |= 0x01u;
+        g.tx_waiting = MM_FALSE;
+        mm_rp2350_ev_cancel(&g.ev_gcrc_wait);
+        if (g.q_hr_hang) g.rx_hung = MM_TRUE;
+        update(t);
+        return;
+    }
+    if (f->sop == MM_PD_CABLE_RESET) {
+        update(t);
+        return;
+    }
+    if ((f->sop == MM_PD_SOP1 && !(g.r[R_CONTROL1] & 0x01u)) || (f->sop == MM_PD_SOP2 && !(g.r[R_CONTROL1] & 0x02u)) ||
+        (f->sop == MM_PD_SOP1_DBG && !(g.r[R_CONTROL1] & 0x20u)) ||
+        (f->sop == MM_PD_SOP2_DBG && !(g.r[R_CONTROL1] & 0x40u))) {
+        log_frame(t, "PD <-", f, " (SOP type not enabled)");
+        update(t);
+        return;
+    }
+    g.r[R_INTERRUPT] |= I_CRC_CHK;
+    if (!f->crc_ok) {
+        g.r[R_STATUS0] &= (mm_u8)~0x10u;
+        log_frame(t, "PD <-", f, "");
+        update(t);
+        return;
+    }
+    g.r[R_STATUS0] |= 0x10u;
+    h = mm_pd_header(f);
+    if (MM_PD_HDR_TYPE(h) == MM_PD_GOODCRC && MM_PD_HDR_NDO(h) == 0u && !MM_PD_HDR_EXT(h)) {
+        rx_store(f);
+        if (g.tx_waiting) {
+            g.tx_waiting = MM_FALSE;
+            mm_rp2350_ev_cancel(&g.ev_gcrc_wait);
+            g.r[R_INTERRUPTA] |= I_TXSENT;
+            log_frame(t, "PD <-", f, " (I_TXSENT)");
+        } else {
+            log_frame(t, "PD <-", f, "");
+        }
+        update(t);
+        return;
+    }
+    rx_store(f);
+    if (MM_PD_HDR_TYPE(h) == MM_PD_SOFT_RESET && MM_PD_HDR_NDO(h) == 0u) g.r[R_INTERRUPTA] |= I_SOFTRST;
+    if (auto_acks(h)) {
+        mm_u16 a = (mm_u16)(MM_PD_GOODCRC | (MM_PD_HDR_ID(h) << 9) | (((g.r[R_SWITCHES1] >> 5) & 3u) << 6));
+        if (f->sop == MM_PD_SOP) a |= (mm_u16)(((g.r[R_SWITCHES1] >> 4) & 1u) << 5 | ((g.r[R_SWITCHES1] >> 7) & 1u) << 8);
+        memset(&g.ack, 0, sizeof(g.ack));
+        g.ack.sop = f->sop;
+        g.ack.crc_ok = MM_TRUE;
+        g.ack.b[0] = (mm_u8)a;
+        g.ack.b[1] = (mm_u8)(a >> 8);
+        g.ack.n = 2u;
+        mm_rp2350_ev_arm(&g.ev_ack_start, t + mm_rp2350_us_to_cycles(GAP_US));
+        log_frame(t, "PD <-", f, "");
+    } else {
+        log_frame(t, "PD <-", f, (g.r[R_SWITCHES1] & 0x04u) ? " (AUTO_CRC does not answer this one)" : "");
+    }
+    update(t);
 }
 
 /* ---- the far end and VBUS ---- */
@@ -404,11 +778,29 @@ static void on_vbus(void *ctx, mm_u64 t, mm_u32 mv)
 
 /* ---- the device on its bus ---- */
 
-static void reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
+/* MM_FALSE: the chip NACKs the byte */
+static mm_bool reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
 {
     mm_u8 old = g.r[reg];
-    if (reg == R_FIFOS) return; /* stage 2 */
-    if (read_only(reg) || reg >= NREG) return;
+    if (reg == R_FIFOS) {
+        if (tx_cc() == 0) return MM_FALSE; /* no BMC driver routed: writes to FIFOS are refused */
+        if (mm_typec_pd_chip_busy(t) && !g.ev_ack_end.armed) {
+            /* written while a frame goes out: that one and the next are garbage */
+            mm_typec_pd_chip_corrupt();
+            g.tx_corrupt_next = MM_TRUE;
+        }
+        if (g.txn < TX_FIFO) g.txf[g.txn++] = b;
+        else {
+            g.r[R_INTERRUPT] |= I_ALERT;
+            g.r[R_STATUS0] |= 0x08u;
+        }
+        fifo_status();
+        if (g.tx_data_left != 0u) g.tx_data_left--;
+        else if ((b & 0xe0u) == T_PACKSYM) g.tx_data_left = b & 0x1fu;
+        else if (b == T_TXON) start_tx(t);
+        return MM_TRUE;
+    }
+    if (read_only(reg) || reg >= NREG) return MM_TRUE;
     g.r[reg] = b;
     switch (reg) {
     case R_RESET:
@@ -420,21 +812,44 @@ static void reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
         }
         if (b & 0x02u) {
             logf_head(t, "RESET");
-            fprintf(g.log, " PD_RESET\n");
+            fprintf(g.log, " PD_RESET: FIFOs empty, the transmitter stops%s\n",
+                    g.rx_hung ? "; the receiver still hangs" : "");
+            g.txn = g.rxn = 0u;
+    g.tx_data_left = 0u;
+            g.tx_waiting = MM_FALSE;
+            mm_rp2350_ev_cancel(&g.ev_gcrc_wait);
+            mm_rp2350_ev_cancel(&g.ev_tx_start);
+            fifo_status();
         }
         break;
     case R_CONTROL0:
-        g.r[R_CONTROL0] &= (mm_u8)~0x41u; /* TX_FLUSH, TX_START */
+        g.r[R_CONTROL0] &= (mm_u8)~0x41u;
+        if (b & 0x40u) { /* TX_FLUSH */
+            g.txn = 0u;
+        g.tx_data_left = 0u;
+            fifo_status();
+        }
+        if (b & 0x01u) start_tx(t); /* TX_START */
         break;
     case R_CONTROL1:
-        g.r[R_CONTROL1] &= (mm_u8)~0x04u; /* RX_FLUSH */
+        g.r[R_CONTROL1] &= (mm_u8)~0x04u;
+        if (b & 0x04u) { /* RX_FLUSH */
+            g.rxn = 0u;
+            if (g.rx_on_wire) g.rx_flushed_mid = MM_TRUE; /* that frame lands without its token */
+            fifo_status();
+        }
         break;
     case R_CONTROL3:
         if (b & 0x40u) { /* SEND_HARD_RESET: the ordered set needs no GoodCRC */
+            struct mm_pd_frame hr;
             g.r[R_CONTROL3] &= (mm_u8)~0x40u;
-            logf_head(t, "HARDRST");
-            fprintf(g.log, " sending Hard Reset\n");
-            mm_rp2350_ev_arm(&g.ev_hardsent, t + mm_rp2350_us_to_cycles(HARD_RESET_US));
+            memset(&hr, 0, sizeof(hr));
+            hr.sop = MM_PD_HARD_RESET;
+            hr.crc_ok = MM_TRUE;
+            g.tx_waiting = MM_FALSE;
+            mm_rp2350_ev_cancel(&g.ev_gcrc_wait);
+            g.tx_retries = 0u;
+            send_now(t, &hr);
         }
         break;
     case R_CONTROL2:
@@ -446,6 +861,7 @@ static void reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
     default:
         break;
     }
+    return MM_TRUE;
 }
 
 static mm_bool dev_start(void *ctx, mm_u64 t, mm_u8 addr7, mm_bool read)
@@ -472,7 +888,11 @@ static mm_bool dev_write(void *ctx, mm_u64 t, mm_u8 b)
         return MM_TRUE;
     }
     if (g.nbytes - 1u <= sizeof(g.seen)) g.seen[g.nbytes - 2u] = b;
-    if (g.ptr < NREG) reg_write(t, g.ptr, b);
+    if (g.ptr < NREG && !reg_write(t, g.ptr, b)) {
+        logf_head(t, "NACK");
+        fprintf(g.log, " write to 0x%02x refused\n", (unsigned)g.ptr);
+        return MM_FALSE;
+    }
     advance_ptr();
     update(t);
     return MM_TRUE;
@@ -482,7 +902,13 @@ static mm_u8 dev_read(void *ctx, mm_u64 t)
 {
     mm_u8 v = 0u;
     (void)ctx;
-    if (g.ptr < NREG && g.ptr != R_FIFOS) {
+    if (g.ptr == R_FIFOS) {
+        if (g.rxn != 0u) { /* empty: an undefined byte, 0 here */
+            v = g.rxf[0];
+            memmove(g.rxf, g.rxf + 1, --g.rxn);
+            fifo_status();
+        }
+    } else if (g.ptr < NREG) {
         v = g.r[g.ptr];
         if (g.ptr == R_INTERRUPT || g.ptr == R_INTERRUPTA || g.ptr == R_INTERRUPTB) {
             g.r[g.ptr] = 0u;
@@ -549,6 +975,21 @@ static void load_env(void)
     if (g.log == 0) g.log = stdout;
     mm_rp2350_ev_init(&g.ev_toggle, on_toggle, 0);
     mm_rp2350_ev_init(&g.ev_hardsent, on_hardsent, 0);
+    mm_rp2350_ev_init(&g.ev_gcrc_wait, on_gcrc_wait, 0);
+    mm_rp2350_ev_init(&g.ev_ack_start, on_ack_start, 0);
+    mm_rp2350_ev_init(&g.ev_ack_end, on_ack_end, 0);
+    mm_rp2350_ev_init(&g.ev_tx_start, on_tx_start, 0);
+    mm_rp2350_ev_init(&g.ev_tx_sent, on_tx_sent, 0);
+    g.q_gcrc_filter = 1;
+    g.q_ext_ack = 1;
+    g.q_coll_keep = 1;
+    g.q_hr_hang = 1;
+    g.t_gcrc_us = 1000u;
+    if ((p = getenv("M33MU_FUSB302_GCRC_FILTER")) != 0 && p[0] != '\0') g.q_gcrc_filter = (int)strtol(p, 0, 0);
+    if ((p = getenv("M33MU_FUSB302_EXT_ACK")) != 0 && p[0] != '\0') g.q_ext_ack = (int)strtol(p, 0, 0);
+    if ((p = getenv("M33MU_FUSB302_COLL_KEEP")) != 0 && p[0] != '\0') g.q_coll_keep = (int)strtol(p, 0, 0);
+    if ((p = getenv("M33MU_FUSB302_HR_HANG")) != 0 && p[0] != '\0') g.q_hr_hang = (int)strtol(p, 0, 0);
+    mm_typec_pd_chip(on_wire, 0);
     por();
     mm_typec_set_log(g.log);
     mm_typec_listen(on_partner, 0);
@@ -570,8 +1011,8 @@ void mm_rp2350_fusb302_attach(void)
 void mm_rp2350_fusb302_stats(void)
 {
     if (g.enabled <= 0) return;
-    fprintf(stderr, "[FUSB302] reg_writes=%llu reg_reads=%llu int_asserts=%llu togdone=%llu\n",
+    fprintf(stderr, "[FUSB302] reg_writes=%llu reg_reads=%llu int_asserts=%llu togdone=%llu pd_tx=%llu pd_rx=%llu\n",
             (unsigned long long)g.n_wr, (unsigned long long)g.n_rd, (unsigned long long)g.n_int,
-            (unsigned long long)g.n_togdone);
+            (unsigned long long)g.n_togdone, (unsigned long long)g.n_tx, (unsigned long long)g.n_rx);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
