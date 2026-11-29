@@ -123,6 +123,11 @@ struct pcal6416 {
     mm_u64 n_reset;
     mm_u64 n_ext;
     mm_u16 last_out;
+    /* who wants to know the outputs */
+    mm_rp2350_pcal6416_fn out_fn[4];
+    void *out_ctx[4];
+    mm_u32 n_out_fn;
+    mm_u16 out_high; /* what they were told last */
 };
 
 #define N_PCAL 2u
@@ -252,6 +257,21 @@ static void sample_inputs(struct pcal6416 *d, mm_u64 t)
     update_int(d, t);
 }
 
+/* the pins driven high; undriven pins read low (pulled down on the board) */
+static mm_u16 driven_high(const struct pcal6416 *d)
+{
+    return (mm_u16)(pin_levels(d) & pins_driven(d));
+}
+
+static void outputs_changed(struct pcal6416 *d, mm_u64 t)
+{
+    mm_u16 now = driven_high(d);
+    mm_u32 i;
+    if (now == d->out_high) return;
+    d->out_high = now;
+    for (i = 0; i < d->n_out_fn; i++) d->out_fn[i](d->out_ctx[i], t, now);
+}
+
 static void power_on(struct pcal6416 *d)
 {
     mm_u16 in;
@@ -372,6 +392,7 @@ static void sample_reset(struct pcal6416 *d, mm_u64 t)
         d->n_reset++;
         power_on(d);
         fprintf(d->log, " low: registers back to their power-on values\n");
+        outputs_changed(d, t);
     } else {
         fprintf(d->log, " released\n");
     }
@@ -435,6 +456,7 @@ static void end_xfer(struct pcal6416 *d)
                     d->n_out_wr++;
                     d->last_out = u16(d->out);
                 }
+                outputs_changed(d, d->t_last);
             }
         }
         fflush(d->log);
@@ -581,6 +603,28 @@ static mm_bool set_inputs(struct pcal6416 *d, mm_u16 mask, mm_u16 level)
     sample_inputs(d, t);
     fflush(d->log);
     return MM_TRUE;
+}
+
+mm_bool mm_rp2350_pcal6416_listen(mm_u32 bus, mm_u8 addr7, mm_rp2350_pcal6416_fn fn, void *ctx)
+{
+    mm_u32 i;
+    for (i = 0; i < N_PCAL; i++) {
+        struct pcal6416 *d = &g_dev[i];
+        if (d->enabled <= 0 || d->bus != bus || d->addr != addr7 || d->n_out_fn >= 4u) continue;
+        d->out_fn[d->n_out_fn] = fn;
+        d->out_ctx[d->n_out_fn] = ctx;
+        d->n_out_fn++;
+        return MM_TRUE;
+    }
+    return MM_FALSE;
+}
+
+mm_u16 mm_rp2350_pcal6416_driven_high(mm_u32 bus, mm_u8 addr7)
+{
+    mm_u32 i;
+    for (i = 0; i < N_PCAL; i++)
+        if (g_dev[i].enabled > 0 && g_dev[i].bus == bus && g_dev[i].addr == addr7) return driven_high(&g_dev[i]);
+    return 0u;
 }
 
 mm_bool mm_rp2350_pcal6416_set_inputs(mm_u32 bus, mm_u8 addr7, mm_u16 mask, mm_u16 level)

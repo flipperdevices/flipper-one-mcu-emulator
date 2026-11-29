@@ -111,8 +111,8 @@ with Emulator("FW/build/f2-release/flipperone-mcu-firmware.uf2",
 - **Tests:** `EMU/scripts/flipper-one/tests/test_f1emu.py` is an example and the
   smoke test of the tools; `test_typec.py` runs the PD stack against the
   FUSB302 model, `test_dp.py` the DisplayPort partner and the cable,
-  `test_ucsi.py` UCSI from the host's side; they skip themselves on a
-  firmware without the stack:
+  `test_ucsi.py` UCSI from the host's side (these three skip themselves on a
+  firmware without the stack), `test_upports.py` the upper USB ports:
 
   ```sh
   F1EMU_BUILD=FW/build/f2-release python3 -m unittest discover -s EMU/scripts/flipper-one/tests -v
@@ -191,6 +191,15 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   steps go to `M33MU_FUSB302_LOG` (`EMU/cpu/rp2350/rp2350_typec.c`,
   `rp2350_pd_partner.c`). The chip behaviour it reproduces and what is still
   missing: `EMU/docs/fusb302-model.md`.
+- **Upper USB ports (main bus, 0x47):** the HD3SS3220 of the upper Type-C and
+  the TPS25210 switches of the upper Type-C and USB-A, on the VCC5V0_DEVICE
+  rail. All of it follows the Main Expander's outputs (P1_3 rail, P1_2 USB-A
+  enable, P0_7 nMUX_EN; the lines are pulled down): the mux answers on I2C
+  only with the rail on, the switches report power good on P0_5/P0_6, the
+  mux's INT_N goes to P0_4. Plug into the upper Type-C:
+  `emu.dev_set("pio", 0x47, "attach", "snk")` (`src`, `audio`, `debug`,
+  `none`; `flip`, `current`, `usba_fault`, `typec_fault`;
+  `EMU/cpu/rp2350/rp2350_upports.c`).
 - **Control bus (I2C0):** the DRV2605L haptic driver at 0x5A with EN on
   GPIO7: auto-calibration (at the first boot, the NVM is blank), effects
   played by GO, logged to `M33MU_DRV2605L_LOG`; `emu.dev_set("i2c0", 0x5a,
@@ -206,7 +215,6 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 | Part | Effect on the firmware |
 |---|---|
 | DisplayPort on our side | the firmware has no VDMs yet |
-| USB mux (HD3SS3220) | the USB mux service reports init errors |
 | touchpad (IQS7211E) | init errors; touch still works through RPC |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |

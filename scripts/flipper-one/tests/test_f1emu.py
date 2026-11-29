@@ -103,7 +103,8 @@ class DeviceTest(unittest.TestCase):
         self.emu.run(0.1)
         reads = [l for l in self.emu.log("main.log")[mark:].splitlines() if " RD " in l and "INPUT" in l]
         self.assertTrue(reads, "the firmware did not read the expander after its INT")
-        self.assertIn("val=0x00fb", reads[0])
+        val = int(reads[0].split("val=")[1].split()[0], 16)
+        self.assertEqual(val & 0x0004, 0, reads[0])  # P0_2 read low once
         self.assertIn("INT   released", self.emu.log("main.log")[mark:])
 
     def power_info(self):

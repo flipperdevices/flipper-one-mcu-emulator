@@ -24,6 +24,15 @@ void mm_rp2350_pcal6416_attach(void);
  */
 mm_bool mm_rp2350_pcal6416_set_inputs(mm_u32 bus, mm_u8 addr7, mm_u16 mask, mm_u16 level);
 
+/*
+ * Other models that follow the expander's outputs: fn gets the pins driven
+ * high (bit 8 + n = P1_n) whenever that changes, by a write or a reset.
+ * Pins not driven count as low: the Flipper One pulls its enable lines down.
+ */
+typedef void (*mm_rp2350_pcal6416_fn)(void *ctx, mm_u64 t, mm_u16 high);
+mm_bool mm_rp2350_pcal6416_listen(mm_u32 bus, mm_u8 addr7, mm_rp2350_pcal6416_fn fn, void *ctx);
+mm_u16 mm_rp2350_pcal6416_driven_high(mm_u32 bus, mm_u8 addr7);
+
 /* Counters, printed in the exit report. */
 void mm_rp2350_pcal6416_stats(void);
 
