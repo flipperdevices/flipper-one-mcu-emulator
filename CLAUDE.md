@@ -210,6 +210,13 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   "100,200")` (`touch2`, `release`, `gesture tap`, `reset`), shown by the
   firmware's `input dump` (`EMU/cpu/rp2350/rp2350_iqs7211e.c`,
   `tests/test_iqs7211e.py`).
+- **Status LEDs:** the three WS2812 chains on GPIO29-31 (4, 6 and 6 LEDs),
+  decoded from the PIO waveform, powered by the LED boost (GPIO11) and their
+  load switches (Control Expander P1_7..P1_5); without power they are dark
+  and forget their colours. `emu.leds()` gives `[(powered, [0xRRGGBB,
+  ...])]`; latched frames and the bit timing against the XL-1010RGBC-WS2812B
+  limits go to `M33MU_WS2812_LOG` (`EMU/cpu/rp2350/rp2350_ws2812.c`,
+  `tests/test_ws2812.py`).
 - **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
   `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`. With
   `M33MU_I2C1_MASTER=live` a test drives it: `emu.i2c1("write_read 69 05 04 :
@@ -225,7 +232,7 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
 | host CPU power, reset and interrupt pins | no Linux start/stop |
 | USB device (the USB CLI) | use the UART CLI |
-| headphones detect, ADC values, backlight, LEDs | pins only |
+| headphones detect, ADC values, display backlight, the Power LED (PWM) | pins only |
 | dormant and deep sleep power states | not tried |
 
 Init errors for these parts in `rtt.log` are expected; they are not findings.

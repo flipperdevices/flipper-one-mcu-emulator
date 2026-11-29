@@ -12,6 +12,8 @@
  *   i2c1 <command>                           queue a command for the live I2C1
  *                                            master (rp2350_i2c1_master.c)
  *   i2c1                                     its state and last result
+ *   ws2812                                   the LED chains: power and the
+ *                                            colour of every LED (rrggbb)
  *
  * They run while the core is halted, so what they change takes effect at
  * that point of virtual time.
@@ -23,6 +25,7 @@
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_i2c1_master.h"
+#include "rp2350/rp2350_ws2812.h"
 
 static const char *const k_bus_names[MM_RP2350_I2C_BUSES] = {"i2c0", "i2c1", "pio"};
 
@@ -92,6 +95,11 @@ static int rp2350_monitor(const char *cmd, char *out, size_t out_len)
     if (strcmp(cmd, "i2c1") == 0 || strncmp(cmd, "i2c1 ", 5) == 0) return cmd_i2c1(cmd + 4, out, out_len);
     if (strncmp(cmd, "dev ", 4) == 0) return cmd_dev(cmd + 4, out, out_len);
     if (strncmp(cmd, "gpio ", 5) == 0) return cmd_gpio(cmd + 5, out, out_len);
+    if (strcmp(cmd, "ws2812") == 0) {
+        if (mm_rp2350_ws2812_state(out, out_len)) return 1;
+        snprintf(out, out_len, "ws2812: the model is off (M33MU_WS2812=1)");
+        return -1;
+    }
     return 0;
 }
 

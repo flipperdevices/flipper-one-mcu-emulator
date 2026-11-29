@@ -38,6 +38,7 @@ BOARD_MODELS = {
     "M33MU_FUSB302": "1",
     "M33MU_HD3SS3220": "1",
     "M33MU_IQS7211E": "1",
+    "M33MU_WS2812": "1",
 }
 
 
@@ -251,6 +252,16 @@ class Emulator:
     def gpio(self, n, level):
         """Drive GPIO n from outside: 0, 1, or None to let it go."""
         self.gdb.must(f"gpio {n} {'z' if level is None else int(bool(level))}")
+
+    def leds(self):
+        """The WS2812 LED chains: [(powered, [0xRRGGBB, ...])], chain 1 first."""
+        chains = []
+        for line in self.gdb.must("ws2812").splitlines():
+            parts = line.split()
+            if len(parts) < 3:
+                continue
+            chains.append((parts[2] == "power=1", [int(c, 16) for c in parts[3:]]))
+        return chains
 
     # --- the host CPU on I2C1 (M33MU_I2C1_MASTER=live) ----------------------
 

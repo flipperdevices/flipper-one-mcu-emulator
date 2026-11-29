@@ -51,6 +51,7 @@
 #include "rp2350/rp2350_fusb302.h"
 #include "rp2350/rp2350_upports.h"
 #include "rp2350/rp2350_iqs7211e.h"
+#include "rp2350/rp2350_ws2812.h"
 #include "rp2350/rp2350_dma.h"
 #include "m33mu/mmio.h"
 #include "m33mu/target_hal.h"
@@ -577,6 +578,7 @@ void mm_rp2350_exit_report(void)
     mm_rp2350_fusb302_stats();
     mm_rp2350_upports_stats();
     mm_rp2350_iqs7211e_stats();
+    mm_rp2350_ws2812_stats();
     mm_rp2350_pcal6416_stats();
     mm_rp2350_dma_stats();
     if (getenv("M33MU_PIO_DUMP")) mm_rp2350_pio_dump();
