@@ -205,6 +205,12 @@ static void *g_watch_ctx;
 static mm_u64 g_watch_last;
 static mm_bool g_watch_dirty;
 static mm_u64 g_tick_t0; /* emulated time of the first cycle of this tick */
+/* mm_rp2350_pio_wave */
+static mm_u64 g_wave_mask;
+static mm_rp2350_pio_wave_fn g_wave_fn;
+static void *g_wave_ctx;
+static mm_u64 g_wave_from, g_wave_to;
+static mm_u64 g_now; /* emulated time of the PIO cycle being run */
 /* optional external open-drain device on the pads (the INA219 I2C
  * slave model, M33MU_INA219=1).  g_ext_low = pads it currently pulls low. */
 static mm_bool g_ext_on = MM_FALSE;
@@ -358,7 +364,25 @@ static void pio_pads_refresh(void)
 static mm_u64 pio_pad_levels(void)
 {
     if (g_pads_dirty) pio_pads_refresh();
+    if (g_wave_mask != 0u && g_now >= g_wave_from && g_now < g_wave_to) {
+        return (g_pad_level & ~g_wave_mask) | (g_wave_fn(g_wave_ctx, g_now) & g_wave_mask);
+    }
     return g_pad_level;
+}
+
+void mm_rp2350_pio_wave(mm_u64 mask, mm_rp2350_pio_wave_fn fn, void *ctx, mm_u64 from, mm_u64 to)
+{
+    g_wave_mask = fn != 0 ? mask : 0u;
+    g_wave_fn = fn;
+    g_wave_ctx = ctx;
+    g_wave_from = from;
+    g_wave_to = to;
+}
+
+/* a waveform plays during [t0, t0 + cycles): no cycle may be skipped */
+static mm_bool pio_wave_in(mm_u64 t0, mm_u64 cycles)
+{
+    return (g_wave_mask != 0u && g_wave_from < t0 + cycles && g_wave_to > t0) ? MM_TRUE : MM_FALSE;
 }
 
 /* let the external device see the pads and update what it pulls low.
@@ -1431,7 +1455,9 @@ static void pio_run_cycles(mm_u64 cycles, mm_u32 active)
     mm_u64 sig = 0u;
     mm_u32 quiet = 0u;
 
+    mm_bool wave = pio_wave_in(g_tick_t0, cycles);
     for (n = 0; n < cycles; ++n) {
+        g_now = g_tick_t0 + n;
         for (i = 0; i < PIO_COUNT; ++i) {
             struct pio_block *b;
             if ((active & (1u << i)) == 0u) continue;
@@ -1450,7 +1476,7 @@ static void pio_run_cycles(mm_u64 cycles, mm_u32 active)
          * state change for a whole clock-divider period, nothing can change
          * until the CPU touches the PIO again, so skip the rest of the tick
          * (an idle core advanced ~10^5 cycles at a time through every SM). */
-        if (cycles > 16u) {
+        if (cycles > 16u && !wave) {
             mm_bool all_stalled;
             mm_u32 max_div;
             mm_u64 h = pio_state_sig(active, &all_stalled, &max_div);
@@ -1492,6 +1518,7 @@ void mm_rp2350_pio_tick(mm_u64 cycles)
     if (cycles > PIO_MAX_TICK_CYCLES) cycles = PIO_MAX_TICK_CYCLES;
     g_tick_t0 = mm_rp2350_now_cycles() - cycles; /* the counter already moved on */
     pio_pads_snapshot();
+    if (pio_wave_in(g_tick_t0, cycles)) g_pio_quiet = MM_FALSE;
     if (g_pio_quiet) {
         if (g_pio_access == g_quiet_access && active == g_quiet_active &&
             pio_pad_levels() == g_quiet_pads) {

@@ -123,7 +123,7 @@ Targets add commands for their device models. The RP2350 profile
 | `i2c1 <command>` | queue a command for the I2C1 master in live mode (`M33MU_I2C1_MASTER=live`), script syntax of `rp2350_i2c1_master.c`; prints `line=<n>`, the number its `RESULT` line carries |
 | `i2c1` | `idle` or `busy`, then the last 16 `RESULT` lines of the live I2C1 master, newest first (the host model queues its transfers there too) |
 | `host` | the host CPU model (`M33MU_HOST=1`): phase, CPUSTATE, interrupts handled, the input registers it read |
-| `host <input> [<value>]` | `suspend`, `resume`, `reboot`, `poweroff`, `crash`, `hang bootloader\|kernel\|none`, `handover 0\|1`, `kernel_ms`, `online_ms`, `state <n>`, `micbias <mV>` |
+| `host <input> [<value>]` | `suspend`, `resume`, `reboot`, `poweroff`, `crash`, `hang bootloader\|kernel\|none`, `handover 0\|1`, `kernel_ms`, `online_ms`, `state <n>`, `micbias <mV>`, `frame index\|gradient\|checker\|fill:<v>\|file:<pgm>`, `frame_len <n>`, `spi_hz <hz>` |
 | `pwm` | the PWM model (`M33MU_PWM=1`): `power_led rrggbb`, `backlight on\|off <mA>`, then per watched pin `gpio<n> <name> released\|low\|high\|pwm <Hz> <share high>` |
 | `jack` | the 3.5 mm jack model (`M33MU_JACK=1`): plug, key, micbias, mic_ohm, HP_MIC and key pin mV |
 | `jack <input> <value>` | set `plug none\|headphones\|headset`, `key none\|a\|b\|c\|d`, `micbias <mV>`, `mic_ohm <ohm>` |

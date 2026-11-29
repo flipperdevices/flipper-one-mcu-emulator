@@ -45,4 +45,15 @@ mm_bool mm_rp2350_pio_dreq_ready(mm_u32 addr, mm_bool is_write);
 typedef void (*mm_rp2350_pio_pins_fn)(void *ctx, mm_u64 t, mm_u64 levels);
 void mm_rp2350_pio_watch(mm_u64 mask, mm_rp2350_pio_pins_fn fn, void *ctx);
 
+/*
+ * A waveform an external device drives on pads, as the PIO reads them: from
+ * cycle `from` to `to` the levels of the pins in `mask` are fn(ctx, t) for
+ * the emulated time t of each PIO cycle (an SPI master's clock and data far
+ * too fast for events).  Only the PIO sees it; pins the CPU or the GPIO
+ * interrupts read need mm_rp2350_gpio_set_external too.  One source; mask 0
+ * removes it.
+ */
+typedef mm_u64 (*mm_rp2350_pio_wave_fn)(void *ctx, mm_u64 t);
+void mm_rp2350_pio_wave(mm_u64 mask, mm_rp2350_pio_wave_fn fn, void *ctx, mm_u64 from, mm_u64 to);
+
 #endif /* M33MU_CPU_RP2350_PIO_H */

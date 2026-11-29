@@ -36,15 +36,30 @@
  *   handover 0|1, kernel_ms <ms>, online_ms <ms>
  *   state <n> write CPUSTATE n as is
  *   micbias <mV>  the codec's MICBIAS while the host is up (the jack model)
+ *   frame <pattern>  one frame of the flipper-one-display driver (below)
+ *   frame_len <n>    bytes per frame from now on (0: the driver's 37152)
+ *   spi_hz <hz>      the SPI clock (33 MHz, the device tree's maximum)
+ *
+ * Display (drivers/gpu/drm/tiny/flipper-one-display.c): a frame is 144 rows
+ * of 258 bytes (256 gray pixels, then 2 bytes of padding: the panel's
+ * controller takes RGB triplets), one spi_write in SPI mode 3, MSB first.
+ * The driver's active GPIO (MCU GPIO27, active low) goes low around it.  CS
+ * (GPIO25) is driven as a pad level the GPIO interrupt sees; SCK (GPIO26)
+ * and MOSI (GPIO28) are a waveform the PIO reads cycle by cycle
+ * (mm_rp2350_pio_wave): SCK falls at the start of each bit (MOSI changes)
+ * and rises in its middle.  Patterns: index (byte i = i mod 256), gradient
+ * (pixel x = x), checker (8x8), fill:<v>, file:<path> (a binary PGM, 256 or
+ * 258 wide, 144 high).
+ *
  * Not modelled: the host on the shared PIO bus (the Main Expander hogs, the
- * FUSB302 TCPM driver), the display (SPI frames), UART, the boot ADC level,
- * MAIN_BOARD_RESET, SWD.
+ * FUSB302 TCPM driver), UART, the boot ADC level, MAIN_BOARD_RESET, SWD.
  *
  * Environment:
  *   M33MU_HOST=1               enable (default: off)
  *   M33MU_HOST_KERNEL_MS=2000  power on to the driver's probe
  *   M33MU_HOST_ONLINE_MS=2000  probe to online
  *   M33MU_HOST_INT=42          GPIO of CPU_INTn
+ *   M33MU_HOST_SPI=25,26,28,27 GPIO of the display's CS, SCK, MOSI, active
  *   M33MU_HOST_LOG=<file>      log ("-" or unset: stdout)
  */
 #include <stdio.h>
@@ -56,6 +71,7 @@
 #include "rp2350/rp2350_jack.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pcal6416.h"
+#include "rp2350/rp2350_pio.h"
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_timers.h"
 
@@ -95,6 +111,11 @@ struct pending {
     mm_u32 reg;
 };
 
+#define FRAME_W 258u
+#define FRAME_H 144u
+#define FRAME_BYTES (FRAME_W * FRAME_H)
+#define MAX_FRAME (FRAME_BYTES + 1024u)
+
 #define MAX_PENDING 32
 #define MAX_CACHE 16
 
@@ -128,6 +149,16 @@ static struct {
     /* what it read */
     mm_u16 last_main, last_sub[3], btns, touch[3], headset, swbtns;
     mm_u64 n_irqs, n_nacks, n_writes, n_resets;
+    /* display */
+    int pin_cs, pin_sck, pin_mosi, pin_active;
+    mm_u64 spi_hz;
+    mm_u32 frame_len;
+    mm_u8 frame[MAX_FRAME];
+    mm_u32 n_frame; /* bytes of the frame being sent */
+    mm_bool sending;
+    mm_u64 t_data, t_end;
+    struct mm_rp2350_ev ev_cs_low, ev_cs_high, ev_idle, ev_beat;
+    mm_u64 n_frames;
 } g;
 
 static mm_u64 to_us(mm_u64 cycles)
@@ -437,6 +468,10 @@ static void on_result(void *ctx, int line, mm_bool ok, const mm_u8 *rd, mm_u32 n
     fflush(g.log);
 }
 
+static void frame_stop(void);
+static void spi_idle(void);
+static void spi_release(void);
+
 static void power(mm_bool on, mm_bool maskrom)
 {
     if (on == g.powered) return;
@@ -449,6 +484,9 @@ static void power(mm_bool on, mm_bool maskrom)
     g.handover_done = MM_FALSE;
     g.cs = CS_UNKNOWN;
     g.resume_cs = CS_UNKNOWN;
+    frame_stop();
+    if (on) spi_idle();
+    else spi_release();
     logf_head("POWER");
     fprintf(g.log, " %s\n", on ? (maskrom ? "on, MASKROM held: SoC maskrom" : "on") : "off");
     if (!on) set_phase(PH_OFF);
@@ -462,6 +500,132 @@ static void on_expander(void *ctx, mm_u64 t, mm_u16 high)
     (void)ctx;
     (void)t;
     power((high & BIT_SYS_S5) != 0u ? MM_TRUE : MM_FALSE, (high & BIT_MASKROM) != 0u ? MM_TRUE : MM_FALSE);
+}
+
+/* SCK and MOSI at time t while a frame plays */
+static mm_u64 spi_wave(void *ctx, mm_u64 t)
+{
+    mm_u64 hz = mm_rp2350_cpu_hz();
+    mm_u64 sck = 1ull << g.pin_sck, mosi = 1ull << g.pin_mosi;
+    mm_u64 halves, bit;
+    (void)ctx;
+    if (t < g.t_data || hz == 0u) return sck | mosi;
+    halves = ((t - g.t_data) * g.spi_hz * 2u) / hz;
+    bit = halves / 2u;
+    if (bit >= (mm_u64)g.n_frame * 8u) return sck | mosi;
+    return ((halves & 1u) ? sck : 0u) |
+           (((g.frame[bit / 8u] >> (7u - (unsigned)(bit % 8u))) & 1u) ? mosi : 0u);
+}
+
+static void pad(int pin, int level)
+{
+    if (pin >= 0) mm_rp2350_gpio_set_external((mm_u32)pin, level);
+}
+
+static void spi_idle(void)
+{
+    pad(g.pin_cs, 1);
+    pad(g.pin_sck, 1);
+    pad(g.pin_mosi, 1);
+    pad(g.pin_active, 1);
+}
+
+static void spi_release(void)
+{
+    pad(g.pin_cs, -1);
+    pad(g.pin_sck, -1);
+    pad(g.pin_mosi, -1);
+    pad(g.pin_active, -1);
+}
+
+static void frame_stop(void)
+{
+    mm_rp2350_ev_cancel(&g.ev_cs_low);
+    mm_rp2350_ev_cancel(&g.ev_cs_high);
+    mm_rp2350_ev_cancel(&g.ev_idle);
+    mm_rp2350_ev_cancel(&g.ev_beat);
+    mm_rp2350_pio_wave(0u, 0, 0, 0u, 0u);
+    g.sending = MM_FALSE;
+}
+
+static void on_cs_low(void *ctx, mm_u64 at)
+{
+    mm_u64 hz = mm_rp2350_cpu_hz();
+    (void)ctx;
+    pad(g.pin_cs, 0);
+    g.t_data = at + mm_rp2350_us_to_cycles(1u);
+    g.t_end = g.t_data + ((mm_u64)g.n_frame * 8u * hz + g.spi_hz - 1u) / g.spi_hz;
+    mm_rp2350_pio_wave((1ull << g.pin_sck) | (1ull << g.pin_mosi), spi_wave, 0, at, g.t_end + 1u);
+    mm_rp2350_ev_arm(&g.ev_cs_high, g.t_end + mm_rp2350_us_to_cycles(1u));
+    mm_rp2350_ev_arm(&g.ev_beat, at + mm_rp2350_us_to_cycles(200u));
+}
+
+/* keeps the emulator's steps short while the PIO samples the waveform */
+static void on_beat(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    if (g.sending && at < g.t_end) mm_rp2350_ev_arm(&g.ev_beat, at + mm_rp2350_us_to_cycles(200u));
+}
+
+static void on_cs_high(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    pad(g.pin_cs, 1);
+    mm_rp2350_ev_arm(&g.ev_idle, at + mm_rp2350_us_to_cycles(1u));
+}
+
+static void on_idle(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    pad(g.pin_active, 1);
+    mm_rp2350_pio_wave(0u, 0, 0, 0u, 0u);
+    g.sending = MM_FALSE;
+    g.n_frames++;
+    logf_head("FRAME");
+    fprintf(g.log, " sent: %u bytes in %llu us at %llu Hz\n", (unsigned)g.n_frame,
+            (unsigned long long)to_us(at - g.t_data), (unsigned long long)g.spi_hz);
+    fflush(g.log);
+}
+
+static mm_bool frame_fill(const char *pattern, char *err, size_t err_len)
+{
+    mm_u32 n = g.frame_len ? g.frame_len : FRAME_BYTES;
+    mm_u32 i;
+    if (n > MAX_FRAME) n = MAX_FRAME;
+    memset(g.frame, 0, sizeof(g.frame));
+    if (strcmp(pattern, "index") == 0) {
+        for (i = 0; i < n; ++i) g.frame[i] = (mm_u8)i;
+    } else if (strcmp(pattern, "gradient") == 0 || strcmp(pattern, "checker") == 0) {
+        mm_bool grad = pattern[0] == 'g';
+        for (i = 0; i < n; ++i) {
+            mm_u32 x = i % FRAME_W, y = i / FRAME_W;
+            if (x >= 256u) continue; /* the row's padding */
+            g.frame[i] = grad ? (mm_u8)x : ((((x / 8u) + (y / 8u)) & 1u) ? 0xffu : 0x00u);
+        }
+    } else if (strncmp(pattern, "fill:", 5) == 0) {
+        memset(g.frame, (int)strtol(pattern + 5, 0, 0), n);
+    } else if (strncmp(pattern, "file:", 5) == 0) {
+        FILE *f = fopen(pattern + 5, "rb");
+        unsigned w = 0, h = 0, maxv = 0, x, y;
+        if (f == 0 || fscanf(f, "P5 %u %u %u", &w, &h, &maxv) != 3 || fgetc(f) == EOF || (w != 256u && w != 258u) ||
+            h != FRAME_H) {
+            if (f != 0) fclose(f);
+            snprintf(err, err_len, "host frame: a binary PGM, 256 or 258 x 144: %s", pattern + 5);
+            return MM_FALSE;
+        }
+        for (y = 0; y < h; ++y) {
+            for (x = 0; x < w; ++x) {
+                int c = fgetc(f);
+                if (x < FRAME_W && y * FRAME_W + x < n) g.frame[y * FRAME_W + x] = (mm_u8)(c < 0 ? 0 : c);
+            }
+        }
+        fclose(f);
+    } else {
+        snprintf(err, err_len, "host frame: index, gradient, checker, fill:<v>, file:<pgm>");
+        return MM_FALSE;
+    }
+    g.n_frame = n;
+    return MM_TRUE;
 }
 
 mm_bool mm_rp2350_host_set(const char *name, const char *value, char *err, size_t err_len)
@@ -488,6 +652,21 @@ mm_bool mm_rp2350_host_set(const char *name, const char *value, char *err, size_
     } else if (strcmp(name, "micbias") == 0) {
         g.micbias_mv = atoi(value);
         micbias(g.phase == PH_KERNEL ? MM_TRUE : MM_FALSE);
+    } else if (strcmp(name, "frame") == 0) {
+        if (!up) goto not_up;
+        if (g.sending) {
+            snprintf(err, err_len, "host frame: a frame is still being sent");
+            return MM_FALSE;
+        }
+        if (!frame_fill(value, err, err_len)) return MM_FALSE;
+        g.sending = MM_TRUE;
+        pad(g.pin_active, 0); /* fo_begin_frame */
+        mm_rp2350_ev_arm_us(&g.ev_cs_low, 2u);
+    } else if (strcmp(name, "frame_len") == 0) {
+        g.frame_len = (mm_u32)strtoul(value, 0, 0);
+    } else if (strcmp(name, "spi_hz") == 0) {
+        g.spi_hz = strtoull(value, 0, 0);
+        if (g.spi_hz == 0u) g.spi_hz = 33000000u;
     } else if (strcmp(name, "state") == 0) {
         if (!g.bound) goto not_up;
         set_cpustate((enum cpustate)(atoi(value) % CS_COUNT));
@@ -511,7 +690,7 @@ mm_bool mm_rp2350_host_set(const char *name, const char *value, char *err, size_
         set_phase(PH_CRASHED);
     } else {
         snprintf(err, err_len, "host: inputs are hang, handover, kernel_ms, online_ms, micbias, state, suspend, "
-                               "resume, reboot, poweroff, crash");
+                               "resume, reboot, poweroff, crash, frame, frame_len, spi_hz");
         return MM_FALSE;
     }
     fflush(g.log);
@@ -526,11 +705,12 @@ mm_bool mm_rp2350_host_state(char *out, size_t out_len)
     if (g.enabled <= 0) return MM_FALSE;
     snprintf(out, out_len,
              "phase %s\ncpustate %s\nbound %d\nirqs %llu\nmain 0x%04x\ninput 0x%04x\nsystem 0x%04x\nbtns 0x%04x\n"
-             "touch %u %u %u\nheadset 0x%04x\nswbtns 0x%04x\nnacks %llu\nresets %llu\n",
+             "touch %u %u %u\nheadset 0x%04x\nswbtns 0x%04x\nnacks %llu\nresets %llu\nframes %llu\nsending %d\n",
              k_phase[g.phase], k_cs[g.cs], g.bound ? 1 : 0, (unsigned long long)g.n_irqs, (unsigned)g.last_main,
              (unsigned)g.last_sub[0], (unsigned)g.last_sub[2], (unsigned)g.btns, (unsigned)g.touch[0],
              (unsigned)g.touch[1], (unsigned)g.touch[2], (unsigned)g.headset, (unsigned)g.swbtns,
-             (unsigned long long)g.n_nacks, (unsigned long long)g.n_resets);
+             (unsigned long long)g.n_nacks, (unsigned long long)g.n_resets, (unsigned long long)g.n_frames,
+             g.sending ? 1 : 0);
     return MM_TRUE;
 }
 
@@ -551,6 +731,25 @@ void mm_rp2350_host_attach(void)
     if ((v = getenv("M33MU_HOST_KERNEL_MS")) != 0 && v[0] != '\0') g.kernel_ms = (mm_u32)strtoul(v, 0, 0);
     if ((v = getenv("M33MU_HOST_ONLINE_MS")) != 0 && v[0] != '\0') g.online_ms = (mm_u32)strtoul(v, 0, 0);
     if ((v = getenv("M33MU_HOST_INT")) != 0 && v[0] != '\0') g.int_pin = (int)strtol(v, 0, 0);
+    g.pin_cs = 25;
+    g.pin_sck = 26;
+    g.pin_mosi = 28;
+    g.pin_active = 27;
+    g.spi_hz = 33000000u;
+    if ((v = getenv("M33MU_HOST_SPI")) != 0 && v[0] != '\0') {
+        int p[4] = {25, 26, 28, 27};
+        char *end;
+        int k;
+        for (k = 0; k < 4; ++k) {
+            p[k] = (int)strtol(v, &end, 0);
+            if (*end != ',') break;
+            v = end + 1;
+        }
+        g.pin_cs = p[0];
+        g.pin_sck = p[1];
+        g.pin_mosi = p[2];
+        g.pin_active = p[3];
+    }
     if (!mm_rp2350_i2c1_master_enabled()) {
         printf("[HOST] needs the live I2C1 master (M33MU_I2C1_MASTER=live); off\n");
         g.enabled = 0;
@@ -565,6 +764,10 @@ void mm_rp2350_host_attach(void)
     mm_rp2350_ev_init(&g.ev_online, on_online, 0);
     mm_rp2350_ev_init(&g.ev_step, on_step, 0);
     mm_rp2350_ev_init(&g.ev_poll, on_poll, 0);
+    mm_rp2350_ev_init(&g.ev_cs_low, on_cs_low, 0);
+    mm_rp2350_ev_init(&g.ev_cs_high, on_cs_high, 0);
+    mm_rp2350_ev_init(&g.ev_idle, on_idle, 0);
+    mm_rp2350_ev_init(&g.ev_beat, on_beat, 0);
     mm_rp2350_i2c1_master_listen(on_result, 0);
     fprintf(g.log, "# host CPU (emulated, not silicon): flipper-one-mcu driver on I2C1, CPU_INTn GPIO%d; "
                    "t_us = emulated time since reset\n", g.int_pin);

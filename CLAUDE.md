@@ -243,7 +243,12 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   (`resume`, `reboot`, `poweroff`, `crash`, `hang bootloader|kernel`,
   `handover 1`), `emu.host()` for its state (`EMU/cpu/rp2350/rp2350_host.c`,
   `tests/test_host.py`; the driver: `../flipper-linux-kernel`,
-  `drivers/mfd/flipper-one-mcu.c`).
+  `drivers/mfd/flipper-one-mcu.c`). It also sends display frames as the
+  flipper-one-display driver does (144 rows of 258 bytes, SPI mode 3,
+  33 MHz): `emu.host("frame", "index")` (`gradient`, `checker`,
+  `fill:<v>`, `file:<pgm>`; `frame_len`, `spi_hz`); CS and the active line
+  are pad levels, SCK and MOSI a waveform the PIO samples cycle by cycle
+  (`tests/test_frames.py` compares the panel capture).
 
 **Not modelled:**
 
@@ -251,7 +256,6 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 |---|---|
 | DisplayPort on our side | the firmware has no VDMs yet |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |
-| display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
 | the host on the shared PIO bus (its Main Expander hogs, the FUSB302 TCPM driver), the boot ADC level, MAIN_BOARD_RESET | the host model talks over I2C1 only |
 | USB device (the USB CLI) | use the UART CLI |
 | the audio codec (NAU88C22 on the host's I2C6) | MICBIAS for the headset key is a jack model input |
