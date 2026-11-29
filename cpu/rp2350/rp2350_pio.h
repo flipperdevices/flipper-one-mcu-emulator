@@ -36,4 +36,13 @@ void mm_rp2350_pio_pad_state(mm_u32 *out_lo, mm_u32 *out_hi, mm_u32 *oe_lo, mm_u
  */
 mm_bool mm_rp2350_pio_dreq_ready(mm_u32 addr, mm_bool is_write);
 
+/*
+ * Watch pads a PIO block drives (one watcher): fn runs with the emulated
+ * time of the system clock cycle a level of a pin in `mask` changed, and the
+ * pad levels of those pins.  For device models that decode a waveform (the
+ * WS2812 chains); a cost only on edges of the watched pins.
+ */
+typedef void (*mm_rp2350_pio_pins_fn)(void *ctx, mm_u64 t, mm_u64 levels);
+void mm_rp2350_pio_watch(mm_u64 mask, mm_rp2350_pio_pins_fn fn, void *ctx);
+
 #endif /* M33MU_CPU_RP2350_PIO_H */

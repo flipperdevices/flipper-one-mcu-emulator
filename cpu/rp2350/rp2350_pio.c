@@ -34,6 +34,7 @@
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_dma.h"
+#include "rp2350/rp2350_timers.h"
 #include "m33mu/mmio.h"
 #include "m33mu/nvic.h"
 
@@ -197,6 +198,13 @@ static mm_u64 apply_over(mm_u64 v, mm_u64 inv, mm_u64 lo, mm_u64 hi)
 }
 static mm_u64 g_pad_level;
 static mm_bool g_pads_dirty = MM_TRUE;
+/* mm_rp2350_pio_watch */
+static mm_u64 g_watch_mask;
+static mm_rp2350_pio_pins_fn g_watch_fn;
+static void *g_watch_ctx;
+static mm_u64 g_watch_last;
+static mm_bool g_watch_dirty;
+static mm_u64 g_tick_t0; /* emulated time of the first cycle of this tick */
 /* optional external open-drain device on the pads (the INA219 I2C
  * slave model, M33MU_INA219=1).  g_ext_low = pads it currently pulls low. */
 static mm_bool g_ext_on = MM_FALSE;
@@ -399,6 +407,7 @@ static void sm_pin_write(struct pio_block *b, mm_u32 base, mm_u32 count, mm_u32 
         mm_u64 bit;
         if (sys >= PIO_PIN_COUNT) continue;
         bit = 1ull << sys;
+        if ((bit & g_watch_mask) != 0u) g_watch_dirty = MM_TRUE;
         if (dirs) {
             if ((data >> i) & 1u) b->pad_oe |= bit;
             else b->pad_oe &= ~bit;
@@ -1394,6 +1403,26 @@ static mm_u64 pio_state_sig(mm_u32 active, mm_bool *all_stalled, mm_u32 *max_div
     return h;
 }
 
+void mm_rp2350_pio_watch(mm_u64 mask, mm_rp2350_pio_pins_fn fn, void *ctx)
+{
+    g_watch_mask = mask;
+    g_watch_fn = fn;
+    g_watch_ctx = ctx;
+    g_watch_last = 0u;
+    g_watch_dirty = MM_TRUE;
+}
+
+static void pio_watch_check(mm_u64 t)
+{
+    mm_u64 lv;
+    g_watch_dirty = MM_FALSE;
+    if (g_watch_fn == 0) return;
+    lv = pio_pad_levels() & g_watch_mask;
+    if (lv == g_watch_last) return;
+    g_watch_last = lv;
+    g_watch_fn(g_watch_ctx, t, lv);
+}
+
 static void pio_run_cycles(mm_u64 cycles, mm_u32 active)
 {
     mm_u64 n;
@@ -1412,6 +1441,7 @@ static void pio_run_cycles(mm_u64 cycles, mm_u32 active)
                 if ((b->sm_enable & (1u << smi)) == 0u) continue;
                 sm_cycle(b, smi);
                 if (g_ext_on) pio_ext_step();
+                if (g_watch_dirty) pio_watch_check(g_tick_t0 + n);
             }
         }
         /* DMA channels held by a FIFO's DREQ move what they can now */
@@ -1460,6 +1490,7 @@ void mm_rp2350_pio_tick(mm_u64 cycles)
         return;
     }
     if (cycles > PIO_MAX_TICK_CYCLES) cycles = PIO_MAX_TICK_CYCLES;
+    g_tick_t0 = mm_rp2350_now_cycles() - cycles; /* the counter already moved on */
     pio_pads_snapshot();
     if (g_pio_quiet) {
         if (g_pio_access == g_quiet_access && active == g_quiet_active &&
