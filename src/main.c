@@ -5674,8 +5674,11 @@ int main(int argc, char **argv)
                 mm_prot_add_region(&execution.protection[0], 0xE0040000u, 0x00010000u, MM_PROT_PERM_READ | MM_PROT_PERM_WRITE, MM_NONSECURE);
             }
             if (cpu_name != 0 && strcmp(cpu_name, "rp2350") == 0) {
-                mm_prot_add_region(&execution.protection[0], 0x00000000u, 0x00001000u, MM_PROT_PERM_READ | MM_PROT_PERM_EXEC, MM_SECURE);
-                mm_prot_add_region(&execution.protection[0], 0x00000000u, 0x00001000u, MM_PROT_PERM_READ | MM_PROT_PERM_EXEC, MM_NONSECURE);
+                /* the bootrom: a write is ignored (rp2350_bootrom.c), not a fault; TinyUSB's
+                 * RP2040/RP2350 port writes through EP0's NULL endpoint_control on every
+                 * control transfer, and USB devices work on the chip */
+                mm_prot_add_region(&execution.protection[0], 0x00000000u, 0x00001000u, MM_PROT_PERM_READ | MM_PROT_PERM_WRITE | MM_PROT_PERM_EXEC, MM_SECURE);
+                mm_prot_add_region(&execution.protection[0], 0x00000000u, 0x00001000u, MM_PROT_PERM_READ | MM_PROT_PERM_WRITE | MM_PROT_PERM_EXEC, MM_NONSECURE);
             }
             if (cpu_name != 0 && strcmp(cpu_name, "nrf5340") == 0) {
                 mm_prot_add_region(&execution.protection[0], 0x00000000u, execution.target.flash_size_ns,
@@ -5721,8 +5724,8 @@ int main(int argc, char **argv)
                     mm_prot_add_region(&execution.protection[1], 0x1303fc00u, 0x00000200u, MM_PROT_PERM_READ, MM_NONSECURE);
                 }
                 if (cpu_name != 0 && strcmp(cpu_name, "rp2350") == 0) {
-                    mm_prot_add_region(&execution.protection[1], 0x00000000u, 0x00001000u, MM_PROT_PERM_READ | MM_PROT_PERM_EXEC, MM_SECURE);
-                    mm_prot_add_region(&execution.protection[1], 0x00000000u, 0x00001000u, MM_PROT_PERM_READ | MM_PROT_PERM_EXEC, MM_NONSECURE);
+                    mm_prot_add_region(&execution.protection[1], 0x00000000u, 0x00001000u, MM_PROT_PERM_READ | MM_PROT_PERM_WRITE | MM_PROT_PERM_EXEC, MM_SECURE);
+                    mm_prot_add_region(&execution.protection[1], 0x00000000u, 0x00001000u, MM_PROT_PERM_READ | MM_PROT_PERM_WRITE | MM_PROT_PERM_EXEC, MM_NONSECURE);
                 }
                 if (cpu_name != 0 &&
                     (strcmp(cpu_name, "stm32u585") == 0 || strcmp(cpu_name, "stm32l552") == 0)) {
