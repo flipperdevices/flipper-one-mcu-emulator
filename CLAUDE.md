@@ -224,6 +224,13 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   share). `emu.power_led()` gives (r, g, b), `emu.backlight()` (on, mA,
   pins); pin changes go to `M33MU_PWM_LOG` (`EMU/cpu/rp2350/rp2350_pwm.c`,
   `tests/test_pwm.py`).
+- **3.5 mm jack and ADC:** plug detect on GPIO45 (high with a plug), the
+  headset key on GPIO47 / ADC channel 7: MICBIAS (a model input, 0 = host
+  off) through 2.2 kohm, the microphone and the keys (A 0, B 240, C 470, D 135
+  ohm), filtered with tau 10 ms. `emu.jack("plug", "headset")` (`key`,
+  `micbias`, `mic_ohm`), `emu.jack()` for the state; any ADC channel can be
+  held with `emu.adc(ch, mV)` (`EMU/cpu/rp2350/rp2350_jack.c`,
+  `rp2350_adc.c`, `tests/test_jack.py`).
 - **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
   `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`. With
   `M33MU_I2C1_MASTER=live` a test drives it: `emu.i2c1("write_read 69 05 04 :
@@ -239,7 +246,7 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
 | host CPU power, reset and interrupt pins | no Linux start/stop |
 | USB device (the USB CLI) | use the UART CLI |
-| headphones detect, ADC values | pins only |
+| the audio codec (NAU88C22 on the host's I2C6) | MICBIAS for the headset key is a jack model input |
 | dormant and deep sleep power states | not tried |
 
 Init errors for these parts in `rtt.log` are expected; they are not findings.

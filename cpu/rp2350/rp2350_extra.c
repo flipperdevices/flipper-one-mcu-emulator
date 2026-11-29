@@ -25,6 +25,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_pwm.h"
+#include "rp2350/rp2350_adc.h"
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
@@ -113,9 +114,9 @@ static mm_bool stub_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
     v = b->regs[idx];
     if (b->kind == STUB_ADC) {
         if (idx == 0u) v |= (1u << 8);          /* CS.READY */
-        if (idx == 1u) v = 0x7ffu;              /* RESULT: mid-scale */
+        /* RESULT and FIFO: a conversion of CS.AINSEL now (rp2350_adc.c) */
+        if (idx == 1u || idx == 3u) v = mm_rp2350_adc_convert((b->regs[0] >> 12) & 0xfu);
         if (idx == 2u) v = (v & ~0x000f0f00u) | (1u << 8); /* FCS: EMPTY, LEVEL 0 */
-        if (idx == 3u) v = 0x7ffu;              /* FIFO */
     } else if (b->kind == STUB_ROSC) {
         if (idx == 0x18u / 4u) v |= (1u << 31) | (1u << 12); /* STATUS.STABLE|ENABLED */
         if (idx == 0x1cu / 4u) v = (v * 1103515245u + 12345u) & 1u; /* RANDOMBIT */

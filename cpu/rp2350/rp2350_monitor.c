@@ -16,6 +16,10 @@
  *                                            colour of every LED (rrggbb)
  *   pwm                                      the Power LED, the backlight and
  *                                            the PWM pins they hang on
+ *   jack [<input> <value>]                   the 3.5 mm jack: its state, or set
+ *                                            plug, key, micbias, mic_ohm
+ *   adc [<ch> <mV>|off]                      the ADC inputs, or hold a channel
+ *                                            at a voltage / let it go
  *
  * They run while the core is halted, so what they change takes effect at
  * that point of virtual time.
@@ -29,6 +33,8 @@
 #include "rp2350/rp2350_i2c1_master.h"
 #include "rp2350/rp2350_ws2812.h"
 #include "rp2350/rp2350_pwm.h"
+#include "rp2350/rp2350_jack.h"
+#include "rp2350/rp2350_adc.h"
 
 static const char *const k_bus_names[MM_RP2350_I2C_BUSES] = {"i2c0", "i2c1", "pio"};
 
@@ -93,6 +99,42 @@ static int cmd_i2c1(const char *args, char *out, size_t out_len)
     return 1;
 }
 
+static int cmd_jack(const char *args, char *out, size_t out_len)
+{
+    char name[16], value[32];
+    while (*args == ' ') args++;
+    if (*args == '\0') {
+        if (mm_rp2350_jack_state(out, out_len)) return 1;
+        snprintf(out, out_len, "jack: the model is off (M33MU_JACK=1)");
+        return -1;
+    }
+    if (sscanf(args, "%15s %31s", name, value) != 2) {
+        snprintf(out, out_len, "jack [plug|key|micbias|mic_ohm <value>]");
+        return -1;
+    }
+    if (!mm_rp2350_jack_set(name, value, out, out_len)) return -1;
+    out[0] = '\0';
+    return 1;
+}
+
+static int cmd_adc(const char *args, char *out, size_t out_len)
+{
+    unsigned ch;
+    char value[16];
+    while (*args == ' ') args++;
+    if (*args == '\0') {
+        mm_rp2350_adc_state(out, out_len);
+        return 1;
+    }
+    if (sscanf(args, "%u %15s", &ch, value) != 2 || ch >= MM_RP2350_ADC_CHANNELS) {
+        snprintf(out, out_len, "adc [<0..8> <mV>|off]");
+        return -1;
+    }
+    mm_rp2350_adc_set_mv(ch, strcmp(value, "off") == 0 ? -1 : atoi(value));
+    out[0] = '\0';
+    return 1;
+}
+
 static int rp2350_monitor(const char *cmd, char *out, size_t out_len)
 {
     if (strcmp(cmd, "i2c1") == 0 || strncmp(cmd, "i2c1 ", 5) == 0) return cmd_i2c1(cmd + 4, out, out_len);
@@ -103,6 +145,8 @@ static int rp2350_monitor(const char *cmd, char *out, size_t out_len)
         snprintf(out, out_len, "ws2812: the model is off (M33MU_WS2812=1)");
         return -1;
     }
+    if (strcmp(cmd, "jack") == 0 || strncmp(cmd, "jack ", 5) == 0) return cmd_jack(cmd + 4, out, out_len);
+    if (strcmp(cmd, "adc") == 0 || strncmp(cmd, "adc ", 4) == 0) return cmd_adc(cmd + 3, out, out_len);
     if (strcmp(cmd, "pwm") == 0) {
         if (mm_rp2350_pwm_state(out, out_len)) return 1;
         snprintf(out, out_len, "pwm: the model is off (M33MU_PWM=1)");

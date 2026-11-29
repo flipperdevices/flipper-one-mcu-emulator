@@ -40,6 +40,7 @@ BOARD_MODELS = {
     "M33MU_IQS7211E": "1",
     "M33MU_WS2812": "1",
     "M33MU_PWM": "1",
+    "M33MU_JACK": "1",
 }
 
 
@@ -283,6 +284,19 @@ class Emulator:
         """The display backlight driver: (on, LED current in mA, {pin name: {gpio, mode, hz, high}})."""
         _, on, ma, pins = self._pwm()
         return on, ma, pins
+
+    def jack(self, name=None, value=None):
+        """Set an input of the 3.5 mm jack (plug none|headphones|headset, key
+        none|a|b|c|d, micbias <mV>, mic_ohm <ohm>), or with no arguments its
+        state as a dict."""
+        if name is not None:
+            self.gdb.must(f"jack {name} {value}")
+            return None
+        return dict(line.split(" ", 1) for line in self.gdb.must("jack").splitlines() if line)
+
+    def adc(self, channel, mv):
+        """Hold ADC channel 0-8 at mv millivolts, or None to let it go."""
+        self.gdb.must(f"adc {channel} {'off' if mv is None else int(mv)}")
 
     # --- the host CPU on I2C1 (M33MU_I2C1_MASTER=live) ----------------------
 
