@@ -4377,6 +4377,10 @@ enum mm_exec_status mm_execute_decoded(struct mm_execute_ctx *ctx)
                                             }
                                             scs.dfsr |= (1u << 1); /* BKPT */
                                             if (opt_gdb) {
+                                                /* halting debug: the core stops on the BKPT, PC at it;
+                                                 * a client that removes its breakpoint resumes with the
+                                                 * instruction it replaced */
+                                                cpu.r[15] = f.pc_fetch | 1u;
                                                 mm_gdb_stub_notify_stop(&gdb, 5);
                                             } else if (enter_exception == 0 ||
                                                        !enter_exception(&cpu, &map, &scs, MM_VECT_DEBUGMON, ret_pc, cpu.xpsr)) {

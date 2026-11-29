@@ -772,19 +772,6 @@ static mm_bool gdb_fetch_hw1(struct mm_memmap *map, enum mm_sec_state sec, mm_u3
     return MM_TRUE;
 }
 
-static mm_u32 gdb_canonical_break_addr(struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr)
-{
-    mm_u32 even_addr = addr & ~1u;
-    if (map != 0 && even_addr >= 2u) {
-        struct mm_fetch_result prev = mm_fetch_t32_memmap_at(map, sec, even_addr - 2u);
-        if (!prev.fault && prev.len == 4u && (prev.pc_fetch + 2u) == even_addr) {
-            return prev.pc_fetch | 1u;
-        }
-    }
-
-    return even_addr | 1u;
-}
-
 static int gdb_find_breakpoint_slot(const struct mm_gdb_stub *stub, mm_u32 addr)
 {
     size_t i;
@@ -820,10 +807,18 @@ static int gdb_find_breakpoint_slot(const struct mm_gdb_stub *stub, mm_u32 addr)
     return -1;
 }
 
-static mm_bool gdb_install_breakpoint(struct mm_gdb_stub *stub, struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr)
+/*
+ * A software breakpoint goes exactly where the client asks: Thumb has no way
+ * to find instruction boundaries backwards (the second half of a 32-bit
+ * instruction can look like the first half of another).  `kind` is the Z0
+ * kind: 2 a 16-bit instruction, 3 a 32-bit Thumb-2 one (4 taken the same);
+ * 0 (none given) decodes the instruction at the address.
+ */
+static mm_bool gdb_install_breakpoint(struct mm_gdb_stub *stub, struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr,
+                                      mm_u32 kind)
 {
     size_t i;
-    mm_u32 canon_addr = gdb_canonical_break_addr(map, sec, addr);
+    mm_u32 canon_addr = (addr & ~1u) | 1u;
     mm_u32 even_addr = canon_addr & ~1u;
     mm_u16 hw1;
     mm_u8 len = 2;
@@ -834,11 +829,17 @@ static mm_bool gdb_install_breakpoint(struct mm_gdb_stub *stub, struct mm_memmap
         return MM_TRUE;
     }
 
-    if (!gdb_fetch_hw1(map, sec, even_addr, &hw1)) {
-        return MM_FALSE;
-    }
-    if (t32_is_32bit_prefix(hw1)) {
+    if (kind == 2u) {
+        len = 2;
+    } else if (kind == 3u || kind == 4u) {
         len = 4;
+    } else {
+        if (!gdb_fetch_hw1(map, sec, even_addr, &hw1)) {
+            return MM_FALSE;
+        }
+        if (t32_is_32bit_prefix(hw1)) {
+            len = 4;
+        }
     }
     if (!gdb_read_bytes(map, sec, even_addr, orig, len)) {
         return MM_FALSE;
@@ -876,13 +877,10 @@ static mm_bool gdb_install_breakpoint(struct mm_gdb_stub *stub, struct mm_memmap
 static mm_bool gdb_remove_breakpoint(struct mm_gdb_stub *stub, struct mm_memmap *map, enum mm_sec_state sec, mm_u32 addr)
 {
     int slot;
-    mm_u32 canon_addr = gdb_canonical_break_addr(map, sec, addr);
     mm_u32 even_addr;
 
-    slot = gdb_find_breakpoint_slot(stub, canon_addr);
-    if (slot < 0) {
-        slot = gdb_find_breakpoint_slot(stub, addr);
-    }
+    (void)sec;
+    slot = gdb_find_breakpoint_slot(stub, addr);
     if (slot < 0) {
         return MM_FALSE;
     }
@@ -954,7 +952,7 @@ void mm_gdb_stub_maybe_rearm(struct mm_gdb_stub *stub, struct mm_memmap *map, en
     if ((pc | 1u) == stub->rearm_addr) {
         return;
     }
-    if (gdb_install_breakpoint(stub, map, sec, stub->rearm_addr)) {
+    if (gdb_install_breakpoint(stub, map, sec, stub->rearm_addr, 0u)) {
         stub->rearm_valid = MM_FALSE;
         printf("[GDB] Breakpoint rearmed at 0x%08lx\n", (unsigned long)stub->rearm_addr);
     }
@@ -1840,9 +1838,10 @@ void mm_gdb_stub_handle(struct mm_gdb_stub *stub, struct mm_cpu *cpu, struct mm_
         if (buf[1] == '0' || buf[1] == '1') {
             mm_u32 addr = 0;
             unsigned long taddr = 0;
-            if (sscanf(buf + 2, ",%lx", &taddr) == 1) {
+            unsigned long tkind = 0;
+            if (sscanf(buf + 2, ",%lx,%lx", &taddr, &tkind) >= 1) {
                 addr = (mm_u32)taddr;
-                if (gdb_install_breakpoint(stub, map, cpu->sec_state, addr)) {
+                if (gdb_install_breakpoint(stub, map, cpu->sec_state, addr, (mm_u32)tkind)) {
                     gdb_send_ok(stub);
                 } else {
                     gdb_send_error(stub, 1);

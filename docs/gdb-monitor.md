@@ -28,6 +28,11 @@ Under a debugger the core runs on the fast translation-block path as long as no
 breakpoint, single step, reverse execution or fault clock is pending, so a
 harness that sets none of those runs at full speed.
 
+A software breakpoint (`Z0,<addr>[,<kind>]`) goes exactly at `addr`; `kind` 2
+patches a 16-bit instruction, 3 (or 4) a 32-bit one, and without it the
+instruction at `addr` is decoded. The core stops with PC at the breakpoint, so
+after `z0` it resumes with the instruction the breakpoint replaced.
+
 ## Time
 
 | Command | Effect |
