@@ -231,6 +231,13 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   `micbias`, `mic_ohm`), `emu.jack()` for the state; any ADC channel can be
   held with `emu.adc(ch, mV)` (`EMU/cpu/rp2350/rp2350_jack.c`,
   `rp2350_adc.c`, `tests/test_jack.py`).
+- **USB device (optional):** with `M33MU_USBHOST=1` a USB host model (a PC
+  on the main Type-C) enumerates the firmware's TinyUSB device and talks CDC
+  ACM: `emu.usb("attach 1")` plugs the cable (`attach 0`, `dtr 0|1`,
+  `reset`), `emu.usb()` gives the state and the descriptors, and
+  `Device(emu, port=f1emu.USB)` runs `cli()` and `rpc()` over USB. The device
+  is on the bus only while USB2.0_SEL (Main Expander P1_0) gives the pins to
+  the MCU (`EMU/cpu/rp2350/rp2350_usbhost.c`, `tests/test_usb.py`).
 - **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
   `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`. With
   `M33MU_I2C1_MASTER=live` a test drives it: `emu.i2c1("write_read 69 05 04 :
@@ -257,7 +264,6 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 | DisplayPort on our side | the firmware has no VDMs yet |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |
 | the host on the shared PIO bus (its Main Expander hogs, the FUSB302 TCPM driver), the boot ADC level, MAIN_BOARD_RESET | the host model talks over I2C1 only |
-| USB device (the USB CLI) | use the UART CLI |
 | the audio codec (NAU88C22 on the host's I2C6) | MICBIAS for the headset key is a jack model input |
 | dormant and deep sleep power states | not tried |
 

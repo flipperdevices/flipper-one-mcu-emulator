@@ -55,6 +55,7 @@
 #include "rp2350/rp2350_pwm.h"
 #include "rp2350/rp2350_jack.h"
 #include "rp2350/rp2350_host.h"
+#include "rp2350/rp2350_usbhost.h"
 #include "rp2350/rp2350_dma.h"
 #include "m33mu/mmio.h"
 #include "m33mu/target_hal.h"
@@ -585,6 +586,7 @@ void mm_rp2350_exit_report(void)
     mm_rp2350_pwm_stats();
     mm_rp2350_jack_stats();
     mm_rp2350_host_stats();
+    mm_rp2350_usbhost_stats();
     mm_rp2350_pcal6416_stats();
     mm_rp2350_dma_stats();
     if (getenv("M33MU_PIO_DUMP")) mm_rp2350_pio_dump();

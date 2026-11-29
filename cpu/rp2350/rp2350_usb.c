@@ -8,6 +8,7 @@
 #include <stdlib.h>
 #include "rp2350/rp2350_usb.h"
 #include "rp2350/rp2350_mmio.h"
+#include "rp2350/rp2350_usbhost.h"
 #include "m33mu/usbdev.h"
 #include "m33mu/nvic.h"
 
@@ -443,6 +444,7 @@ static mm_bool usb_mmio_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm
         pullup_after = (reg & SIE_CTRL_PULLUP_EN) != 0u;
         if (base_off == USB_SIE_CTRL && pullup_before != pullup_after) {
             mm_usbdev_set_connected(pullup_after ? MM_TRUE : MM_FALSE);
+            mm_rp2350_usbhost_pullup(pullup_after);
             if (pullup_after) {
                 g_usb.regs[USB_SIE_STATUS / 4u] |= SIE_STATUS_CONNECTED;
             } else {
@@ -507,6 +509,7 @@ static mm_bool usb_mmio_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm
     }
     if (base_off == USB_SIE_CTRL) {
         mm_usbdev_set_connected((value & SIE_CTRL_PULLUP_EN) != 0u ? MM_TRUE : MM_FALSE);
+        mm_rp2350_usbhost_pullup((value & SIE_CTRL_PULLUP_EN) != 0u ? MM_TRUE : MM_FALSE);
         if ((value & SIE_CTRL_PULLUP_EN) != 0u) {
             g_usb.regs[USB_SIE_STATUS / 4u] |= SIE_STATUS_CONNECTED;
         } else {
@@ -550,6 +553,8 @@ static mm_bool dpram_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u3
             g_usb.dpram[offset + i] = (mm_u8)((value >> (8u * i)) & 0xffu);
         }
     }
+    /* a buffer control word written: the host may have something to do */
+    if (offset >= DPRAM_EP0_IN_BUF_CTRL && offset < 0x100u) mm_rp2350_usbhost_kick();
     if (usb_trace_enabled()) {
         if ((offset >= DPRAM_EP0_IN_BUF_CTRL && offset < DPRAM_EP0_IN_BUF_CTRL + 4u) ||
             (offset >= DPRAM_EP0_OUT_BUF_CTRL && offset < DPRAM_EP0_OUT_BUF_CTRL + 4u)) {
@@ -569,6 +574,7 @@ mm_bool mm_rp2350_usb_register_mmio(struct mmio_bus *bus)
     if (!mm_usbdev_register(&usb_ops, &g_usb)) {
         /* USB backend inactive if no frontend is used. */
     }
+    mm_rp2350_usbhost_attach(&usb_ops, &g_usb);
 
     memset(&reg, 0, sizeof(reg));
     reg.base = USB_BASE;
@@ -599,7 +605,10 @@ void mm_rp2350_usb_set_nvic(struct mm_nvic *nvic)
 
 void mm_rp2350_usb_reset(void)
 {
+    struct mm_nvic *nvic = g_usb.nvic;
     memset(&g_usb, 0, sizeof(g_usb));
+    g_usb.nvic = nvic;
+    mm_rp2350_usbhost_pullup(MM_FALSE);
 }
 
 void mm_rp2350_usb_set_irq_vector_ready(mm_bool ready)

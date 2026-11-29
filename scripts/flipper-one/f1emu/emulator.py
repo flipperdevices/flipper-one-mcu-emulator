@@ -22,6 +22,7 @@ EMU_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 
 UART0 = 0x40070000
 UART1 = 0x40078000  # the CLI of the stock f1/f2 images
+USB = "usb"  # the CDC ACM port through the USB host model (M33MU_USBHOST=1)
 
 # The device models of a Flipper One board that the image finds at boot:
 # display TE, Control Expander (I2C0), Main Expander, INA219, charger and
@@ -112,6 +113,7 @@ class Emulator:
         self.container = None
         self.gdb = None
         self._rx = {base: b"" for base in self.uarts}
+        self._rx[USB] = b""
 
     def _default_binary(self):
         for rel in ("build-linux/m33mu", "build/m33mu"):
@@ -304,6 +306,15 @@ class Emulator:
             return None
         return dict(line.split(" ", 1) for line in self.gdb.must("host").splitlines() if line)
 
+    def usb(self, cmd=None):
+        """The USB host model (M33MU_USBHOST=1): `attach 0|1`, `dtr 0|1`,
+        `reset`, or with no argument its state as a dict (state, vid, pid,
+        manufacturer, product, serial, cdc, ...)."""
+        if cmd is not None:
+            self.gdb.must(f"usb {cmd}")
+            return None
+        return dict((line.split(" ", 1) + [""])[:2] for line in self.gdb.must("usb").splitlines() if line)
+
     def adc(self, channel, mv):
         """Hold ADC channel 0-8 at mv millivolts, or None to let it go."""
         self.gdb.must(f"adc {channel} {'off' if mv is None else int(mv)}")
@@ -338,7 +349,8 @@ class Emulator:
     def _drain(self, base):
         data = b""
         while True:
-            fields = self.gdb.must(f"uart read 0x{base:x}").split()
+            cmd = "usb read" if base == USB else f"uart read 0x{base:x}"
+            fields = self.gdb.must(cmd).split()
             if fields[2] != "-":
                 data += bytes.fromhex(fields[2])
             if fields[1] == "0":
@@ -348,7 +360,10 @@ class Emulator:
         """Queue bytes for the firmware to receive."""
         data = bytes(data)
         for i in range(0, len(data), 128):
-            self.gdb.must(f"uart write 0x{base:x} {data[i:i + 128].hex()}")
+            if base == USB:
+                self.gdb.must(f"usb write {data[i:i + 128].hex()}")
+            else:
+                self.gdb.must(f"uart write 0x{base:x} {data[i:i + 128].hex()}")
 
     def read(self, base=UART1):
         """What the firmware sent since the last read (no time passes)."""

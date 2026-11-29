@@ -12,9 +12,41 @@ from . import codec
 QUESTION = re.compile(rb"y/n\)?\s*$")
 
 
+class _Port:
+    """An Emulator whose console calls default to one port (a UART base or
+    USB); everything else passes through."""
+
+    def __init__(self, emu, port):
+        self._emu = emu
+        self._port = port
+
+    def __getattr__(self, name):
+        return getattr(self._emu, name)
+
+    def write(self, data, base=None):
+        return self._emu.write(data, self._port if base is None else base)
+
+    def read(self, base=None):
+        return self._emu.read(self._port if base is None else base)
+
+    def unread(self, data, base=None):
+        return self._emu.unread(data, self._port if base is None else base)
+
+    def read_until(self, predicate, timeout, base=None, step=0.01):
+        return self._emu.read_until(predicate, timeout, self._port if base is None else base, step)
+
+    def read_until_quiet(self, timeout, quiet=0.1, base=None, step=0.01):
+        return self._emu.read_until_quiet(timeout, quiet, self._port if base is None else base, step)
+
+    def read_exact(self, count, timeout, base=None):
+        return self._emu.read_exact(count, timeout, self._port if base is None else base)
+
+
 class Device:
-    def __init__(self, emu):
-        self.emu = emu
+    def __init__(self, emu, port=None):
+        """port: the console to talk to, UART1 by default; f1emu.USB for the
+        CDC ACM port through the USB host model."""
+        self.emu = emu if port is None else _Port(emu, port)
 
     def boot(self, timeout=5.0, settle=1.0):
         """Run until the CLI shows its prompt after power-up, then `settle`
