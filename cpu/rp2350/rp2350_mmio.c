@@ -1393,7 +1393,13 @@ static mm_u64 rp2350_gpio_driven(mm_u64 *level_out)
     mm_u64 sio_oe = (mm_u64)sio.oe_lo | ((mm_u64)sio.oe_hi << 32);
     mm_u64 pio_out;
     mm_u64 pio_oe;
+    mm_u64 over[6];
     mm_u32 n;
+    /* IO_BANK0 OEOVER/OUTOVER sit between SIO and the pad: an open-drain
+     * line made of OEOVER=INVERT + OUTOVER=LOW is released with OE set */
+    mm_rp2350_gpio_overrides(over);
+    sio_oe = ((sio_oe ^ over[0]) & ~over[1]) | over[2];
+    sio_out = ((sio_out ^ over[3]) & ~over[4]) | over[5];
     mm_rp2350_pio_pad_state(&pio_lo, &pio_hi, &poe_lo, &poe_hi);
     pio_out = (mm_u64)pio_lo | ((mm_u64)pio_hi << 32);
     pio_oe = (mm_u64)poe_lo | ((mm_u64)poe_hi << 32);
@@ -1511,14 +1517,26 @@ static void sio_sync_inputs(void)
     mm_u64 pu = mm_rp2350_pad_pullups();
     mm_u64 driven;
     mm_u64 ext;
+    mm_u64 over[6];
+    mm_u64 soe = (mm_u64)sio.oe_lo | ((mm_u64)sio.oe_hi << 32);
+    mm_u64 sout = (mm_u64)sio.out_lo | ((mm_u64)sio.out_hi << 32);
+    mm_u32 soe_lo, soe_hi, sout_lo, sout_hi;
 
+    /* the pad sees SIO through the IO_BANK0 output/enable overrides */
+    mm_rp2350_gpio_overrides(over);
+    soe = ((soe ^ over[0]) & ~over[1]) | over[2];
+    sout = ((sout ^ over[3]) & ~over[4]) | over[5];
+    soe_lo = (mm_u32)soe;
+    soe_hi = (mm_u32)(soe >> 32);
+    sout_lo = (mm_u32)sout;
+    sout_hi = (mm_u32)(sout >> 32);
     mm_rp2350_pio_pad_state(&pio_lo, &pio_hi, &oe_lo, &oe_hi);
     /* SIO-driven pins read their output, PIO-driven pins the PIO level,
      * undriven pins their pull (was: always the SIO output latch). */
-    sio.in_lo = (sio.out_lo & sio.oe_lo & ~oe_lo) | (pio_lo & oe_lo) |
-                ((mm_u32)pu & ~sio.oe_lo & ~oe_lo);
-    sio.in_hi = (sio.out_hi & sio.oe_hi & ~oe_hi) | (pio_hi & oe_hi) |
-                ((mm_u32)(pu >> 32) & ~sio.oe_hi & ~oe_hi);
+    sio.in_lo = (sout_lo & soe_lo & ~oe_lo) | (pio_lo & oe_lo) |
+                ((mm_u32)pu & ~soe_lo & ~oe_lo);
+    sio.in_hi = (sout_hi & soe_hi & ~oe_hi) | (pio_hi & oe_hi) |
+                ((mm_u32)(pu >> 32) & ~soe_hi & ~oe_hi);
     /* pads an external device model holds (the INT line of the
      * PCAL6416A model with its pull-up, M33MU_PCAL6416=1) */
     /* pins device models hold (the PCAL6416A INT lines with their pull-ups) */
@@ -1526,8 +1544,8 @@ static void sio_sync_inputs(void)
         mm_u64 high = 0u;
         mm_u64 low = 0u;
         if (mm_rp2350_i2c_dev_pads(&high, &low)) {
-            sio.in_lo = (sio.in_lo | ((mm_u32)high & ~sio.oe_lo & ~oe_lo)) & ~(mm_u32)low;
-            sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~sio.oe_hi & ~oe_hi)) & ~(mm_u32)(low >> 32);
+            sio.in_lo = (sio.in_lo | ((mm_u32)high & ~soe_lo & ~oe_lo)) & ~(mm_u32)low;
+            sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~soe_hi & ~oe_hi)) & ~(mm_u32)(low >> 32);
         }
     }
     /* TE output of the display panel (M33MU_JD9853=1) */
@@ -1535,8 +1553,8 @@ static void sio_sync_inputs(void)
         mm_u64 high = 0u;
         mm_u64 low = 0u;
         mm_rp2350_jd9853_pads(&high, &low);
-        sio.in_lo = (sio.in_lo | ((mm_u32)high & ~sio.oe_lo & ~oe_lo)) & ~((mm_u32)low & ~sio.oe_lo & ~oe_lo);
-        sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~sio.oe_hi & ~oe_hi)) & ~((mm_u32)(low >> 32) & ~sio.oe_hi & ~oe_hi);
+        sio.in_lo = (sio.in_lo | ((mm_u32)high & ~soe_lo & ~oe_lo)) & ~((mm_u32)low & ~soe_lo & ~oe_lo);
+        sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~soe_hi & ~oe_hi)) & ~((mm_u32)(low >> 32) & ~soe_hi & ~oe_hi);
     }
     if (g_ext_valid != 0u) {
         /* an external circuit beats the pull */
