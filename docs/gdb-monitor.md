@@ -117,6 +117,7 @@ Targets add commands for their device models. The RP2350 profile
 | `gpio <n> 0|1|z` | drive GPIOn from outside, or let it go (`z`) |
 | `i2c1 <command>` | queue a command for the I2C1 master in live mode (`M33MU_I2C1_MASTER=live`), script syntax of `rp2350_i2c1_master.c` |
 | `i2c1` | `idle` or `busy`, then the last `RESULT` line of the live I2C1 master |
+| `pwm` | the PWM model (`M33MU_PWM=1`): `power_led rrggbb`, `backlight on\|off <mA>`, then per watched pin `gpio<n> <name> released\|low\|high\|pwm <Hz> <share high>` |
 | `ws2812` | the WS2812 LED chains (`M33MU_WS2812=1`), one line each: `chain<n> gpio<n> power=0\|1` and the colour of every LED as `rrggbb` |
 
 ## A power-loss test

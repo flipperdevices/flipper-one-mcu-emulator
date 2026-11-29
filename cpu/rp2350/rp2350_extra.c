@@ -24,6 +24,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "rp2350/rp2350_pwm.h"
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
@@ -53,12 +54,12 @@ struct stub_block {
     mm_u32 kind;
 };
 
-enum { STUB_PLAIN = 0, STUB_ADC = 1, STUB_POWMAN = 2, STUB_ROSC = 3 };
+enum { STUB_PLAIN = 0, STUB_ADC = 1, STUB_POWMAN = 2, STUB_ROSC = 3, STUB_PWM = 4 };
 
 static struct stub_block g_stubs[] = {
     {0x40068000u, 0x4000u, "BUSCTRL", {0}, MM_FALSE, STUB_PLAIN},
     {0x400a0000u, 0x4000u, "ADC", {0}, MM_FALSE, STUB_ADC},
-    {0x400a8000u, 0x4000u, "PWM", {0}, MM_FALSE, STUB_PLAIN},
+    {0x400a8000u, 0x4000u, "PWM", {0}, MM_FALSE, STUB_PWM},
     {0x400e8000u, 0x4000u, "ROSC", {0}, MM_FALSE, STUB_ROSC},
     {0x400f8000u, 0x4000u, "SHA256", {0}, MM_FALSE, STUB_PLAIN},
     {0x40100000u, 0x4000u, "POWMAN", {0}, MM_FALSE, STUB_POWMAN},
@@ -143,7 +144,18 @@ static mm_bool stub_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32
     default: b->regs[idx] = value; break;
     }
     stub_log(b, "wr", offset, value);
+    if (b->kind == STUB_PWM) mm_rp2350_pwm_written();
     return MM_TRUE;
+}
+
+/* The PWM block's registers (stored here; rp2350_pwm.c reads them). */
+const mm_u32 *mm_rp2350_pwm_regs(void)
+{
+    mm_u32 i;
+    for (i = 0; i < sizeof(g_stubs) / sizeof(g_stubs[0]); ++i) {
+        if (g_stubs[i].kind == STUB_PWM) return g_stubs[i].regs;
+    }
+    return 0;
 }
 
 /* ------------------------------------------------------------------ */

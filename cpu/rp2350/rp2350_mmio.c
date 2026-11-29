@@ -6,6 +6,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <sys/random.h>
+#include "rp2350/rp2350_pwm.h"
 #include "rp2350/cpu_config.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
@@ -2343,6 +2344,7 @@ static void sio_outputs_written(void)
 {
     mm_rp2350_gpio_publish();
     mm_rp2350_jd9853_sio_written();
+    mm_rp2350_pwm_gpio_written();
 }
 
 static mm_bool sio_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 value)
@@ -2378,7 +2380,10 @@ static mm_bool gpio_bank_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, m
         if (base_off >= IO_BANK0_IRQSUMMARY && base_off < IO_BANK0_INTR0) return MM_TRUE; /* read-only */
     }
     ok = bank_write(opaque, offset, size_bytes, value);
-    if (ok) mm_rp2350_gpio_publish();
+    if (ok) {
+        mm_rp2350_gpio_publish();
+        mm_rp2350_pwm_gpio_written();
+    }
     return ok;
 }
 

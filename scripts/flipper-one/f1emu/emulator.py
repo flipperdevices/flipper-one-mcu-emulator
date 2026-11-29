@@ -39,6 +39,7 @@ BOARD_MODELS = {
     "M33MU_HD3SS3220": "1",
     "M33MU_IQS7211E": "1",
     "M33MU_WS2812": "1",
+    "M33MU_PWM": "1",
 }
 
 
@@ -262,6 +263,26 @@ class Emulator:
                 continue
             chains.append((parts[2] == "power=1", [int(c, 16) for c in parts[3:]]))
         return chains
+
+    def _pwm(self):
+        lines = self.gdb.must("pwm").splitlines()
+        led = int(lines[0].split()[1], 16)
+        _, state, ma = lines[1].split()
+        pins = {}
+        for line in lines[2:]:
+            gpio, name, mode, hz, high = line.split()
+            pins[name] = {"gpio": int(gpio[4:]), "mode": mode, "hz": float(hz), "high": float(high)}
+        return led, state == "on", float(ma), pins
+
+    def power_led(self):
+        """The Power LED as (r, g, b), each 0-255: the share of the time it is on."""
+        led = self._pwm()[0]
+        return led >> 16, (led >> 8) & 0xFF, led & 0xFF
+
+    def backlight(self):
+        """The display backlight driver: (on, LED current in mA, {pin name: {gpio, mode, hz, high}})."""
+        _, on, ma, pins = self._pwm()
+        return on, ma, pins
 
     # --- the host CPU on I2C1 (M33MU_I2C1_MASTER=live) ----------------------
 
