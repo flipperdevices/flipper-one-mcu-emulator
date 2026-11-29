@@ -294,6 +294,16 @@ class Emulator:
             return None
         return dict(line.split(" ", 1) for line in self.gdb.must("jack").splitlines() if line)
 
+    def host(self, name=None, value=""):
+        """An input of the host CPU model (suspend, resume, reboot, poweroff,
+        crash, hang bootloader|kernel|none, handover 0|1, kernel_ms, online_ms,
+        state <n>, micbias <mV>), or with no arguments its state as a dict.
+        Needs env M33MU_HOST=1 and M33MU_I2C1_MASTER=live."""
+        if name is not None:
+            self.gdb.must(f"host {name} {value}".strip())
+            return None
+        return dict(line.split(" ", 1) for line in self.gdb.must("host").splitlines() if line)
+
     def adc(self, channel, mv):
         """Hold ADC channel 0-8 at mv millivolts, or None to let it go."""
         self.gdb.must(f"adc {channel} {'off' if mv is None else int(mv)}")

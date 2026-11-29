@@ -235,7 +235,15 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`. With
   `M33MU_I2C1_MASTER=live` a test drives it: `emu.i2c1("write_read 69 05 04 :
   4")`, and `f1emu.Ucsi(emu)` is an OPM on top of that (UCSI commands, CCI,
-  GET_CONNECTOR_STATUS decoded; `tests/test_ucsi.py`).
+  GET_CONNECTOR_STATUS decoded; `tests/test_ucsi.py`). With `M33MU_HOST=1`
+  as well, a model of the host plays the Linux flipper-one-mcu driver: powered
+  by SYS_S5_EN (maskrom with MASKROM), it probes (interrupt masks, CPUSTATE
+  kernel-init), goes online, handles CPU_INTn (GPIO42) like regmap-irq and
+  writes its registers back after an MCU reset interrupt; `emu.host("suspend")`
+  (`resume`, `reboot`, `poweroff`, `crash`, `hang bootloader|kernel`,
+  `handover 1`), `emu.host()` for its state (`EMU/cpu/rp2350/rp2350_host.c`,
+  `tests/test_host.py`; the driver: `../flipper-linux-kernel`,
+  `drivers/mfd/flipper-one-mcu.c`).
 
 **Not modelled:**
 
@@ -244,7 +252,7 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 | DisplayPort on our side | the firmware has no VDMs yet |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
-| host CPU power, reset and interrupt pins | no Linux start/stop |
+| the host on the shared PIO bus (its Main Expander hogs, the FUSB302 TCPM driver), the boot ADC level, MAIN_BOARD_RESET | the host model talks over I2C1 only |
 | USB device (the USB CLI) | use the UART CLI |
 | the audio codec (NAU88C22 on the host's I2C6) | MICBIAS for the headset key is a jack model input |
 | dormant and deep sleep power states | not tried |

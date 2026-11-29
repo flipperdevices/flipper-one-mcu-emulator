@@ -20,6 +20,8 @@
  *                                            plug, key, micbias, mic_ohm
  *   adc [<ch> <mV>|off]                      the ADC inputs, or hold a channel
  *                                            at a voltage / let it go
+ *   host [<input> [<value>]]                 the host CPU model: its state, or
+ *                                            an input (suspend, reboot, ...)
  *
  * They run while the core is halted, so what they change takes effect at
  * that point of virtual time.
@@ -35,6 +37,7 @@
 #include "rp2350/rp2350_pwm.h"
 #include "rp2350/rp2350_jack.h"
 #include "rp2350/rp2350_adc.h"
+#include "rp2350/rp2350_host.h"
 
 static const char *const k_bus_names[MM_RP2350_I2C_BUSES] = {"i2c0", "i2c1", "pio"};
 
@@ -138,6 +141,27 @@ static int cmd_adc(const char *args, char *out, size_t out_len)
     return 1;
 }
 
+static int cmd_host(const char *args, char *out, size_t out_len)
+{
+    char name[16], value[32];
+    int n;
+    while (*args == ' ') args++;
+    if (*args == '\0') {
+        if (mm_rp2350_host_state(out, out_len)) return 1;
+        snprintf(out, out_len, "host: the model is off (M33MU_HOST=1)");
+        return -1;
+    }
+    value[0] = '\0';
+    n = sscanf(args, "%15s %31s", name, value);
+    if (n < 1) {
+        snprintf(out, out_len, "host [<input> [<value>]]");
+        return -1;
+    }
+    if (!mm_rp2350_host_set(name, value, out, out_len)) return -1;
+    out[0] = '\0';
+    return 1;
+}
+
 static int rp2350_monitor(const char *cmd, char *out, size_t out_len)
 {
     if (strcmp(cmd, "i2c1") == 0 || strncmp(cmd, "i2c1 ", 5) == 0) return cmd_i2c1(cmd + 4, out, out_len);
@@ -149,6 +173,7 @@ static int rp2350_monitor(const char *cmd, char *out, size_t out_len)
         return -1;
     }
     if (strcmp(cmd, "jack") == 0 || strncmp(cmd, "jack ", 5) == 0) return cmd_jack(cmd + 4, out, out_len);
+    if (strcmp(cmd, "host") == 0 || strncmp(cmd, "host ", 5) == 0) return cmd_host(cmd + 4, out, out_len);
     if (strcmp(cmd, "adc") == 0 || strncmp(cmd, "adc ", 4) == 0) return cmd_adc(cmd + 3, out, out_len);
     if (strcmp(cmd, "pwm") == 0) {
         if (mm_rp2350_pwm_state(out, out_len)) return 1;

@@ -30,6 +30,7 @@
 #include "rp2350/rp2350_ws2812.h"
 #include "rp2350/rp2350_pwm.h"
 #include "rp2350/rp2350_jack.h"
+#include "rp2350/rp2350_host.h"
 #include "rp2350/rp2350_timers.h"
 
 #define DEVS_PER_BUS 16u
@@ -98,6 +99,7 @@ void mm_rp2350_i2c_devices_init(void)
     mm_rp2350_ws2812_attach(); /* not on a bus: its power is on the Control Expander */
     mm_rp2350_pwm_attach();    /* not on a bus either: the Power LED and the backlight */
     mm_rp2350_jack_attach();   /* the 3.5 mm jack: a GPIO and an ADC channel */
+    mm_rp2350_host_attach();   /* the host CPU: after the expander and the jack */
 }
 
 static struct i2c_dev *cur_dev(mm_u32 bus)
