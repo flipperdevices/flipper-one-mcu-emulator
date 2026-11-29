@@ -16,6 +16,10 @@
 
 /* MM_TRUE when M33MU_I2C1_MASTER names a script (read once, on first call). */
 mm_bool mm_rp2350_i2c1_master_enabled(void);
+/* Live mode (M33MU_I2C1_MASTER=live): queue one script command; the state
+ * ("idle" or "busy") and the last RESULT line. */
+mm_bool mm_rp2350_i2c1_master_append(const char *line, char *err, size_t err_len);
+void mm_rp2350_i2c1_master_state(char *out, size_t out_len);
 
 /* Advance the script and the bus up to the current emulated time. */
 void mm_rp2350_i2c1_master_run(void);

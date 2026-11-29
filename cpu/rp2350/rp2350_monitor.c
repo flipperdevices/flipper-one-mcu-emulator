@@ -9,6 +9,9 @@
  *                                            set a physical input of a model
  *   gpio <n> 0|1|z                           drive GPIOn from outside, or let
  *                                            it go
+ *   i2c1 <command>                           queue a command for the live I2C1
+ *                                            master (rp2350_i2c1_master.c)
+ *   i2c1                                     its state and last result
  *
  * They run while the core is halted, so what they change takes effect at
  * that point of virtual time.
@@ -19,6 +22,7 @@
 #include "m33mu/gdbstub.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
+#include "rp2350/rp2350_i2c1_master.h"
 
 static const char *const k_bus_names[MM_RP2350_I2C_BUSES] = {"i2c0", "i2c1", "pio"};
 
@@ -71,8 +75,21 @@ static int cmd_gpio(const char *args, char *out, size_t out_len)
     return 1;
 }
 
+static int cmd_i2c1(const char *args, char *out, size_t out_len)
+{
+    while (*args == ' ') args++;
+    if (*args == '\0') {
+        mm_rp2350_i2c1_master_state(out, out_len);
+        return 1;
+    }
+    if (!mm_rp2350_i2c1_master_append(args, out, out_len)) return -1;
+    out[0] = '\0';
+    return 1;
+}
+
 static int rp2350_monitor(const char *cmd, char *out, size_t out_len)
 {
+    if (strcmp(cmd, "i2c1") == 0 || strncmp(cmd, "i2c1 ", 5) == 0) return cmd_i2c1(cmd + 4, out, out_len);
     if (strncmp(cmd, "dev ", 4) == 0) return cmd_dev(cmd + 4, out, out_len);
     if (strncmp(cmd, "gpio ", 5) == 0) return cmd_gpio(cmd + 5, out, out_len);
     return 0;

@@ -11,7 +11,11 @@
  *
  * Environment:
  *   M33MU_I2C1_MASTER=<file>       the script (unset, "" or "0": off, and
- *                                  I2C1 stays the empty-bus model)
+ *                                  I2C1 stays the empty-bus model); "live":
+ *                                  no script, commands come from the GDB
+ *                                  monitor (`i2c1 <command>`, `i2c1` for the
+ *                                  state and the last result) one at a time
+ *                                  or queued, from the moment they come
  *   M33MU_I2C1_MASTER_LOG=<file>   results ("-" or unset: stdout)
  *   M33MU_I2C1_MASTER_HZ=400000    SCL frequency
  *   M33MU_I2C1_STRETCH_MS=100      longest clock stretch the master waits for
@@ -132,6 +136,10 @@ static struct {
     char ev[2048];
     size_t ev_n;
     char status[160];
+    /* live */
+    mm_bool live;
+    int live_line;
+    char last[3u * M_MAX_BYTES + M_MAX_TEXT + 64u]; /* the last RESULT line */
     /* counters */
     mm_u64 n_xfer, n_ok, n_nack, n_timeout, n_released;
     /* irq_hold_us */
@@ -373,7 +381,12 @@ mm_bool mm_rp2350_i2c1_master_enabled(void)
             script, (unsigned long long)g_m.hz, (unsigned long long)g_m.stretch_ms,
             (unsigned long long)g_m.gap_us, g_m.trace ? " trace=on" : "", (unsigned long long)m_cycles_per_us());
     fflush(g_m.log);
-    m_load_script();
+    if (strcmp(script, "live") == 0) {
+        g_m.live = MM_TRUE;
+        g_m.run = R_DONE;
+    } else {
+        m_load_script();
+    }
     printf("[I2C1M] scripted master on I2C1: %s, %u commands, scl=%llu Hz, log=%s\n", script, g_m.n_cmds,
            (unsigned long long)g_m.hz, (g_m.log == stdout) ? "stdout" : path);
     return MM_TRUE;
@@ -475,8 +488,9 @@ static void m_finish_xfer(mm_u64 t)
     }
     m_logf(g_m.x_t0, "line=%d XFER %s dur_us=%llu stretch_us=%llu holds=%u", c->line, g_m.ev,
            (unsigned long long)m_us(t - g_m.x_t0), (unsigned long long)m_us(g_m.hold_total), g_m.holds);
+    snprintf(g_m.last, sizeof(g_m.last), "RESULT line=%d %s -> %s%s", c->line, c->text, g_m.status, rd);
     if (g_m.log != 0) {
-        fprintf(g_m.log, "RESULT line=%d %s -> %s%s\n", c->line, c->text, g_m.status, rd);
+        fprintf(g_m.log, "%s\n", g_m.last);
         fflush(g_m.log);
     }
     g_m.t = t;
@@ -641,7 +655,7 @@ static mm_bool m_next_cmd(void)
 {
     struct m_cmd *c;
     if (g_m.pc >= g_m.n_cmds) {
-        m_logf(g_m.t, "END of script, %u commands", g_m.n_cmds);
+        if (!g_m.live) m_logf(g_m.t, "END of script, %u commands", g_m.n_cmds);
         g_m.run = R_DONE;
         return MM_FALSE;
     }
@@ -707,6 +721,40 @@ void mm_rp2350_i2c1_master_run(void)
         }
     }
     g_m.busy = MM_FALSE;
+}
+
+mm_bool mm_rp2350_i2c1_master_append(const char *line, char *err, size_t err_len)
+{
+    char buf[512];
+    const char *e;
+    mm_u64 now;
+    if (!mm_rp2350_i2c1_master_enabled() || !g_m.live) {
+        snprintf(err, err_len, "i2c1: the master is not live (M33MU_I2C1_MASTER=live)");
+        return MM_FALSE;
+    }
+    if (g_m.run == R_DONE && g_m.pc >= g_m.n_cmds) g_m.pc = g_m.n_cmds = 0u; /* all done: start over */
+    if (g_m.n_cmds >= M_MAX_CMDS) {
+        snprintf(err, err_len, "i2c1: %u commands queued already", (unsigned)M_MAX_CMDS);
+        return MM_FALSE;
+    }
+    snprintf(buf, sizeof(buf), "%s", line);
+    e = m_parse_line(m_trim(buf), ++g_m.live_line, &g_m.cmds[g_m.n_cmds]);
+    if (e != 0) {
+        snprintf(err, err_len, "i2c1: %s", e);
+        return MM_FALSE;
+    }
+    g_m.n_cmds++;
+    if (g_m.run == R_DONE) {
+        now = mm_rp2350_now_cycles();
+        if (now > g_m.t) g_m.t = now;
+        g_m.run = R_NEXT;
+    }
+    return MM_TRUE;
+}
+
+void mm_rp2350_i2c1_master_state(char *out, size_t out_len)
+{
+    snprintf(out, out_len, "%s\n%s", (g_m.run == R_DONE && g_m.pc >= g_m.n_cmds) ? "idle" : "busy", g_m.last);
 }
 
 mm_bool mm_rp2350_i2c1_master_irq_held(void)

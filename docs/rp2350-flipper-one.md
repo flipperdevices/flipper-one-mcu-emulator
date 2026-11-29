@@ -80,7 +80,7 @@ Speed:
 | Variable | Meaning |
 |---|---|
 | `M33MU_IDLE_SLEEP=1` | core 0 sleeps as on WFI when it spins on a fixed point (the RTOS idle task between ticks), see below |
-| `M33MU_I2C1_MASTER=<script>` | I2C1 in slave mode with a scripted master, see below |
+| `M33MU_I2C1_MASTER=<script>` | I2C1 in slave mode with a scripted master, see below; `live`: no script, commands come from the GDB monitor (`i2c1 <command>`) |
 | `M33MU_I2C1_MASTER_LOG=<file>` | results of the script (default stdout) |
 | `M33MU_I2C1_MASTER_HZ`, `_STRETCH_MS`, `_GAP_US` | SCL rate (400000), longest clock stretch (100), bus free time (50 us) |
 | `M33MU_I2C1_TRACE=1` | also log the firmware's I2C1 register accesses and slave events |

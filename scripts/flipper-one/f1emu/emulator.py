@@ -250,6 +250,24 @@ class Emulator:
         """Drive GPIO n from outside: 0, 1, or None to let it go."""
         self.gdb.must(f"gpio {n} {'z' if level is None else int(bool(level))}")
 
+    # --- the host CPU on I2C1 (M33MU_I2C1_MASTER=live) ----------------------
+
+    def i2c1(self, command, timeout=0.5, step=0.0005):
+        """Run one I2C1 master command (rp2350_i2c1_master.c script syntax,
+        e.g. "write_read 69 05 04 : 4") and return its RESULT line; the
+        emulator runs until the transfer is over. Needs the emulator started
+        with env M33MU_I2C1_MASTER=live."""
+        self.gdb.must(f"i2c1 {command}")
+        waited = 0.0
+        while True:
+            state, _, last = self.gdb.must("i2c1").partition("\n")
+            if state.strip() == "idle":
+                return last.strip()
+            if waited >= timeout:
+                raise TimeoutError(f"i2c1 {command}: still busy after {timeout} s")
+            self.run(step)
+            waited += step
+
     # --- UART --------------------------------------------------------------
 
     def _drain(self, base):

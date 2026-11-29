@@ -110,8 +110,9 @@ with Emulator("FW/build/f2-release/flipperone-mcu-firmware.uf2",
   `click`, `button` and `touch`.
 - **Tests:** `EMU/scripts/flipper-one/tests/test_f1emu.py` is an example and the
   smoke test of the tools; `test_typec.py` runs the PD stack against the
-  FUSB302 model, `test_dp.py` the DisplayPort partner and the cable; both
-  skip themselves on a firmware without the stack:
+  FUSB302 model, `test_dp.py` the DisplayPort partner and the cable,
+  `test_ucsi.py` UCSI from the host's side; they skip themselves on a
+  firmware without the stack:
 
   ```sh
   F1EMU_BUILD=FW/build/f2-release python3 -m unittest discover -s EMU/scripts/flipper-one/tests -v
@@ -193,7 +194,10 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   played by GO, logged to `M33MU_DRV2605L_LOG`; `emu.dev_set("i2c0", 0x5a,
   "fail", 1)` makes calibration fail.
 - **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
-  `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`.
+  `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`. With
+  `M33MU_I2C1_MASTER=live` a test drives it: `emu.i2c1("write_read 69 05 04 :
+  4")`, and `f1emu.Ucsi(emu)` is an OPM on top of that (UCSI commands, CCI,
+  GET_CONNECTOR_STATUS decoded; `tests/test_ucsi.py`).
 
 **Not modelled:**
 

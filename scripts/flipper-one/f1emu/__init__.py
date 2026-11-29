@@ -9,5 +9,6 @@
 
 from .device import Device, RpcSession, write_png
 from .emulator import BOARD_MODELS, UART0, UART1, Emulator
+from .ucsi import Ucsi, UcsiError
 
-__all__ = ["BOARD_MODELS", "UART0", "UART1", "Device", "Emulator", "RpcSession", "write_png"]
+__all__ = ["BOARD_MODELS", "UART0", "UART1", "Device", "Emulator", "RpcSession", "Ucsi", "UcsiError", "write_png"]

@@ -47,6 +47,20 @@ with Emulator("flipperone-mcu-firmware.uf2", "partition_table.uf2") as emu:
     emu.power_cycle()                # flash and OTP stay
 ```
 
+The host's side of UCSI over I2C1 (start the emulator with
+`env={"M33MU_I2C1_MASTER": "live"}`):
+
+```python
+from f1emu import Ucsi
+opm = Ucsi(emu)
+opm.reset()
+opm.set_notifications(0xFFFF)
+emu.dev_set("pio", 0x22, "partner", "src")   # plug a PD source
+emu.run(1.5)
+print(opm.connector_status(1))                # GET_CONNECTOR_STATUS, decoded
+opm.set_pdr(1, to_source=True)                # PR_Swap started by the firmware
+```
+
 Tests: `python3 -m unittest discover -s scripts/flipper-one/tests -v`; with
 `F1EMU_BUILD=<fw build>` they also boot the image and check the CLI, the board
 models, a screenshot before and after a button, and a power cycle (about 40 s).
