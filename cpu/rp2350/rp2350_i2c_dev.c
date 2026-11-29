@@ -26,6 +26,7 @@
 #include "rp2350/rp2350_drv2605l.h"
 #include "rp2350/rp2350_fusb302.h"
 #include "rp2350/rp2350_upports.h"
+#include "rp2350/rp2350_iqs7211e.h"
 #include "rp2350/rp2350_timers.h"
 
 #define DEVS_PER_BUS 16u
@@ -90,6 +91,7 @@ void mm_rp2350_i2c_devices_init(void)
     mm_rp2350_drv2605l_attach();
     mm_rp2350_fusb302_attach();
     mm_rp2350_upports_attach();
+    mm_rp2350_iqs7211e_attach();
 }
 
 static struct i2c_dev *cur_dev(mm_u32 bus)

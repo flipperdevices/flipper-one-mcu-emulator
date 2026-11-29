@@ -37,6 +37,7 @@ BOARD_MODELS = {
     "M33MU_DRV2605L": "1",
     "M33MU_FUSB302": "1",
     "M33MU_HD3SS3220": "1",
+    "M33MU_IQS7211E": "1",
 }
 
 

@@ -204,7 +204,12 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 - **Control bus (I2C0):** the DRV2605L haptic driver at 0x5A with EN on
   GPIO7: auto-calibration (at the first boot, the NVM is blank), effects
   played by GO, logged to `M33MU_DRV2605L_LOG`; `emu.dev_set("i2c0", 0x5a,
-  "fail", 1)` makes calibration fail.
+  "fail", 1)` makes calibration fail. The IQS7211E trackpad at 0x56 with RDY
+  on GPIO9: reset, ATI, event mode, communication windows on RDY; fingers
+  and gestures come from a test, `emu.dev_set("i2c0", 0x56, "touch",
+  "100,200")` (`touch2`, `release`, `gesture tap`, `reset`), shown by the
+  firmware's `input dump` (`EMU/cpu/rp2350/rp2350_iqs7211e.c`,
+  `tests/test_iqs7211e.py`).
 - **Host CPU side (optional):** a scripted I2C1 master stands in for it, see
   `M33MU_I2C1_MASTER` and `EMU/scripts/flipper-one/i2c1/`. With
   `M33MU_I2C1_MASTER=live` a test drives it: `emu.i2c1("write_read 69 05 04 :
@@ -216,7 +221,6 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 | Part | Effect on the firmware |
 |---|---|
 | DisplayPort on our side | the firmware has no VDMs yet |
-| touchpad (IQS7211E) | init errors; touch still works through RPC |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |
 | display frames from the host CPU over SPI | the host-owned screen mode cannot be shown |
 | host CPU power, reset and interrupt pins | no Linux start/stop |
