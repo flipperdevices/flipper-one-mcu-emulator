@@ -334,6 +334,7 @@ static void update(mm_u64 t)
             }
             mm_typec_local(t, cc1, cc2);
         }
+        mm_typec_local_vconn(t, (int)((g.r[R_SWITCHES0] >> 4) & 3u));
         g.cc_mv[0] = mm_typec_cc_mv(1);
         g.cc_mv[1] = mm_typec_cc_mv(2);
         vbus = mm_rp2350_vbus_mv();

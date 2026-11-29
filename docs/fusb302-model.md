@@ -15,11 +15,19 @@ Status (`cpu/rp2350/rp2350_fusb302.c`, `rp2350_typec.c`, `rp2350_vbus.c`,
   reaches a contract as a source or a sink and sends what a test asks for;
 - stage 3: PR_Swap and DR_Swap with the partner either way, faults the partner
   makes on a test's request (`fault rx:Request:reject:1`, see
-  `rp2350_pd_partner.c`), items 5 and 15 as parameters.
+  `rp2350_pd_partner.c`), items 5 and 15 as parameters;
+- stage 4, ahead of the firmware: the partner as a DisplayPort monitor (UFP_D:
+  Discover Identity/SVIDs/Modes, Enter/Exit Mode, DP Status Update and
+  Configure, Attention on HPD) and the cable's e-marker on SOP' (passive,
+  3 or 5 A, only with VCONN). The firmware sends no VDMs yet, so
+  `scripts/flipper-one/tests/test_dp.py` injects them past the chip
+  (`inject SOP:<hex>`).
 
 Covered: items 1 to 12, 14 to 22, 24, 26. Not yet: 13 (emerges only as
 collisions), 23 (comparator settle time), BC_LVL moving during PD traffic
-(25); cable plugs on SOP'/SOP'' (with DisplayPort, stage 4).
+(25); active cables (SOP''), cable plugs retrying or keeping more state
+than MessageIDs; DisplayPort as a source (DFP_D) or as the side that starts
+discovery.
 
 Parameters for what is not known (`M33MU_FUSB302_*`):
 

@@ -26,6 +26,11 @@ enum mm_typec_term {
 
 /* Called by the port controller when what it presents changes. */
 void mm_typec_local(mm_u64 t, enum mm_typec_term cc1, enum mm_typec_term cc2);
+/* Our VCONN switches: bit 0 on CC1, bit 1 on CC2. */
+void mm_typec_local_vconn(mm_u64 t, int mask);
+/* The e-marker of the cable has VCONN (ours, or the partner's as a source). */
+mm_bool mm_typec_cable_powered(void);
+
 /* What the far end presents on our CC pin (1 or 2). */
 enum mm_typec_term mm_typec_remote(int cc);
 /* Voltage on our CC pin (1 or 2), mV, from both ends' terminations. */

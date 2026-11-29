@@ -67,6 +67,7 @@ static struct {
     int pd_role; /* what the PD partner was told last */
     mm_bool src_powered; /* a source partner turned VBUS on since it attached */
     mm_bool hold;        /* a PD swap is under way: no detach */
+    int vconn;           /* our VCONN switches, bit 0 CC1, bit 1 CC2 */
     /* the CC wire for PD frames */
     mm_typec_pd_fn chip_fn;
     void *chip_ctx;
@@ -314,14 +315,29 @@ void mm_typec_pd_chip(mm_typec_pd_fn fn, void *ctx)
 }
 
 static void p_try_start(mm_u64 t);
+static void deliver(mm_u64 t, const struct mm_pd_frame *f);
 
 static void on_chip_end(void *ctx, mm_u64 at)
 {
     struct mm_pd_frame f = g.chip_frame;
     (void)ctx;
     if (g.chip_corrupt) f.crc_ok = MM_FALSE;
-    if (wire_connected(g.chip_cc)) mm_pd_partner_rx(at, &f);
+    deliver(at, &f);
     p_try_start(at);
+}
+
+/* one of our frames reaches the far end: the cable plug on SOP', the
+ * partner otherwise */
+static void deliver(mm_u64 t, const struct mm_pd_frame *f)
+{
+    if (!wire_connected(g.chip_cc)) return;
+    if (f->sop == MM_PD_SOP1 || f->sop == MM_PD_SOP2 || f->sop == MM_PD_CABLE_RESET) {
+        if (f->sop != MM_PD_SOP2 && mm_typec_cable_powered()) mm_pd_cable_rx(t, f);
+        else logf_t(t, "%s frame: no cable plug answers (%s)", mm_pd_sop_name(f->sop),
+                    (g.emarker || g.kind == P_RA) ? "the e-marker has no VCONN" : "no e-marker");
+        if (f->sop == MM_PD_CABLE_RESET) return;
+    }
+    if (f->sop != MM_PD_SOP1 && f->sop != MM_PD_SOP2) mm_pd_partner_rx(t, f);
 }
 
 mm_u64 mm_typec_pd_chip_send(mm_u64 t, int cc, const struct mm_pd_frame *f)
@@ -405,6 +421,21 @@ static void init_once(void)
     mm_rp2350_ev_init(&g.ev_chip_end, on_chip_end, 0);
     mm_rp2350_ev_init(&g.ev_p_start, on_p_start, 0);
     mm_rp2350_ev_init(&g.ev_p_end, on_p_end, 0);
+}
+
+void mm_typec_local_vconn(mm_u64 t, int mask)
+{
+    if (g.vconn == mask) return;
+    g.vconn = mask;
+    logf_t(t, "our VCONN: %s%s", mask == 0 ? "off" : mask == 1 ? "on CC1" : mask == 2 ? "on CC2" : "on both pins", "");
+}
+
+mm_bool mm_typec_cable_powered(void)
+{
+    int vpin = 1 - partner_pin(); /* the plug's VCONN pin */
+    if (g.kind == P_NONE || !(g.emarker || g.kind == P_RA)) return MM_FALSE;
+    if (g.vconn & (1 << vpin)) return MM_TRUE;
+    return (g.pd_role == MM_PD_ROLE_SRC && mm_pd_partner_vconn()) ? MM_TRUE : MM_FALSE;
 }
 
 void mm_typec_local(mm_u64 t, enum mm_typec_term cc1, enum mm_typec_term cc2)
@@ -501,6 +532,36 @@ mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_
         }
         logf_t(t, "advertises %s%s", k_term[g.rp], "");
         notify(t);
+        return MM_TRUE;
+    }
+    if (strcmp(name, "inject") == 0) {
+        /* a frame from our side straight to the far end, past the chip: <sop>:<hex>,
+         * sop SOP, SOP1 or SOP2, hex the header and data bytes as on the wire */
+        struct mm_pd_frame f;
+        const char *h = strchr(value, ':');
+        mm_u32 n = 0u;
+        memset(&f, 0, sizeof(f));
+        f.crc_ok = MM_TRUE;
+        if (h != 0 && strncmp(value, "SOP:", 4) == 0) f.sop = MM_PD_SOP;
+        else if (h != 0 && strncmp(value, "SOP1:", 5) == 0) f.sop = MM_PD_SOP1;
+        else if (h != 0 && strncmp(value, "SOP2:", 5) == 0) f.sop = MM_PD_SOP2;
+        else h = 0;
+        if (h != 0) {
+            for (h++; h[0] != '\0' && h[1] != '\0' && n < MM_PD_MAX_BYTES; h += 2) {
+                char byte[3] = {h[0], h[1], 0};
+                char *end = 0;
+                f.b[n++] = (mm_u8)strtoul(byte, &end, 16);
+                if (*end != '\0') break;
+            }
+        }
+        if (h == 0 || *h != '\0' || n < 2u) {
+            snprintf(err, err_len, "inject: SOP|SOP1|SOP2:<hex bytes, header first, little-endian>");
+            return MM_FALSE;
+        }
+        f.n = n;
+        g.chip_cc = partner_pin() + 1;
+        logf_t(t, "inject: %s %s", mm_pd_sop_name(f.sop), mm_pd_msg_name(mm_pd_header(&f)));
+        deliver(t, &f);
         return MM_TRUE;
     }
     if (strcmp(name, "flip") != 0 && strcmp(name, "emarker") != 0 && strcmp(name, "src_mv") != 0 &&

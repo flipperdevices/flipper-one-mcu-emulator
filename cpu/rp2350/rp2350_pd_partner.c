@@ -39,6 +39,22 @@
  *   DR_Swap: the data roles flip once Accept is through.
  *   VCONN_Swap and the rest: Not_Supported.
  *
+ * Structured VDMs on SOP (`dp 1`, a DisplayPort monitor, UFP_D): Discover
+ * Identity (a PDUSB peripheral with modal operation), Discover SVIDs (0xFF01),
+ * Discover Modes (one DP mode: UFP_D, DP signalling, receptacle, the pin
+ * assignments of `dp_pins`, default CDE), Enter Mode / Exit Mode on object
+ * position 1, DisplayPort Status Update (its status: UFP_D connected, HPD) and
+ * Configure (ACK for a supported pin assignment, NAK otherwise) get ACK;
+ * everything else NAK.  `hpd 0|1` sends Attention with the new status while in
+ * the mode.  With `dp 0` Discover Identity is ACKed (no modal operation) and
+ * the rest is NAK.
+ *
+ * The cable (`emarker 1` on the Type-C side) answers on SOP' while it has
+ * VCONN (ours on its VCONN pin, or the partner's as a source with `vconn 1`):
+ * GoodCRC, and Discover Identity ACKed as a passive USB-C cable, 20 V,
+ * `cable_ma` 3000 or 5000, USB 3.2 Gen 2; other VDMs NAK, Soft_Reset Accept.
+ * It does not retry and keeps no state but its MessageIDs.
+ *
  * Faults (`set fault <rule>`, `set fault clear`), rule = dir:message:action[:n]
  * with message a name as in the log (Request, PS_RDY, Get_Source_Cap_Extended,
  * ...) and n the times it applies (default: always):
@@ -58,6 +74,7 @@
  *                     mV:mA; default 5 V and 9 V at 3 A)
  *   req <n>           the PDO a sink partner Requests (1)
  *   t_receive_us <us> how long it waits for GoodCRC (1100)
+ *   dp 0|1, dp_pins <C|D|E...>, hpd 0|1, vconn 0|1, cable_ma 3000|5000
  *   send <message>    sends now: Get_Source_Cap, Get_Sink_Cap,
  *                     Get_Source_Cap_Extended, Soft_Reset, Get_Status,
  *                     Discover_Identity (a structured VDM), PR_Swap, DR_Swap,
@@ -143,11 +160,23 @@ static struct {
     struct rule rules[MAX_RULES];
     mm_u32 nrules;
     struct mm_pd_frame delayed;
+    /* DisplayPort */
+    int dp;
+    mm_u32 dp_pins;     /* UFP_D pin assignments, bit 2 C, 3 D, 4 E */
+    int hpd;
+    mm_bool dp_entered;
+    mm_u32 dp_config;
+    /* the cable plug */
+    int vconn;
+    mm_u32 cable_ma;
+    mm_u32 cable_tx_id;
+    int cable_rx_id;
     struct mm_rp2350_ev ev_receive;
     struct mm_rp2350_ev ev_policy;
     struct mm_rp2350_ev ev_delayed;
     mm_bool init;
-} g = {.pd = 1, .rev = 2, .rx_id = -1, .req = 1, .t_receive_us = 1100u,
+} g = {.pd = 1, .rev = 2, .rx_id = -1, .req = 1, .t_receive_us = 1100u, .dp_pins = 0x1cu, .vconn = 1,
+       .cable_ma = 3000u, .cable_rx_id = -1,
        .pdo_mv = {5000u, 9000u}, .pdo_ma = {3000u, 3000u}, .npdo = 2u};
 
 static mm_u64 to_us(mm_u64 cycles)
@@ -421,6 +450,8 @@ static void swap_over(mm_u64 t)
 static void hard_reset(mm_u64 t, const char *why)
 {
     logf_pd(t, "Hard Reset (%s)", why);
+    g.dp_entered = MM_FALSE; /* modes are exited */
+    g.dp_config = 0u;
     protocol_reset();
     swap_over(t);
     g.caps_count = 0u;
@@ -630,6 +661,158 @@ static void swap_answer(mm_u64 t, mm_u32 type)
     }
 }
 
+/* ---- structured VDMs ---- */
+
+#define SVID_PD 0xff00u
+#define SVID_DP 0xff01u
+#define VDM_REQ 0u
+#define VDM_ACK 1u
+#define VDM_NAK 2u
+
+static const char *vdm_cmd_name(mm_u32 cmd)
+{
+    static const char *const names[] = {"?", "Discover_Identity", "Discover_SVIDs", "Discover_Modes", "Enter_Mode",
+                                        "Exit_Mode", "Attention"};
+    if (cmd < 7u) return names[cmd];
+    if (cmd == 16u) return "DP_Status_Update";
+    if (cmd == 17u) return "DP_Configure";
+    return "?";
+}
+
+static const char *vdm_type_name(mm_u32 type)
+{
+    static const char *const names[] = {"REQ", "ACK", "NAK", "BUSY"};
+    return names[type & 3u];
+}
+
+/* the DP status VDO: UFP_D connected, enabled once configured, HPD */
+static mm_u32 dp_status(void)
+{
+    return 2u | (g.dp_config != 0u ? (1u << 3) : 0u) | (g.hpd ? (1u << 7) : 0u);
+}
+
+static void vdm_send(mm_u64 t, mm_u32 svid, mm_u32 pos, mm_u32 type, mm_u32 cmd, const mm_u32 *vdo, mm_u32 n)
+{
+    mm_u32 obj[MAX_PDO], i;
+    obj[0] = (svid << 16) | (1u << 15) | (1u << 13) | ((pos & 7u) << 8) | (type << 6) | (cmd & 0x1fu);
+    for (i = 0; i < n && i + 1u < MAX_PDO; i++) obj[i + 1u] = vdo[i];
+    logf_pd(t, "VDM -> %s %s (SVID %04lx)", vdm_cmd_name(cmd), vdm_type_name(type), (unsigned long)svid);
+    send_msg(t, MM_PD_VENDOR_DEFINED, obj, n + 1u);
+}
+
+/* a structured VDM the partner received on SOP */
+static void vdm_rx(mm_u64 t, const struct mm_pd_frame *f)
+{
+    mm_u32 hdr = mm_pd_object(f, 0u);
+    mm_u32 svid = hdr >> 16, pos = (hdr >> 8) & 7u, type = (hdr >> 6) & 3u, cmd = hdr & 0x1fu;
+    mm_u32 vdo[6];
+    if (!(hdr & (1u << 15))) {
+        not_supported(t); /* unstructured */
+        return;
+    }
+    logf_pd(t, "VDM <- %s %s (SVID %04lx, object %lu)", vdm_cmd_name(cmd), vdm_type_name(type), (unsigned long)svid,
+            (unsigned long)pos);
+    if (type != VDM_REQ) return; /* an answer to something it asked */
+    if (cmd == 1u && svid == SVID_PD) {
+        vdo[0] = (1u << 30) | (2u << 27) | (g.dp ? (1u << 26) : 0u) | (2u << 21) | 0x1209u; /* ID header */
+        vdo[1] = 0u;                                                                            /* cert stat */
+        vdo[2] = (0x0001u << 16) | 0x0100u;                                                     /* product */
+        vdo[3] = (3u << 29) | (1u << 24) | (g.dp ? (1u << 3) : 0u);                             /* UFP VDO */
+        vdm_send(t, svid, 0u, VDM_ACK, cmd, vdo, 4u);
+    } else if (cmd == 2u && svid == SVID_PD && g.dp) {
+        vdo[0] = SVID_DP << 16;
+        vdm_send(t, svid, 0u, VDM_ACK, cmd, vdo, 1u);
+    } else if (cmd == 3u && svid == SVID_DP && g.dp) {
+        vdo[0] = 1u | (1u << 2) | (1u << 6) | (g.dp_pins << 16); /* UFP_D, DP, receptacle, pins */
+        vdm_send(t, svid, 0u, VDM_ACK, cmd, vdo, 1u);
+    } else if (cmd == 4u && svid == SVID_DP && g.dp && pos == 1u) {
+        g.dp_entered = MM_TRUE;
+        vdm_send(t, svid, pos, VDM_ACK, cmd, 0, 0u);
+        logf_pd(t, "DisplayPort mode entered%s", "");
+    } else if (cmd == 5u && svid == SVID_DP && g.dp_entered) {
+        g.dp_entered = MM_FALSE;
+        g.dp_config = 0u;
+        vdm_send(t, svid, pos, VDM_ACK, cmd, 0, 0u);
+        logf_pd(t, "DisplayPort mode exited%s", "");
+    } else if (cmd == 16u && svid == SVID_DP && g.dp_entered) {
+        vdo[0] = dp_status();
+        vdm_send(t, svid, pos, VDM_ACK, cmd, vdo, 1u);
+    } else if (cmd == 17u && svid == SVID_DP && g.dp_entered && MM_PD_HDR_NDO(mm_pd_header(f)) >= 2u) {
+        mm_u32 cfg = mm_pd_object(f, 1u), pins = (cfg >> 8) & 0xffu;
+        if ((cfg & 3u) == 0u || (pins != 0u && (pins & (pins - 1u)) == 0u && (pins & g.dp_pins) != 0u)) {
+            g.dp_config = (cfg & 3u) ? cfg : 0u;
+            vdm_send(t, svid, pos, VDM_ACK, cmd, 0, 0u);
+            if (g.dp_config)
+                logf_pd(t, "DisplayPort configured: pin assignment %c", (char)('A' + __builtin_ctz(pins)));
+            else
+                logf_pd(t, "DisplayPort configuration back to USB%s", "");
+        } else {
+            vdm_send(t, svid, pos, VDM_NAK, cmd, 0, 0u);
+        }
+    } else {
+        vdm_send(t, svid, pos, VDM_NAK, cmd, 0, 0u);
+    }
+}
+
+/* ---- the cable plug (SOP') ---- */
+
+static void cable_send(mm_u64 t, mm_u16 type_ndo_ext, mm_u32 id, const mm_u32 *obj, mm_u32 ndo)
+{
+    struct mm_pd_frame f;
+    mm_u16 h = (mm_u16)(type_ndo_ext | (1u << 8) | ((mm_u32)g.rev << 6) | ((id & 7u) << 9) | ((ndo & 7u) << 12));
+    build(&f, h, obj, ndo);
+    f.sop = MM_PD_SOP1;
+    mm_typec_pd_partner_send(t, &f);
+}
+
+void mm_pd_cable_rx(mm_u64 t, const struct mm_pd_frame *f)
+{
+    mm_u16 h;
+    mm_u32 type, ndo;
+    if (f->sop == MM_PD_CABLE_RESET) {
+        logf_pd(t, "cable plug: Cable_Reset%s", "");
+        g.cable_tx_id = 0u;
+        g.cable_rx_id = -1;
+        return;
+    }
+    if (!f->crc_ok) return;
+    h = mm_pd_header(f);
+    type = MM_PD_HDR_TYPE(h);
+    ndo = MM_PD_HDR_NDO(h);
+    if (type == MM_PD_GOODCRC && ndo == 0u) return; /* it does not wait for any */
+    cable_send(t, MM_PD_GOODCRC, MM_PD_HDR_ID(h), 0, 0u);
+    if ((int)MM_PD_HDR_ID(h) == g.cable_rx_id && !(type == MM_PD_SOFT_RESET && ndo == 0u)) return;
+    g.cable_rx_id = (int)MM_PD_HDR_ID(h);
+    logf_pd(t, "cable plug <- %s id=%lu", mm_pd_msg_name(h), (unsigned long)MM_PD_HDR_ID(h));
+    if (type == MM_PD_SOFT_RESET && ndo == 0u) {
+        g.cable_tx_id = 0u;
+        cable_send(t, MM_PD_ACCEPT, g.cable_tx_id++, 0, 0u);
+        return;
+    }
+    if (type == MM_PD_VENDOR_DEFINED && ndo != 0u && !MM_PD_HDR_EXT(h)) {
+        mm_u32 hdr = mm_pd_object(f, 0u), obj[5];
+        mm_u32 cmd = hdr & 0x1fu, ack = (hdr & ~0xffu) | (1u << 6) | cmd;
+        if ((hdr & (1u << 15)) && ((hdr >> 6) & 3u) == VDM_REQ && cmd == 1u && (hdr >> 16) == SVID_PD) {
+            obj[0] = ack;
+            obj[1] = (3u << 27) | (2u << 21) | 0x1209u;  /* ID header: passive cable, plug */
+            obj[2] = 0u;                                /* cert stat */
+            obj[3] = (0x0002u << 16) | 0x0100u;         /* product */
+            obj[4] = (2u << 19) | (1u << 13) | ((g.cable_ma >= 5000u ? 2u : 1u) << 5) | 2u; /* passive cable VDO */
+            logf_pd(t, "cable plug VDM -> Discover_Identity ACK (passive, %lu mA)", (unsigned long)g.cable_ma);
+            cable_send(t, MM_PD_VENDOR_DEFINED, g.cable_tx_id++, obj, 5u);
+        } else if ((hdr & (1u << 15)) && ((hdr >> 6) & 3u) == VDM_REQ) {
+            obj[0] = (hdr & ~0xffu) | (VDM_NAK << 6) | cmd;
+            logf_pd(t, "cable plug VDM -> %s NAK", vdm_cmd_name(cmd));
+            cable_send(t, MM_PD_VENDOR_DEFINED, g.cable_tx_id++, obj, 1u);
+        }
+    }
+}
+
+mm_bool mm_pd_partner_vconn(void)
+{
+    return g.vconn ? MM_TRUE : MM_FALSE;
+}
+
 static void policy_rx(mm_u64 t, const struct mm_pd_frame *f)
 {
     mm_u16 h = mm_pd_header(f);
@@ -688,6 +871,10 @@ static void policy_rx(mm_u64 t, const struct mm_pd_frame *f)
         become(t, MM_PD_ROLE_SRC);
         set_st(t, ST_PRS_SRC_ON);
         arm_ms(t, 30u);
+        return;
+    }
+    if (!ctrl && !MM_PD_HDR_EXT(h) && type == MM_PD_VENDOR_DEFINED) {
+        vdm_rx(t, f);
         return;
     }
     if (g.role == MM_PD_ROLE_SRC) {
@@ -825,6 +1012,10 @@ void mm_pd_partner_role(mm_u64 t, int role)
     init_once();
     g.role = role;
     g.dfp = role == MM_PD_ROLE_SRC ? MM_TRUE : MM_FALSE;
+    g.dp_entered = MM_FALSE;
+    g.dp_config = 0u;
+    g.cable_tx_id = 0u;
+    g.cable_rx_id = -1;
     protocol_reset();
     mm_rp2350_ev_cancel(&g.ev_policy);
     g.caps_count = 0u;
@@ -903,6 +1094,21 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
             snprintf(err, err_len, "pdos: mV:mA,... (fixed supplies, the first at 5000 mV)");
             return MM_FALSE;
         }
+    } else if (strcmp(name, "dp_pins") == 0) {
+        mm_u32 m = 0u;
+        const char *c;
+        for (c = value; *c != '\0'; c++) {
+            if (*c < 'C' || *c > 'E') {
+                snprintf(err, err_len, "dp_pins: letters from C, D, E (UFP_D pin assignments)");
+                return MM_FALSE;
+            }
+            m |= 1u << (*c - 'A');
+        }
+        if (m == 0u) {
+            snprintf(err, err_len, "dp_pins: at least one of C, D, E");
+            return MM_FALSE;
+        }
+        g.dp_pins = m;
     } else if (strcmp(name, "fault") == 0) {
         if (strcmp(value, "clear") == 0) g.nrules = 0u;
         else if (!parse_rule(value)) {
@@ -932,12 +1138,24 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
             return MM_FALSE;
         }
         if (strcmp(name, "pd") == 0) g.pd = v ? 1 : 0;
+        else if (strcmp(name, "dp") == 0) g.dp = v ? 1 : 0;
+        else if (strcmp(name, "vconn") == 0) g.vconn = v ? 1 : 0;
+        else if (strcmp(name, "cable_ma") == 0 && (v == 3000 || v == 5000)) g.cable_ma = (mm_u32)v;
+        else if (strcmp(name, "hpd") == 0) {
+            mm_bool changed = (g.hpd != (v ? 1 : 0)) ? MM_TRUE : MM_FALSE;
+            g.hpd = v ? 1 : 0;
+            if (changed && g.dp_entered) {
+                mm_u32 st = dp_status();
+                vdm_send(t, SVID_DP, 1u, VDM_REQ, 6u, &st, 1u); /* Attention */
+            }
+        }
         else if (strcmp(name, "rev") == 0 && (v == 2 || v == 3)) g.rev = (int)v - 1;
         else if (strcmp(name, "req") == 0 && v >= 1 && v <= 7) g.req = (mm_u32)v;
         else if (strcmp(name, "t_receive_us") == 0 && v > 0) g.t_receive_us = (mm_u32)v;
         else {
             snprintf(err, err_len, "partner settings: partner, rp, flip, emarker, src_mv, debounce_ms, vbus_on_ms, "
-                                   "drp_ms, pd, rev, pdos, req, t_receive_us, fault, send");
+                                   "drp_ms, pd, rev, pdos, req, t_receive_us, dp, dp_pins, hpd, vconn, cable_ma, fault, "
+                                   "send, inject");
             return MM_FALSE;
         }
     }

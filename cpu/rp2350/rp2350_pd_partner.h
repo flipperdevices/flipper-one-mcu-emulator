@@ -22,6 +22,10 @@ void mm_pd_partner_rx(mm_u64 t, const struct mm_pd_frame *f);
 /* One of its frames has left the wire. */
 void mm_pd_partner_sent(mm_u64 t, const struct mm_pd_frame *f);
 void mm_pd_partner_set_log(FILE *log);
+/* One of our frames reached the cable plug (SOP', Cable_Reset), powered. */
+void mm_pd_cable_rx(mm_u64 t, const struct mm_pd_frame *f);
+/* The partner, as a source, supplies VCONN to the cable. */
+mm_bool mm_pd_partner_vconn(void);
 mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t err_len);
 
 #endif /* M33MU_CPU_RP2350_PD_PARTNER_H */
