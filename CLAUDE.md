@@ -184,7 +184,9 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   wrong: `"fault", "rx:Request:reject:1"`, `"tx:PS_RDY:skip:1"`,
   `"rx:Request:delay=40"` (`"fault", "clear"`). As a DisplayPort monitor:
   `dp 1`, `dp_pins CDE`, `hpd 1`; the cable's e-marker answers on SOP' with
-  VCONN (`emarker 1`, `cable_ma 5000`). VDMs our side would send can be
+  VCONN (`emarker 1`, `cable_ma 5000`, `cable active` for one with a far
+  plug on SOP''); as a DisplayPort source it starts discovery itself
+  (`dp_source 1`). VDMs our side would send can be
   injected past the chip: `"inject", "SOP:<hex>"` (`tests/test_dp.py`). Frames, interrupts and the partner's
   steps go to `M33MU_FUSB302_LOG` (`EMU/cpu/rp2350/rp2350_typec.c`,
   `rp2350_pd_partner.c`). The chip behaviour it reproduces and what is still
@@ -203,7 +205,7 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
 
 | Part | Effect on the firmware |
 |---|---|
-| active cables (SOP''), DisplayPort as a source | not modelled |
+| DisplayPort on our side | the firmware has no VDMs yet |
 | USB mux (HD3SS3220) | the USB mux service reports init errors |
 | touchpad (IQS7211E) | init errors; touch still works through RPC |
 | the charge cycle in time | the charger and gauge hold what a test set; nothing charges by itself |

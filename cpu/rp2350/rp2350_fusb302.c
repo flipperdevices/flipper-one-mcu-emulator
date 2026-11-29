@@ -19,7 +19,8 @@
  *   M33MU_FUSB302_DEVICE_ID=0x91
  *   M33MU_FUSB302_LOG=<file>   register, CC and partner log ("-" or unset: stdout)
  *   M33MU_FUSB302_GCRC_FILTER, _EXT_ACK, _COLL_KEEP, _HR_HANG, _FLIP_NACK_US,
- *   _TXSENT_DELAY_US: what is not known of the chip, see docs/fusb302-model.md
+ *   _TXSENT_DELAY_US, _SETTLE_US, _BCLVL_NOISE: what is not known of the
+ *   chip, see docs/fusb302-model.md
  * Inputs (`monitor dev pio 0x22 set ...`): the partner and the cable, see
  * rp2350_typec.c (`partner src`, `rp 3.0`, `flip 1`, ...).
  *
@@ -48,7 +49,10 @@
  * pin MEAS_CC1/2 selects, thresholds 200/660/1230 mV; COMP: that pin above
  * (MDAC + 1) x 42 mV, or with MEAS_VBUS VBUS above (MDAC + 1) x 420 mV;
  * VBUSOK: VBUS at 4.0 V or more.  A change raises I_BC_LVL, I_COMP_CHNG or
- * I_VBUSOK; they settle at once (no comparator delay yet).
+ * I_VBUSOK.  They show the old settings for 30 us after MEASURE or MEAS_CCx
+ * change (M33MU_FUSB302_SETTLE_US).  ACTIVITY is up while a frame, ours or
+ * the partner's, is on the wire; then the measured pin sees the BMC high
+ * level, 1.1 V, so BC_LVL and COMP move with it (M33MU_FUSB302_BCLVL_NOISE).
  *
  * PD: writes to FIFOS fill the 48-byte TX FIFO (refused, NACK, with no
  * SWITCHES1.TX_CCx); TXON as a token (not inside PACKSYM data) or TX_START
@@ -191,6 +195,13 @@ static struct {
     mm_u32 flip_nack_us;   /* FIFOS refused this long after a sink-to-source flip (20000) */
     mm_u32 txsent_delay_us; /* I_TXSENT this much after the GoodCRC (0) */
     mm_u64 flip_until;
+    mm_u32 settle_us;       /* the comparators follow MEASURE/SWITCHES0 this late (30) */
+    int bclvl_noise;        /* BMC on the measured pin moves BC_LVL and COMP (1) */
+    mm_u64 meas_until;      /* the comparators still show the old settings */
+    mm_u64 traffic_until;   /* a frame of ours is on the wire */
+    mm_bool activity_stuck; /* a frame that never completes (after a Hard Reset) */
+    struct mm_rp2350_ev ev_settle;
+    struct mm_rp2350_ev ev_traffic;
     mm_u64 n_tx;
     mm_u64 n_rx;
     /* what the pins and the measurements are now */
@@ -251,6 +262,8 @@ static void por(void)
     g.tx_waiting = MM_FALSE;
     g.tx_corrupt_next = MM_FALSE;
     g.rx_hung = MM_FALSE;
+    g.activity_stuck = MM_FALSE;
+    g.meas_until = 0u;
 }
 
 static enum mm_typec_term host_rp(void)
@@ -315,6 +328,7 @@ static void update(mm_u64 t)
     enum mm_typec_term cc1, cc2;
     mm_u8 old, st0;
     mm_u32 vbus;
+    mm_bool busy;
     int pin;
 
     if (g.in_update) {
@@ -339,19 +353,26 @@ static void update(mm_u64 t)
         g.cc_mv[1] = mm_typec_cc_mv(2);
         vbus = mm_rp2350_vbus_mv();
         old = g.r[R_STATUS0];
-        st0 = (mm_u8)(old & 0x5cu); /* WAKE, ALERT, CRC_CHK, ACTIVITY kept */
+        busy = (g.rx_on_wire || t < g.traffic_until || g.activity_stuck) ? MM_TRUE : MM_FALSE;
+        st0 = (mm_u8)((old & 0x1cu) | (busy ? 0x40u : 0u)); /* WAKE, ALERT, CRC_CHK kept */
         if (g.r[R_POWER] & 0x04u) {
             mm_u32 mdac = g.r[R_MEASURE] & 0x3fu;
+            mm_u32 mv;
             pin = (g.r[R_SWITCHES0] & 0x04u) ? 0 : (g.r[R_SWITCHES0] & 0x08u) ? 1 : -1;
-            if (pin >= 0) st0 |= bc_lvl_of(g.cc_mv[pin]);
+            mv = pin >= 0 ? g.cc_mv[pin] : 0u;
+            /* BMC on the measured wire: the comparators see its high level */
+            if (busy && g.bclvl_noise && pin >= 0 && pin + 1 == mm_typec_pd_partner_cc()) mv = 1100u;
+            if (pin >= 0) st0 |= bc_lvl_of(mv);
             if (g.r[R_MEASURE] & 0x40u) {
                 if (vbus > (mdac + 1u) * 420u) st0 |= 0x20u;
-            } else if (pin >= 0 && g.cc_mv[pin] > (mdac + 1u) * 42u) {
+            } else if (pin >= 0 && mv > (mdac + 1u) * 42u) {
                 st0 |= 0x20u;
             }
             if (vbus >= 4000u) st0 |= 0x80u;
+            if (t < g.meas_until) st0 = (mm_u8)((st0 & ~0x23u) | (old & 0x23u)); /* not settled yet */
         }
         g.r[R_STATUS0] = st0;
+        if ((old ^ st0) & 0x40u) g.r[R_INTERRUPT] |= I_ACTIVITY;
         if ((old ^ st0) & 0x03u) g.r[R_INTERRUPT] |= I_BC_LVL;
         if ((old ^ st0) & 0x20u) g.r[R_INTERRUPT] |= I_COMP_CHNG;
         if ((old ^ st0) & 0x80u) g.r[R_INTERRUPT] |= I_VBUSOK;
@@ -522,9 +543,17 @@ static mm_bool parse_tx(struct mm_pd_frame *f)
     return (i < g.txn && g.txf[i] == T_JAMCRC) ? MM_TRUE : MM_FALSE;
 }
 
+/* one of our frames is on the wire until `until` */
+static void traffic(mm_u64 until)
+{
+    if (until > g.traffic_until) g.traffic_until = until;
+    mm_rp2350_ev_arm(&g.ev_traffic, g.traffic_until);
+}
+
 static void send_now(mm_u64 t, const struct mm_pd_frame *f)
 {
     mm_u64 end = mm_typec_pd_chip_send(t, tx_cc(), f);
+    traffic(end);
     g.n_tx++;
     log_frame(t, "PD ->", f, g.tx_retries ? " (retry)" : "");
     if (f->sop == MM_PD_HARD_RESET || f->sop == MM_PD_CABLE_RESET) {
@@ -586,6 +615,12 @@ static void start_tx(mm_u64 t)
     send_now(t, &f);
 }
 
+static void on_update(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    update(at);
+}
+
 static void on_tx_start(void *ctx, mm_u64 at)
 {
     (void)ctx;
@@ -636,6 +671,8 @@ static void on_ack_start(void *ctx, mm_u64 at)
     mm_u64 end;
     (void)ctx;
     end = mm_typec_pd_chip_send(at, tx_cc(), &g.ack);
+    traffic(end);
+    update(at);
     log_frame(at, "PD ->", &g.ack, " (auto)");
     mm_rp2350_ev_arm(&g.ev_ack_end, end);
 }
@@ -684,21 +721,17 @@ static void on_wire(void *ctx, mm_u64 t, const struct mm_pd_frame *f, mm_bool st
     if (start) {
         g.rx_on_wire = MM_TRUE;
         g.rx_flushed_mid = MM_FALSE;
-        g.r[R_STATUS0] |= 0x40u;
-        g.r[R_INTERRUPT] |= I_ACTIVITY;
         update(t);
         return;
     }
     g.rx_on_wire = MM_FALSE;
-    g.r[R_STATUS0] &= (mm_u8)~0x40u;
-    g.r[R_INTERRUPT] |= I_ACTIVITY;
     if (!rx_on) {
         log_frame(t, "PD <-", f, (g.r[R_CONTROL2] & 1u) ? " (not received: TOGGLE = 1)" : " (not received)");
         update(t);
         return;
     }
     if (g.rx_hung) {
-        g.r[R_STATUS0] |= 0x40u; /* ACTIVITY for a frame that never completes */
+        g.activity_stuck = MM_TRUE; /* ACTIVITY for a frame that never completes */
         log_frame(t, "PD <-", f, " (lost: the receiver hangs after a Hard Reset)");
         update(t);
         return;
@@ -863,8 +896,18 @@ static mm_bool reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
     case R_CONTROL2:
         control2_written(t, old);
         break;
+    case R_MEASURE:
+        if (g.settle_us) {
+            g.meas_until = t + mm_rp2350_us_to_cycles(g.settle_us);
+            mm_rp2350_ev_arm(&g.ev_settle, g.meas_until);
+        }
+        break;
     case R_SWITCHES0:
         g.sw0_written = MM_TRUE;
+        if (((old ^ b) & 0x0cu) && g.settle_us) { /* MEAS_CC moved */
+            g.meas_until = t + mm_rp2350_us_to_cycles(g.settle_us);
+            mm_rp2350_ev_arm(&g.ev_settle, g.meas_until);
+        }
         if ((old & 0x03u) && !(old & 0xc0u) && (b & 0xc0u) && g.flip_nack_us) {
             g.flip_until = t + mm_rp2350_us_to_cycles(g.flip_nack_us);
             logf_head(t, "CC");
@@ -993,6 +1036,12 @@ static void load_env(void)
     mm_rp2350_ev_init(&g.ev_ack_end, on_ack_end, 0);
     mm_rp2350_ev_init(&g.ev_tx_start, on_tx_start, 0);
     mm_rp2350_ev_init(&g.ev_tx_sent, on_tx_sent, 0);
+    mm_rp2350_ev_init(&g.ev_settle, on_update, 0);
+    mm_rp2350_ev_init(&g.ev_traffic, on_update, 0);
+    g.settle_us = 30u;
+    g.bclvl_noise = 1;
+    if ((p = getenv("M33MU_FUSB302_SETTLE_US")) != 0 && p[0] != '\0') g.settle_us = (mm_u32)strtoul(p, 0, 0);
+    if ((p = getenv("M33MU_FUSB302_BCLVL_NOISE")) != 0 && p[0] != '\0') g.bclvl_noise = (int)strtol(p, 0, 0);
     g.q_gcrc_filter = 1;
     g.q_ext_ack = 1;
     g.q_coll_keep = 1;

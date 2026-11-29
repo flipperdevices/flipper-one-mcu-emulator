@@ -23,11 +23,14 @@ Status (`cpu/rp2350/rp2350_fusb302.c`, `rp2350_typec.c`, `rp2350_vbus.c`,
   `scripts/flipper-one/tests/test_dp.py` injects them past the chip
   (`inject SOP:<hex>`).
 
-Covered: items 1 to 12, 14 to 22, 24, 26. Not yet: 13 (emerges only as
-collisions), 23 (comparator settle time), BC_LVL moving during PD traffic
-(25); active cables (SOP''), cable plugs retrying or keeping more state
-than MessageIDs; DisplayPort as a source (DFP_D) or as the side that starts
-discovery.
+- stage 5: comparator settle time (23), BC_LVL and COMP following BMC while a
+  frame is on the wire, with ACTIVITY (25), an active cable with a far plug on
+  SOP'', the partner as a DisplayPort source that starts discovery.
+
+Covered: all items. Item 13 (half duplex) is no parameter of its own: it
+comes out of the wire model, where a transmission over a frame on the wire is
+a collision and overlapping frames reach nobody. Not modelled: cable plugs
+that retry or keep more state than MessageIDs, DisplayPort on our side.
 
 Parameters for what is not known (`M33MU_FUSB302_*`):
 
@@ -39,6 +42,8 @@ Parameters for what is not known (`M33MU_FUSB302_*`):
 | `_HR_HANG` | 1 | a Hard Reset, sent or received, hangs the receiver until SW_RESET (item 14) |
 | `_FLIP_NACK_US` | 20000 | FIFOS is refused this long after SWITCHES0 turns from Rd to Rp (item 15; the firmware waits 50 ms) |
 | `_TXSENT_DELAY_US` | 0 | I_TXSENT comes this much after the GoodCRC, so a GCRCSENT can come first (item 5) |
+| `_SETTLE_US` | 30 | BC_LVL and COMP show the old setting this long after MEASURE or MEAS_CCx change (item 23; the firmware copes with 2 ms) |
+| `_BCLVL_NOISE` | 1 | while a frame is on the wire the measured pin sees the BMC high level, 1.1 V, so BC_LVL and COMP move and I_BC_LVL comes (item 25) |
 
 Also assumed, not checked on the chip: a frame AUTO_CRC does not answer
 raises I_CRC_CHK but no I_GCRCSENT; a GoodCRC written to the TX FIFO by the

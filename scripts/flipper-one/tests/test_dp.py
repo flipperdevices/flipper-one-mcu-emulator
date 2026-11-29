@@ -58,8 +58,8 @@ class DisplayPortTest(unittest.TestCase):
 
     def setUp(self):
         self.set("partner", "none")
-        for name, value in (("emarker", 0), ("dp", 1), ("dp_pins", "CDE"), ("hpd", 0), ("vconn", 1),
-                            ("cable_ma", 3000)):
+        for name, value in (("emarker", 0), ("dp", 1), ("dp_source", 0), ("dp_pins", "CDE"), ("hpd", 0),
+                            ("vconn", 1), ("cable", "passive"), ("cable_ma", 3000)):
             self.set(name, value)
         self.emu.run(0.5)
         self.msg_id = 3  # clear of the firmware's own MessageIDs after a contract
@@ -139,6 +139,28 @@ class DisplayPortTest(unittest.TestCase):
         self.attach("snk", emarker=1)
         self.vdm(DISCOVER_IDENTITY, sop="SOP1")
         self.assertIn("no cable plug answers (the e-marker has no VCONN)", self.since())
+
+    def test_active_cable_answers_on_both_plugs(self):
+        self.attach("src", emarker=1, cable="active")
+        self.vdm(DISCOVER_IDENTITY, sop="SOP1")
+        self.vdm(DISCOVER_IDENTITY, sop="SOP2")
+        log = self.since()
+        self.assertIn("cable plug VDM -> Discover_Identity ACK (active, 3000 mA)", log)
+        self.assertIn("cable far plug VDM -> Discover_Identity NAK", log)
+
+    def test_passive_cable_has_no_far_plug(self):
+        self.attach("src", emarker=1)
+        self.vdm(DISCOVER_IDENTITY, sop="SOP2")
+        self.assertNotIn("cable far plug", self.since())
+
+    def test_a_dp_source_partner_starts_discovery(self):
+        # the partner, a DFP with a contract, asks; the firmware has no VDMs
+        # yet and answers Discover Identity with a NAK
+        self.attach("src", dp_source=1)
+        self.emu.run(0.2)
+        log = self.log()
+        self.assertIn("DisplayPort source: discovery starts", log)
+        self.assertIn("DisplayPort source: discovery stopped (Discover_Identity NAK)", log)
 
 
 if __name__ == "__main__":

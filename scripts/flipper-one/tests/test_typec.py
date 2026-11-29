@@ -211,17 +211,38 @@ class TypeCTest(unittest.TestCase):
         log = self.plug("src", seconds=2.5, fault="rx:Request:hard_reset:1")
         self.assertRegex(log, re.compile(r"hard reset: re-arming phy.*contract: 9000 mV", re.S))
 
-    @unittest.expectedFailure
     def test_get_source_cap_extended_is_acknowledged(self):
-        # AUTO_CRC does not answer type 0x11 (item 1), the firmware sends
-        # GoodCRC itself, but it hears of the frame only through an interrupt:
-        # without GCRCSENT only I_CRC_CHK is raised, and the firmware masks it,
-        # so the partner retries, gives up and Soft_Resets
+        # AUTO_CRC does not answer type 0x11 (item 1); the firmware sends
+        # GoodCRC itself. No interrupt is meant for that frame (I_CRC_CHK is
+        # masked, there is no I_GCRCSENT), but BMC on the wire moves BC_LVL
+        # (item 25), so I_BC_LVL wakes the firmware right after the frame
         self.plug("src", seconds=1.5)
         mark = len(self.fusb_log())
         self.set("send", "Get_Source_Cap_Extended")
         self.emu.run(0.1)
         self.assertNotIn("no GoodCRC to Get_Source_Cap_Extended", self.fusb_log()[mark:])
+
+
+@unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
+class QuietBcLvlTest(unittest.TestCase):
+    """The same with BC_LVL still during PD traffic (M33MU_FUSB302_BCLVL_NOISE=0):
+    the firmware then hears of a frame AUTO_CRC does not answer only at the
+    next interrupt, too late for the partner's tReceive."""
+
+    @unittest.expectedFailure
+    def test_get_source_cap_extended_is_acknowledged(self):
+        with Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
+                      os.path.join(BUILD, "partition_table.uf2"),
+                      env={"M33MU_FUSB302_LOG": "fusb302.log", "M33MU_FUSB302_BCLVL_NOISE": "0"}) as emu:
+            Device(emu).boot()
+            if "[UcsiTc]" not in codec.clean(emu.log().encode()):
+                self.skipTest("the firmware has no UCSI PD stack")
+            emu.dev_set("pio", 0x22, "partner", "src")
+            emu.run(1.5)
+            mark = len(emu.log("fusb302.log"))
+            emu.dev_set("pio", 0x22, "send", "Get_Source_Cap_Extended")
+            emu.run(0.1)
+            self.assertNotIn("no GoodCRC to Get_Source_Cap_Extended", emu.log("fusb302.log")[mark:])
 
 
 if __name__ == "__main__":

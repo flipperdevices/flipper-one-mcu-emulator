@@ -332,7 +332,7 @@ static void deliver(mm_u64 t, const struct mm_pd_frame *f)
 {
     if (!wire_connected(g.chip_cc)) return;
     if (f->sop == MM_PD_SOP1 || f->sop == MM_PD_SOP2 || f->sop == MM_PD_CABLE_RESET) {
-        if (f->sop != MM_PD_SOP2 && mm_typec_cable_powered()) mm_pd_cable_rx(t, f);
+        if (mm_typec_cable_powered()) mm_pd_cable_rx(t, f);
         else logf_t(t, "%s frame: no cable plug answers (%s)", mm_pd_sop_name(f->sop),
                     (g.emarker || g.kind == P_RA) ? "the e-marker has no VCONN" : "no e-marker");
         if (f->sop == MM_PD_CABLE_RESET) return;
