@@ -5837,6 +5837,10 @@ int main(int argc, char **argv)
                     rc = 1;
                     goto cleanup;
                 }
+                /* a reboot() into BOOTSEL: the image does not start */
+                if (cpu_name != 0 && strcmp(cpu_name, "rp2350") == 0 && mm_rp2350_bootsel_take()) {
+                    execution.cores[0].cpu.r[15] = mm_rp2350_bootsel_park_pc();
+                }
             }
             if (execution.target.core_count > 1u) {
                 if (cpu_name != 0 && strcmp(cpu_name, "rp2350") == 0) {

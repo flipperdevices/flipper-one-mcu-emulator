@@ -2,6 +2,7 @@
  *
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
+#include <stdio.h>
 #include <string.h>
 #include <stdlib.h>
 #include "rp2350/rp2350_bootrom.h"
@@ -47,6 +48,7 @@
 #define RP2350_ROM_LOAD_PARTITION_TABLE_ADDR 0x00000420u
 #define RP2350_ROM_PICK_AB_PARTITION_ADDR 0x00000440u
 #define RP2350_ROM_CHAIN_IMAGE_ADDR 0x00000460u
+#define RP2350_ROM_BOOTSEL_PARK_ADDR 0x00000f00u /* the core waits here in BOOTSEL */
 #define RP2350_ROM_GET_B_PARTITION_ADDR 0x00000480u
 
 #define ROM_TABLE_CODE(c1, c2) ((mm_u32)(c1) | ((mm_u32)(c2) << 8))
@@ -180,6 +182,10 @@ mm_bool mm_rp2350_bootrom_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, m
     mm_u32 v = 0u;
     (void)opaque;
     if (value_out == 0 || size_bytes == 0u || size_bytes > 4u) return MM_FALSE;
+    if (offset == RP2350_ROM_BOOTSEL_PARK_ADDR) {
+        *value_out = 0xe7fee7feu; /* b . (the handler sleeps there) */
+        return MM_TRUE;
+    }
     if (offset == RP2350_BOOTROM_MAGIC_OFFSET && size_bytes == 1u) {
         *value_out = RP2350_BOOTROM_MAGIC0;
         return MM_TRUE;
@@ -242,6 +248,50 @@ mm_bool mm_rp2350_bootrom_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, 
     (void)size_bytes;
     (void)value;
     return MM_TRUE;
+}
+
+/* reboot(): BOOTSEL is remembered for the next reset (rp2350 boot in
+ * main.c asks mm_rp2350_bootsel_take) */
+static struct {
+    mm_bool pending, in_bootsel;
+    mm_u32 flags, gpio, delay_ms, requests;
+    mm_u64 pads_low; /* pins the MCU drove low when it called reboot() */
+} g_bootsel;
+
+static mm_u64 pads_driven_low(void)
+{
+    mm_u32 out_lo = 0u, out_hi = 0u, oe_lo = 0u, oe_hi = 0u;
+    mm_u64 over[6], out, oe;
+    mm_rp2350_sio_pad_state(&out_lo, &out_hi, &oe_lo, &oe_hi);
+    mm_rp2350_gpio_overrides(over);
+    out = (mm_u64)out_lo | ((mm_u64)out_hi << 32);
+    oe = (mm_u64)oe_lo | ((mm_u64)oe_hi << 32);
+    oe = ((oe ^ over[0]) & ~over[1]) | over[2];
+    out = ((out ^ over[3]) & ~over[4]) | over[5];
+    return oe & ~out & 0xffffffffffffull;
+}
+
+mm_bool mm_rp2350_bootsel_take(void)
+{
+    g_bootsel.in_bootsel = g_bootsel.pending;
+    g_bootsel.pending = MM_FALSE;
+    if (g_bootsel.in_bootsel) {
+        printf("[BOOTROM] BOOTSEL: the core waits in the ROM (its USB boot device is not modelled)\n");
+        fflush(stdout);
+    }
+    return g_bootsel.in_bootsel;
+}
+
+mm_u32 mm_rp2350_bootsel_park_pc(void)
+{
+    return RP2350_ROM_BOOTSEL_PARK_ADDR | 1u;
+}
+
+void mm_rp2350_bootsel_state(char *out, size_t out_len)
+{
+    snprintf(out, out_len, "in_bootsel %d\nrequests %u\nflags 0x%02x\ngpio %u\ndelay_ms %u\npads_low 0x%012llx\n",
+             g_bootsel.in_bootsel ? 1 : 0, (unsigned)g_bootsel.requests, (unsigned)g_bootsel.flags,
+             (unsigned)g_bootsel.gpio, (unsigned)g_bootsel.delay_ms, (unsigned long long)g_bootsel.pads_low);
 }
 
 static void rp2350_bootrom_return(struct mm_cpu *cpu)
@@ -626,10 +676,30 @@ mm_bool mm_rp2350_bootrom_handle(struct mm_cpu *cpu, struct mm_memmap *map)
         cpu->r[0] = popcount32(cpu->r[0]);
         rp2350_bootrom_return(cpu);
         return MM_TRUE;
-    case RP2350_ROM_REBOOT_ADDR:
-        (void)mm_rp2350_flash_erase_all();
+    case RP2350_ROM_REBOOT_ADDR: {
+        /* reboot(flags, delay_ms, p0, p1): the type in flags[3:0]; BOOTSEL
+         * (2) has p0 = BOOTSEL_FLAG_*, p1 = the activity LED GPIO.  The flash
+         * is left alone (this used to erase it on any reboot). */
+        mm_u32 type = cpu->r[0] & 0xfu;
+        printf("[BOOTROM] reboot type=%u flags=0x%03x delay_ms=%u p0=0x%08x p1=0x%08x\n", (unsigned)type,
+               (unsigned)cpu->r[0], (unsigned)cpu->r[1], (unsigned)cpu->r[2], (unsigned)cpu->r[3]);
+        fflush(stdout);
+        if (type == 2u) {
+            g_bootsel.pending = MM_TRUE;
+            g_bootsel.flags = cpu->r[2];
+            g_bootsel.gpio = cpu->r[3];
+            g_bootsel.delay_ms = cpu->r[1];
+            g_bootsel.pads_low = pads_driven_low();
+            g_bootsel.requests++;
+        }
         mm_system_request_reset_boot(0);
         rp2350_bootrom_return(cpu);
+        return MM_TRUE;
+    }
+    case RP2350_ROM_BOOTSEL_PARK_ADDR:
+        /* the ROM serving USB in BOOTSEL: nothing of it is modelled, the
+         * core sleeps here until the next reset */
+        cpu->sleeping = MM_TRUE;
         return MM_TRUE;
     case RP2350_ROM_FLASH_OP_ADDR:
         cpu->r[0] = rp2350_flash_op(cpu, map, cpu->r[0], cpu->r[1], cpu->r[2], cpu->r[3]);

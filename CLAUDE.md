@@ -231,6 +231,10 @@ Read `EMU/docs/rp2350-flipper-one.md` for every variable and its defaults.
   `micbias`, `mic_ohm`), `emu.jack()` for the state; any ADC channel can be
   held with `emu.adc(ch, mV)` (`EMU/cpu/rp2350/rp2350_jack.c`,
   `rp2350_adc.c`, `tests/test_jack.py`).
+- **BOOTSEL:** the ROM's `reboot()` into BOOTSEL (`power boot`) leaves the
+  flash alone and parks the core in the ROM until a reset (`emu.gdb.must(
+  "reset")`); the bootrom's own USB device is not modelled. `monitor
+  bootsel` gives its parameters (`tests/test_bootsel.py`).
 - **USB device (optional):** with `M33MU_USBHOST=1` a USB host model (a PC
   on the main Type-C) enumerates the firmware's TinyUSB device and talks CDC
   ACM: `emu.usb("attach 1")` plugs the cable (`attach 0`, `dtr 0|1`,

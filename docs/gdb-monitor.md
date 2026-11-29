@@ -132,6 +132,7 @@ Targets add commands for their device models. The RP2350 profile
 | `usb` | the USB host model (`M33MU_USBHOST=1`): state, cable, USB2.0_SEL, pull-up, VID/PID, strings, CDC, bytes pending |
 | `usb attach 0\|1`, `usb dtr 0\|1`, `usb reset` | the cable, DTR (SET_CONTROL_LINE_STATE), a bus reset |
 | `usb write <hex>`, `usb read` | bytes to the CDC OUT endpoint; what came from CDC IN, as `usb <pending> <hex>` like `uart read` |
+| `bootsel` | the last `reboot()` into BOOTSEL: `in_bootsel 0\|1` (the core waits in the ROM until a reset), `requests`, `flags` (p0), `gpio` (p1), `delay_ms`, `pads_low` (pins the MCU drove low when it called it) |
 | `ws2812` | the WS2812 LED chains (`M33MU_WS2812=1`), one line each: `chain<n> gpio<n> power=0\|1` and the colour of every LED as `rrggbb` |
 
 ## A power-loss test

@@ -23,6 +23,8 @@
  *   host [<input> [<value>]]                 the host CPU model: its state, or
  *                                            an input (suspend, reboot, ...)
  *   usb [attach|dtr|reset|write|read ...]    the USB host model (a PC)
+ *   bootsel                                  BOOTSEL: whether the core waits in
+ *                                            it, the last reboot() parameters
  *
  * They run while the core is halted, so what they change takes effect at
  * that point of virtual time.
@@ -40,6 +42,7 @@
 #include "rp2350/rp2350_adc.h"
 #include "rp2350/rp2350_host.h"
 #include "rp2350/rp2350_usbhost.h"
+#include "rp2350/rp2350_bootrom.h"
 
 static const char *const k_bus_names[MM_RP2350_I2C_BUSES] = {"i2c0", "i2c1", "pio"};
 
@@ -175,6 +178,10 @@ static int rp2350_monitor(const char *cmd, char *out, size_t out_len)
         return -1;
     }
     if (strcmp(cmd, "jack") == 0 || strncmp(cmd, "jack ", 5) == 0) return cmd_jack(cmd + 4, out, out_len);
+    if (strcmp(cmd, "bootsel") == 0) {
+        mm_rp2350_bootsel_state(out, out_len);
+        return 1;
+    }
     if (strcmp(cmd, "usb") == 0 || strncmp(cmd, "usb ", 4) == 0) return mm_rp2350_usbhost_monitor(cmd + 3, out, out_len);
     if (strcmp(cmd, "host") == 0 || strncmp(cmd, "host ", 5) == 0) return cmd_host(cmd + 4, out, out_len);
     if (strcmp(cmd, "adc") == 0 || strncmp(cmd, "adc ", 4) == 0) return cmd_adc(cmd + 3, out, out_len);
