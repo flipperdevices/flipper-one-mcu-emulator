@@ -18,6 +18,8 @@
  *   M33MU_FUSB302_EXP_BIT=3    Main Expander input INT_N drives as well (-1: none)
  *   M33MU_FUSB302_DEVICE_ID=0x91
  *   M33MU_FUSB302_LOG=<file>   register, CC and partner log ("-" or unset: stdout)
+ *   M33MU_FUSB302_GCRC_FILTER, _EXT_ACK, _COLL_KEEP, _HR_HANG, _FLIP_NACK_US,
+ *   _TXSENT_DELAY_US: what is not known of the chip, see docs/fusb302-model.md
  * Inputs (`monitor dev pio 0x22 set ...`): the partner and the cable, see
  * rp2350_typec.c (`partner src`, `rp 3.0`, `flip 1`, ...).
  *
@@ -186,6 +188,9 @@ static struct {
     int q_coll_keep;    /* a collision leaves the frame in the TX FIFO (1) */
     int q_hr_hang;      /* a Hard Reset hangs the receiver until SW_RESET (1) */
     mm_u32 t_gcrc_us;   /* how long the chip waits for GoodCRC (1000) */
+    mm_u32 flip_nack_us;   /* FIFOS refused this long after a sink-to-source flip (20000) */
+    mm_u32 txsent_delay_us; /* I_TXSENT this much after the GoodCRC (0) */
+    mm_u64 flip_until;
     mm_u64 n_tx;
     mm_u64 n_rx;
     /* what the pins and the measurements are now */
@@ -733,7 +738,8 @@ static void on_wire(void *ctx, mm_u64 t, const struct mm_pd_frame *f, mm_bool st
         if (g.tx_waiting) {
             g.tx_waiting = MM_FALSE;
             mm_rp2350_ev_cancel(&g.ev_gcrc_wait);
-            g.r[R_INTERRUPTA] |= I_TXSENT;
+            if (g.txsent_delay_us) mm_rp2350_ev_arm(&g.ev_tx_sent, t + mm_rp2350_us_to_cycles(g.txsent_delay_us));
+            else g.r[R_INTERRUPTA] |= I_TXSENT;
             log_frame(t, "PD <-", f, " (I_TXSENT)");
         } else {
             log_frame(t, "PD <-", f, "");
@@ -784,6 +790,7 @@ static mm_bool reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
     mm_u8 old = g.r[reg];
     if (reg == R_FIFOS) {
         if (tx_cc() == 0) return MM_FALSE; /* no BMC driver routed: writes to FIFOS are refused */
+        if (t < g.flip_until) return MM_FALSE; /* just turned source: the modulator is not ready */
         if (mm_typec_pd_chip_busy(t) && !g.ev_ack_end.armed) {
             /* written while a frame goes out: that one and the next are garbage */
             mm_typec_pd_chip_corrupt();
@@ -857,6 +864,11 @@ static mm_bool reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
         break;
     case R_SWITCHES0:
         g.sw0_written = MM_TRUE;
+        if ((old & 0x03u) && !(old & 0xc0u) && (b & 0xc0u) && g.flip_nack_us) {
+            g.flip_until = t + mm_rp2350_us_to_cycles(g.flip_nack_us);
+            logf_head(t, "CC");
+            fprintf(g.log, " sink-to-source flip: FIFOS refused for %lu us\n", (unsigned long)g.flip_nack_us);
+        }
         break;
     default:
         break;
@@ -985,6 +997,9 @@ static void load_env(void)
     g.q_coll_keep = 1;
     g.q_hr_hang = 1;
     g.t_gcrc_us = 1000u;
+    g.flip_nack_us = 20000u;
+    if ((p = getenv("M33MU_FUSB302_FLIP_NACK_US")) != 0 && p[0] != '\0') g.flip_nack_us = (mm_u32)strtoul(p, 0, 0);
+    if ((p = getenv("M33MU_FUSB302_TXSENT_DELAY_US")) != 0 && p[0] != '\0') g.txsent_delay_us = (mm_u32)strtoul(p, 0, 0);
     if ((p = getenv("M33MU_FUSB302_GCRC_FILTER")) != 0 && p[0] != '\0') g.q_gcrc_filter = (int)strtol(p, 0, 0);
     if ((p = getenv("M33MU_FUSB302_EXT_ACK")) != 0 && p[0] != '\0') g.q_ext_ack = (int)strtol(p, 0, 0);
     if ((p = getenv("M33MU_FUSB302_COLL_KEEP")) != 0 && p[0] != '\0') g.q_coll_keep = (int)strtol(p, 0, 0);

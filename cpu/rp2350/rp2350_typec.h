@@ -62,5 +62,9 @@ int mm_typec_pd_partner_cc(void);
 /* The partner's side: queue a frame; drop the queued ones. */
 void mm_typec_pd_partner_send(mm_u64 t, const struct mm_pd_frame *f);
 void mm_typec_pd_partner_flush(void);
+/* The PD partner during a PR_Swap: no detach while on; it turns into a
+ * source (Rp, VBUS its own) or a sink (Rd) without detaching. */
+void mm_typec_hold(mm_u64 t, mm_bool on);
+void mm_typec_partner_become(mm_u64 t, int role);
 
 #endif /* M33MU_CPU_RP2350_TYPEC_H */

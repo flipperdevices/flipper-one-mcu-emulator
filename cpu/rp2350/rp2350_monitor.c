@@ -24,7 +24,7 @@ static const char *const k_bus_names[MM_RP2350_I2C_BUSES] = {"i2c0", "i2c1", "pi
 
 static int cmd_dev(const char *args, char *out, size_t out_len)
 {
-    char bus_name[16], name[32], value[32], verb[8];
+    char bus_name[16], name[32], value[96], verb[8];
     unsigned addr;
     mm_u32 bus;
     if (strcmp(args, "list") == 0) {
@@ -41,7 +41,7 @@ static int cmd_dev(const char *args, char *out, size_t out_len)
         }
         return 1;
     }
-    if (sscanf(args, "%15s %x %7s %31s %31s", bus_name, &addr, verb, name, value) != 5 ||
+    if (sscanf(args, "%15s %x %7s %31s %95s", bus_name, &addr, verb, name, value) != 5 ||
         strcmp(verb, "set") != 0) {
         snprintf(out, out_len, "dev list | dev <i2c0|i2c1|pio> <addr> set <name> <value>");
         return -1;

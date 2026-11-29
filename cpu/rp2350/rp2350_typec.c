@@ -66,6 +66,7 @@ static struct {
     mm_u32 n;
     int pd_role; /* what the PD partner was told last */
     mm_bool src_powered; /* a source partner turned VBUS on since it attached */
+    mm_bool hold;        /* a PD swap is under way: no detach */
     /* the CC wire for PD frames */
     mm_typec_pd_fn chip_fn;
     void *chip_ctx;
@@ -202,6 +203,7 @@ static void evaluate(mm_u64 t)
     mm_bool sees_rp = is_rp(ours);
     enum mm_typec_term before = partner_cc();
 
+    if (g.hold) return;
     switch (g.kind) {
     case P_SRC:
         if (g.st == S_IDLE && sees_rd) {
@@ -428,8 +430,34 @@ void mm_typec_set_log(FILE *log)
     mm_pd_partner_set_log(log);
 }
 
+void mm_typec_hold(mm_u64 t, mm_bool on)
+{
+    if (g.hold == on) return;
+    g.hold = on;
+    logf_t(t, "%s%s", on ? "PD swap under way: no detach until it is over" : "PD swap over", "");
+    if (!on) evaluate(t);
+}
+
+void mm_typec_partner_become(mm_u64 t, int role)
+{
+    init_once();
+    if (role == MM_PD_ROLE_SRC) {
+        g.kind = P_SRC;
+        g.st = S_ATTACHED_SRC;
+        g.src_powered = MM_TRUE; /* VBUS is the PD partner's now */
+    } else {
+        g.kind = P_SNK;
+        g.st = S_ATTACHED_SNK;
+        g.src_powered = MM_FALSE;
+    }
+    g.pd_role = role;
+    logf_t(t, "presents %s (PR_Swap)%s", k_term[partner_cc()], "");
+    notify(t);
+}
+
 static void plug(mm_u64 t, enum kind kind)
 {
+    g.hold = MM_FALSE;
     mm_typec_pd_partner_flush();
     mm_rp2350_ev_cancel(&g.ev_debounce);
     mm_rp2350_ev_cancel(&g.ev_toggle);

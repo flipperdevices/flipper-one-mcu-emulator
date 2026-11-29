@@ -51,6 +51,7 @@ class TypeCTest(unittest.TestCase):
         self.set("pd", 1)
         self.set("pdos", "5000:3000,9000:3000")
         self.set("req", 1)
+        self.set("fault", "clear")
         self.emu.run(0.5)
         self.mark = len(self.rtt())
 
@@ -154,6 +155,61 @@ class TypeCTest(unittest.TestCase):
         self.set("partner", "none")
         self.emu.run(0.5)
         self.assertIn("Attached.SRC -> Unattached (src detach: comp above mdac)", self.since())
+
+    # ---- swaps ----
+
+    def test_pr_swap_asked_by_a_source(self):
+        self.plug("src", seconds=1.5)
+        self.set("send", "PR_Swap")
+        self.emu.run(1.0)
+        log = self.since()
+        self.assertIn("PrSwapSnkWaitSourceOff -> PrSwapSnkSourceOn", log)
+        self.assertIn("contract: 5000 mV 3000 mA, we are source/UFP", log)
+
+    def test_pr_swap_asked_by_a_sink(self):
+        self.plug("snk")
+        self.set("send", "PR_Swap")
+        self.emu.run(1.0)
+        self.assertRegex(self.since(), r"contract: 9000 mV 3000 mA, we are sink/DFP")
+
+    def test_dr_swap_asked_by_the_partner(self):
+        self.plug("src", seconds=1.5)
+        mark = len(self.fusb_log())
+        self.set("send", "DR_Swap")
+        self.emu.run(0.2)
+        self.assertIn("DR_Swap done: now UFP", self.fusb_log()[mark:])
+
+    # ---- a partner that gets things wrong ----
+
+    def test_a_lost_goodcrc_is_retried(self):
+        log = self.plug("src", seconds=1.5, fault="rx:Request:no_goodcrc:1")
+        self.assertIn("SOP Request id=0 ndo=1 (retry)", self.fusb_log())
+        self.assertIn("contract: 9000 mV 3000 mA", log)
+
+    def test_a_bad_crc_gets_no_goodcrc(self):
+        mark = len(self.fusb_log())
+        log = self.plug("src", seconds=1.5, fault="tx:Source_Capabilities:bad_crc:1")
+        self.assertIn("Source_Capabilities id=0 ndo=2 (bad CRC)", self.fusb_log()[mark:])
+        self.assertIn("contract: 9000 mV 3000 mA", log)
+
+    def test_no_ps_rdy_means_hard_reset(self):
+        log = self.plug("src", seconds=3.0, fault="tx:PS_RDY:skip:1")
+        self.assertRegex(log, re.compile(r"SnkWaitForPsRdy -> PendingHardResetSent.*contract: 9000 mV", re.S))
+
+    def test_no_accept_means_hard_reset(self):
+        log = self.plug("src", seconds=2.5, fault="rx:Request:ignore:1")
+        self.assertRegex(log, re.compile(r"SnkWaitForAccept -> PendingHardResetSent.*contract: 9000 mV", re.S))
+
+    @unittest.expectedFailure
+    def test_a_late_accept_means_hard_reset(self):
+        # Accept 40 ms after the Request: past tSenderResponse (27..33 ms, PD
+        # R3.2), but the firmware waits UCSI_PPM_PE_SENDER_RESPONSE_MS, 500 ms
+        log = self.plug("src", seconds=2.5, fault="rx:Request:delay=40:1")
+        self.assertRegex(log, re.compile(r"SnkWaitForAccept -> PendingHardResetSent.*contract: 9000 mV", re.S))
+
+    def test_a_hard_reset_in_the_middle(self):
+        log = self.plug("src", seconds=2.5, fault="rx:Request:hard_reset:1")
+        self.assertRegex(log, re.compile(r"hard reset: re-arming phy.*contract: 9000 mV", re.S))
 
     @unittest.expectedFailure
     def test_get_source_cap_extended_is_acknowledged(self):

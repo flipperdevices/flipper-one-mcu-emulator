@@ -12,11 +12,14 @@ Status (`cpu/rp2350/rp2350_fusb302.c`, `rp2350_typec.c`, `rp2350_vbus.c`,
   audio adapter), the VBUS net shared with the charger;
 - stage 2: the FIFOs and PD on the chip (frames timed on the CC wire, AUTO_CRC,
   retries, collisions, Hard Reset both ways) and a PD partner on SOP that
-  reaches a contract as a source or a sink and sends what a test asks for.
+  reaches a contract as a source or a sink and sends what a test asks for;
+- stage 3: PR_Swap and DR_Swap with the partner either way, faults the partner
+  makes on a test's request (`fault rx:Request:reject:1`, see
+  `rp2350_pd_partner.c`), items 5 and 15 as parameters.
 
-Covered: items 1 to 4, 6 to 12, 14, 16 to 22, 24, 26. Not yet: 5 (interrupt
-order), 13 (emerges only as collisions), 15 (PR_Swap), 23 (comparator settle
-time), BC_LVL moving during PD traffic (25); cable plugs on SOP'/SOP''.
+Covered: items 1 to 12, 14 to 22, 24, 26. Not yet: 13 (emerges only as
+collisions), 23 (comparator settle time), BC_LVL moving during PD traffic
+(25); cable plugs on SOP'/SOP'' (with DisplayPort, stage 4).
 
 Parameters for what is not known (`M33MU_FUSB302_*`):
 
@@ -26,6 +29,8 @@ Parameters for what is not known (`M33MU_FUSB302_*`):
 | `_EXT_ACK` | 1 | AUTO_CRC answers extended messages (item 3) |
 | `_COLL_KEEP` | 1 | after I_COLLISION the frame stays in the TX FIFO (item 12) |
 | `_HR_HANG` | 1 | a Hard Reset, sent or received, hangs the receiver until SW_RESET (item 14) |
+| `_FLIP_NACK_US` | 20000 | FIFOS is refused this long after SWITCHES0 turns from Rd to Rp (item 15; the firmware waits 50 ms) |
+| `_TXSENT_DELAY_US` | 0 | I_TXSENT comes this much after the GoodCRC, so a GCRCSENT can come first (item 5) |
 
 Also assumed, not checked on the chip: a frame AUTO_CRC does not answer
 raises I_CRC_CHK but no I_GCRCSENT; a GoodCRC written to the TX FIFO by the
