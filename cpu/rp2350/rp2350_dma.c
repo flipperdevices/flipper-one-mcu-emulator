@@ -302,7 +302,8 @@ static void dma_reg_write(mm_u32 off, mm_u32 v)
     case 0x464: /* CHAN_ABORT */
         for (i = 0; i < DMA_NCH; ++i) {
             if (v & (1u << i)) {
-                g_dma.ch[i].count = 0u;
+                /* TRANS_COUNT keeps what was left: a driver counts what
+                 * arrived from it (an idle channel has 0 left) */
                 g_dma.ch[i].ctrl &= ~CTRL_BUSY;
                 mm_rp2350_dma_waiting &= ~(1u << i);
             }

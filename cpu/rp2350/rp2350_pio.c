@@ -1542,9 +1542,9 @@ mm_bool mm_rp2350_pio_dreq_ready(mm_u32 addr, mm_bool is_write)
         smi = (off - PIO_RXF0) / 4u;
     }
     s = &b->sm[smi];
-    if ((pio_active_mask() & (1u << b->index)) == 0u || (b->sm_enable & (1u << smi)) == 0u) {
-        return MM_TRUE; /* nothing drains or fills the FIFO: not paced */
-    }
+    /* the DREQ follows the FIFO alone, also while its state machine is
+     * disabled (a DMA started before the SM is enabled waits for data) */
+    if (pio_in_reset(b)) return MM_TRUE;
     if (is_write) return ((mm_u32)s->tx.count < sm_tx_depth(s)) ? MM_TRUE : MM_FALSE;
     return (s->rx.count != 0u) ? MM_TRUE : MM_FALSE;
 }
