@@ -10,13 +10,7 @@ are off unless their environment variable is set.
 
 ## Build
 
-Build as usual (see [Getting started](getting-started.md)). Nothing extra is
-needed:
-
-```sh
-cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
-ninja -C build m33mu
-```
+See [Set up](flipper-one-testing.md#set-up) in the testing guide.
 
 ## Running the firmware
 
@@ -202,5 +196,7 @@ machine never moves stays BUSY; the exit report lists it.
   they are not models of the silicon.
 - GPIO interrupts: `INOVER`/`IRQOVER`, the non-secure line, core 1 and
   dormant wake.
-- The display panel beyond its TE pin.
-- USB is not covered here; use the UART CLI.
+- The display panel beyond its TE pin and the capture of the frames sent to
+  it: its register commands are not decoded.
+- The board parts left out are listed in
+  [the testing guide](flipper-one-testing.md#the-board).

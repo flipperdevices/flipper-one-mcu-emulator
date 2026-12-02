@@ -1,15 +1,15 @@
 # Flipper One MCU: test tools
 
-Two sets of tools for the Flipper One MCU firmware in m33mu (see
-[docs/rp2350-flipper-one.md](../../docs/rp2350-flipper-one.md)): `f1emu`, to
+Two sets of tools for the Flipper One MCU firmware in m33mu: `f1emu`, to
 drive an image through its CLI, screen and buttons, and the I2C1 scripts
-further down.
+further down. [docs/flipper-one-testing.md](../../docs/flipper-one-testing.md)
+is the guide to testing the firmware with them.
 
 ## f1emu
 
 `f1emu/` is a Python package (standard library only) and `f1emu.py` its
 command line. It starts m33mu with `--gdb --no-realtime` and the board models
-(display TE, Control and Main Expander, INA219), attaches
+of `BOARD_MODELS` in `f1emu/emulator.py`, attaches
 UART1, the firmware's CLI, through the GDB monitor commands
 ([docs/gdb-monitor.md](../../docs/gdb-monitor.md)), and moves virtual time
 forward only while it waits for output. Every timeout is virtual time. On
@@ -18,17 +18,21 @@ macOS m33mu runs in a container from the Linux build in `build-linux/`
 (`M33MU` overrides).
 
 The RPC and console codecs in `f1emu/codec.py` are a copy of what the firmware
-speaks (`assets/proto/rpc.proto` in flipperone-mcu-firmware), so nothing here
+speaks (`assets/proto/rpc.proto` and `frame.proto` in flipperone-mcu-firmware), so nothing here
 depends on that repository. Update the copy when the protocol changes.
 
 ```sh
 scripts/flipper-one/f1emu.py --build <fw build> --cli device_info --press down --shot screen.png
 ```
 
-Steps run in the order given, in one emulator: `--cli LINE`, `--press BTN...`,
-`--shot PNG`, `--run SECONDS`, `--power-cycle`. `-e M33MU_X=Y` sets emulator
-variables, `--no-models` drops the board models, `--keep` keeps the work dir
-with `rtt.log` (firmware log) and `m33mu.log`.
+Steps run in the order given, in one emulator: `--cli LINE`, `--press BTN...`
+(ok back up down left right key1 key2 key4 key5 power sw ptt),
+`--shot PNG` (enlarged `--scale` times), `--run SECONDS`, `--power-cycle`.
+`-e M33MU_X=Y` sets emulator variables, `--no-models` drops the board models,
+`--otp FILE` starts from an OTP image instead of a blank one, `--docker`
+forces the container (the default on macOS), `--keep` keeps the work dir with
+`rtt.log` (firmware log) and `m33mu.log`. The exit status is 1, with a
+one-line reason, on failure.
 
 From Python:
 
@@ -61,9 +65,14 @@ print(opm.connector_status(1))                # GET_CONNECTOR_STATUS, decoded
 opm.set_pdr(1, to_source=True)                # PR_Swap started by the firmware
 ```
 
+`Device(emu, port=USB)` talks to the firmware's USB console instead of
+UART1, through the USB host model (`env={"M33MU_USBHOST": "1"}`,
+`emu.usb("attach 1")` first). Each other model has its call on `Emulator`:
+`host`, `usb`, `jack`, `adc`, `leds`, `power_led`, `backlight`.
+
 Tests: `python3 -m unittest discover -s scripts/flipper-one/tests -v`; with
-`F1EMU_BUILD=<fw build>` they also boot the image and check the CLI, the board
-models, a screenshot before and after a button, and a power cycle (about 40 s).
+`F1EMU_BUILD=<fw build>` they boot the image and check the firmware against
+every model ([the guide](../../docs/flipper-one-testing.md#run-the-tests)).
 
 With the panel model on, `screenshot()` reads the last frame the firmware
 sent to the panel (`M33MU_JD9853_FRAME`): no firmware time, no transfer.
@@ -87,7 +96,7 @@ than the chip):
 With idle sleep off, the column is the speed of executing code: busy firmware
 runs about 8 times slower than the chip at 150 MHz. With it on, as `Emulator`
 runs by default, the core only executes what the chip would spend cycles on,
-and a test runs at about real time or above. The test suite takes about 3 s.
+and a test runs at about real time or above.
 
 # I2C1 test scripts
 
