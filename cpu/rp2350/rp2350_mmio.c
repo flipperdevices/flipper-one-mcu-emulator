@@ -3136,6 +3136,14 @@ void mm_rp2350_mmio_reset(void)
     }
     memset(&io_qspi, 0, sizeof(io_qspi));
     memset(&pads_bank0, 0, sizeof(pads_bank0));
+    {
+        /* GPIOn reset isolated with the pull-down on, SWCLK and SWD with
+         * the pull-up (RP2350 datasheet PADS_BANK0 register list) */
+        mm_u32 n;
+        for (n = 0; n < RP2350_GPIO_COUNT; ++n) pads_bank0.regs[(4u + 4u * n) / 4u] = 0x116u;
+        pads_bank0.regs[(4u + 4u * RP2350_GPIO_COUNT) / 4u] = 0x5au;
+        pads_bank0.regs[(8u + 4u * RP2350_GPIO_COUNT) / 4u] = 0x5au;
+    }
     memset(&pads_qspi, 0, sizeof(pads_qspi));
     /* the external drive stays (rp2350_pads.c): what drives a pin from outside the
      * MCU (a plugged jack, a device's line) does not change with its reset */
