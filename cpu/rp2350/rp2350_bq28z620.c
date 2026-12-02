@@ -245,3 +245,11 @@ void mm_rp2350_bq28z620_stats(void)
     fprintf(stderr, "[BQ28Z620] reads=%llu soc=%lu%%\n", (unsigned long long)g.n_rd, (unsigned long)g.soc);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+void mm_rp2350_bq28z620_power_cycle(void)
+{
+    if (g.enabled <= 0) return;
+    g.ptr = 0u;
+    g.addressed = 0u;
+    g.nbytes = 0u;
+}

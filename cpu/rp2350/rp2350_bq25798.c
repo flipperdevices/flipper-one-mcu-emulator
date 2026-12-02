@@ -400,3 +400,12 @@ void mm_rp2350_bq25798_stats(void)
             (unsigned long long)g.n_rst);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+void mm_rp2350_bq25798_power_cycle(void)
+{
+    if (g.enabled <= 0) return;
+    power_on();
+    logf_head(mm_rp2350_now_cycles(), "POWER");
+    fprintf(g.log, " cycled: registers back to their power-on values\n");
+    fflush(g.log);
+}

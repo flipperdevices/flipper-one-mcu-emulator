@@ -1081,3 +1081,19 @@ void mm_rp2350_fusb302_stats(void)
             (unsigned long long)g.n_togdone, (unsigned long long)g.n_tx, (unsigned long long)g.n_rx);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+void mm_rp2350_fusb302_power_cycle(void)
+{
+    mm_u64 t = mm_rp2350_now_cycles();
+    if (g.enabled <= 0) return;
+    por();
+    mm_rp2350_ev_cancel(&g.ev_ack_end);
+    mm_rp2350_ev_cancel(&g.ev_tx_sent);
+    mm_rp2350_ev_cancel(&g.ev_settle);
+    mm_rp2350_ev_cancel(&g.ev_traffic);
+    logf_head(t, "POWER");
+    fprintf(g.log, " cycled: registers back to their reset values\n");
+    update(t);
+    mm_typec_power_cycle(t); /* what is plugged in starts afresh */
+    fflush(g.log);
+}

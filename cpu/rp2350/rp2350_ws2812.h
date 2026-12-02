@@ -14,5 +14,7 @@ void mm_rp2350_ws2812_attach(void);
 void mm_rp2350_ws2812_stats(void);
 /* The `ws2812` monitor command: one line per chain; MM_FALSE when off. */
 mm_bool mm_rp2350_ws2812_state(char *out, size_t out_len);
+/* `ws2812` from the monitor (rp2350_models.h) */
+int mm_rp2350_ws2812_monitor(const char *args, char *out, size_t out_len);
 
 #endif /* M33MU_CPU_RP2350_WS2812_H */

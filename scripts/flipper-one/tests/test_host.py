@@ -28,7 +28,7 @@ class HostTest(unittest.TestCase):
     def setUp(self):
         self.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
                             os.path.join(BUILD, "partition_table.uf2"),
-                            env={"M33MU_HOST": "1", "M33MU_HOST_LOG": "host.log",
+                            env={"M33MU_HOST": "1", "M33MU_HOST_LOG": "host.log", "M33MU_PCAL6416_MAIN_LOG": "main.log",
                                  "M33MU_I2C1_MASTER": "live"}).start()
         self.dev = Device(self.emu)
         self.dev.boot()
@@ -133,6 +133,15 @@ class HostTest(unittest.TestCase):
         self.emu.run(8.0)
         self.assertEqual(self.host_states(), [STARTING, RUNNING, HANDOVER, RUNNING])
         self.assertEqual(self.emu.host()["cpustate"], "online")
+
+    def test_a_power_cycle_cuts_the_host(self):
+        # the board loses power: the Main Expander forgets SYS_S5_EN, the host
+        # goes down with it and stays down until the firmware starts it again
+        self.up()
+        self.emu.power_cycle()
+        self.dev.boot()
+        self.assertEqual(self.emu.host()["phase"], "off")
+        self.assertIn("POWER cycled", self.emu.log("main.log"))
 
     @unittest.expectedFailure
     def test_host_survives_an_mcu_reset(self):

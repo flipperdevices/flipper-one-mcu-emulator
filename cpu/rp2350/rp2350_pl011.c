@@ -41,21 +41,8 @@
 #include "rp2350/rp2350_usb.h"
 #include "rp2350/rp2350_extra.h"
 #include "rp2350/rp2350_pio.h"
-#include "rp2350/rp2350_ina219.h"
-#include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_i2c_dev.h"
-#include "rp2350/rp2350_bq25798.h"
-#include "rp2350/rp2350_bq28z620.h"
-#include "rp2350/rp2350_ina4230.h"
-#include "rp2350/rp2350_drv2605l.h"
-#include "rp2350/rp2350_fusb302.h"
-#include "rp2350/rp2350_upports.h"
-#include "rp2350/rp2350_iqs7211e.h"
-#include "rp2350/rp2350_ws2812.h"
-#include "rp2350/rp2350_pwm.h"
-#include "rp2350/rp2350_jack.h"
-#include "rp2350/rp2350_host.h"
-#include "rp2350/rp2350_usbhost.h"
+#include "rp2350/rp2350_models.h"
 #include "rp2350/rp2350_dma.h"
 #include "m33mu/mmio.h"
 #include "m33mu/target_hal.h"
@@ -573,21 +560,8 @@ void mm_rp2350_exit_report(void)
     mm_rp2350_extra_flush();
     mm_rp2350_pl011_stats();
     mm_rp2350_extra_stats();
-    mm_rp2350_ina219_stats();
     mm_rp2350_i2c_dev_stats();
-    mm_rp2350_bq25798_stats();
-    mm_rp2350_bq28z620_stats();
-    mm_rp2350_ina4230_stats();
-    mm_rp2350_drv2605l_stats();
-    mm_rp2350_fusb302_stats();
-    mm_rp2350_upports_stats();
-    mm_rp2350_iqs7211e_stats();
-    mm_rp2350_ws2812_stats();
-    mm_rp2350_pwm_stats();
-    mm_rp2350_jack_stats();
-    mm_rp2350_host_stats();
-    mm_rp2350_usbhost_stats();
-    mm_rp2350_pcal6416_stats();
+    mm_rp2350_models_stats();
     mm_rp2350_dma_stats();
     if (getenv("M33MU_PIO_DUMP")) mm_rp2350_pio_dump();
     fflush(stdout);

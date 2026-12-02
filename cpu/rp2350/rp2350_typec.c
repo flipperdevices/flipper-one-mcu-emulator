@@ -512,6 +512,13 @@ static void plug(mm_u64 t, enum kind kind)
     evaluate(t);
 }
 
+/* The board lost power: whatever is plugged in sees it go and come back,
+ * as if plugged in again. */
+void mm_typec_power_cycle(mm_u64 t)
+{
+    plug(t, g.kind);
+}
+
 mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_len)
 {
     mm_u64 t = mm_rp2350_now_cycles();

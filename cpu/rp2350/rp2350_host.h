@@ -17,5 +17,7 @@ void mm_rp2350_host_stats(void);
 mm_bool mm_rp2350_host_set(const char *name, const char *value, char *err, size_t err_len);
 /* `host` from the monitor: the state; MM_FALSE when off. */
 mm_bool mm_rp2350_host_state(char *out, size_t out_len);
+/* `host [<input> [<value>]]` from the monitor (rp2350_models.h) */
+int mm_rp2350_host_monitor(const char *args, char *out, size_t out_len);
 
 #endif /* M33MU_CPU_RP2350_HOST_H */

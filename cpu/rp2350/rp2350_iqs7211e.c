@@ -468,3 +468,15 @@ void mm_rp2350_iqs7211e_stats(void)
             (unsigned long long)g.n_timeouts, (unsigned long long)g.n_resets);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+void mm_rp2350_iqs7211e_power_cycle(void)
+{
+    mm_u64 t = mm_rp2350_now_cycles();
+    if (g.enabled <= 0) return;
+    g.open = MM_FALSE;
+    g.reset_pending = MM_FALSE;
+    rdy(MM_FALSE);
+    mm_rp2350_ev_cancel(&g.ev_timeout);
+    mm_rp2350_ev_cancel(&g.ev_ati);
+    do_reset(t, "power cycle");
+}

@@ -1313,6 +1313,18 @@ void mm_gdb_set_monitor_hook(mm_gdb_monitor_hook_fn fn)
     g_monitor_hook = fn;
 }
 
+static mm_gdb_power_cycle_hook_fn g_power_cycle_hook = 0;
+
+void mm_gdb_set_power_cycle_hook(mm_gdb_power_cycle_hook_fn fn)
+{
+    g_power_cycle_hook = fn;
+}
+
+void mm_gdb_run_power_cycle_hook(void)
+{
+    if (g_power_cycle_hook != 0) g_power_cycle_hook();
+}
+
 static mm_bool gdb_monitor_harness(struct mm_gdb_stub *stub, struct mm_memmap *map, const char *cmd)
 {
     char line[128];

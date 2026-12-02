@@ -18,20 +18,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_i2c_dev.h"
-#include "rp2350/rp2350_ina219.h"
-#include "rp2350/rp2350_pcal6416.h"
-#include "rp2350/rp2350_bq25798.h"
-#include "rp2350/rp2350_bq28z620.h"
-#include "rp2350/rp2350_ina4230.h"
-#include "rp2350/rp2350_drv2605l.h"
-#include "rp2350/rp2350_fusb302.h"
-#include "rp2350/rp2350_upports.h"
-#include "rp2350/rp2350_iqs7211e.h"
-#include "rp2350/rp2350_ws2812.h"
-#include "rp2350/rp2350_pwm.h"
-#include "rp2350/rp2350_jack.h"
-#include "rp2350/rp2350_host.h"
-#include "rp2350/rp2350_usbhost.h"
+#include "rp2350/rp2350_models.h"
 #include "rp2350/rp2350_timers.h"
 
 #define DEVS_PER_BUS 16u
@@ -85,23 +72,7 @@ mm_bool mm_rp2350_i2c_has_devices(mm_u32 bus)
 
 void mm_rp2350_i2c_devices_init(void)
 {
-    static mm_bool done = MM_FALSE;
-    if (done) return;
-    done = MM_TRUE;
-    mm_rp2350_pcal6416_attach();
-    mm_rp2350_ina219_attach();
-    mm_rp2350_bq25798_attach();
-    mm_rp2350_bq28z620_attach();
-    mm_rp2350_ina4230_attach();
-    mm_rp2350_drv2605l_attach();
-    mm_rp2350_fusb302_attach();
-    mm_rp2350_upports_attach();
-    mm_rp2350_iqs7211e_attach();
-    mm_rp2350_ws2812_attach(); /* not on a bus: its power is on the Control Expander */
-    mm_rp2350_pwm_attach();    /* not on a bus either: the Power LED and the backlight */
-    mm_rp2350_jack_attach();   /* the 3.5 mm jack: a GPIO and an ADC channel */
-    mm_rp2350_host_attach();   /* the host CPU: after the expander and the jack */
-    mm_rp2350_usbhost_attach_expander(); /* USB2.0_SEL */
+    mm_rp2350_models_attach(); /* every board model, rp2350_models.c */
 }
 
 static struct i2c_dev *cur_dev(mm_u32 bus)

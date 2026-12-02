@@ -325,3 +325,10 @@ void mm_rp2350_ina4230_stats(void)
                 (unsigned long long)g.dev[i].n_rd, (unsigned long long)g.dev[i].n_wr);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+void mm_rp2350_ina4230_power_cycle(void)
+{
+    mm_u32 i;
+    if (g.enabled <= 0) return;
+    for (i = 0; i < g.count; i++) por(&g.dev[i]);
+}

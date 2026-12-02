@@ -106,5 +106,9 @@ mm_bool mm_gdb_stub_take_deadline(struct mm_gdb_stub *stub);
  * (out: the reason, without "error: "). */
 typedef int (*mm_gdb_monitor_hook_fn)(const char *cmd, char *out, size_t out_len);
 void mm_gdb_set_monitor_hook(mm_gdb_monitor_hook_fn fn);
+/* the target's board models at `monitor power-cycle` (0: none) */
+typedef void (*mm_gdb_power_cycle_hook_fn)(void);
+void mm_gdb_set_power_cycle_hook(mm_gdb_power_cycle_hook_fn fn);
+void mm_gdb_run_power_cycle_hook(void);
 
 #endif /* M33MU_GDBSTUB_H */

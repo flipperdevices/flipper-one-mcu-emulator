@@ -537,3 +537,9 @@ void mm_rp2350_ina219_stats(void)
             (unsigned long long)g.n_xprobe, (unsigned long long)g.n_xwr, (unsigned long long)g.n_xrd);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+void mm_rp2350_ina219_power_cycle(void)
+{
+    if (g.enabled <= 0) return;
+    power_on();
+}

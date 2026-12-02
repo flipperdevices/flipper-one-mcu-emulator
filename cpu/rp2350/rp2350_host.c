@@ -782,3 +782,24 @@ void mm_rp2350_host_stats(void)
             (unsigned long long)g.n_nacks, (unsigned long long)g.n_resets);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+int mm_rp2350_host_monitor(const char *args, char *out, size_t out_len)
+{
+    char name[16], value[32];
+    int n;
+    while (*args == ' ') args++;
+    if (*args == '\0') {
+        if (mm_rp2350_host_state(out, out_len)) return 1;
+        snprintf(out, out_len, "host: the model is off (M33MU_HOST=1)");
+        return -1;
+    }
+    value[0] = '\0';
+    n = sscanf(args, "%15s %31s", name, value);
+    if (n < 1) {
+        snprintf(out, out_len, "host [<input> [<value>]]");
+        return -1;
+    }
+    if (!mm_rp2350_host_set(name, value, out, out_len)) return -1;
+    out[0] = '\0';
+    return 1;
+}

@@ -646,3 +646,19 @@ void mm_rp2350_pcal6416_stats(void)
         if (d->log != 0 && d->log != stdout) fflush(d->log);
     }
 }
+
+void mm_rp2350_pcal6416_power_cycle(void)
+{
+    mm_u64 t = mm_rp2350_now_cycles();
+    mm_u32 i;
+    for (i = 0; i < N_PCAL; ++i) {
+        struct pcal6416 *d = &g_dev[i];
+        if (d->enabled <= 0) continue;
+        d->n_reset++;
+        power_on(d);
+        logf_head(d, t, "POWER");
+        fprintf(d->log, " cycled: registers back to their power-on values\n");
+        outputs_changed(d, t);
+        fflush(d->log);
+    }
+}

@@ -209,9 +209,9 @@ emu.run(0.6)
 - A model of a part lives in `cpu/rp2350/rp2350_<part>.c`. One to start from:
   `rp2350_iqs7211e.c` for an I2C device with an interrupt pin,
   `rp2350_ws2812.c` for a device that decodes a PIO waveform,
-  `rp2350_upports.c` for one that follows Main Expander outputs. Attach it in
-  `mm_rp2350_i2c_devices_init()` (`rp2350_i2c_dev.c`) and print its counters
-  from `rp2350_pl011.c` at exit.
+  `rp2350_upports.c` for one that follows Main Expander outputs. Add its line
+  to the table in `rp2350_models.c`: attach, monitor command, counters at
+  exit, and what it does when the board loses power (`power_cycle`).
 - Add its variable to [the environment table](rp2350-flipper-one.md#environment),
   its monitor command to [gdb-monitor.md](gdb-monitor.md), its f1emu call to
   the README, and its row to [the board](#the-board) here; turn it on in

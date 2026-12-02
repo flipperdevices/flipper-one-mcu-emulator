@@ -49,7 +49,7 @@ with Emulator("flipperone-mcu-firmware.uf2", "partition_table.uf2") as emu:
                                      # LockupError if the core locked up
     emu.dev_set("pio", 0x20, "p0_2", 0)  # Main Expander pin low (charger INT)
     emu.gpio(40, 1)                  # drive GPIO40 from outside
-    emu.power_cycle()                # flash and OTP stay
+    emu.power_cycle()                # the board off and on: flash and OTP stay
 ```
 
 The host's side of UCSI over I2C1 (start the emulator with

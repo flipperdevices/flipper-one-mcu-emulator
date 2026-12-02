@@ -16,5 +16,7 @@ void mm_rp2350_jack_stats(void);
 mm_bool mm_rp2350_jack_set(const char *name, const char *value, char *err, size_t err_len);
 /* `jack` from the monitor: the state; MM_FALSE when off. */
 mm_bool mm_rp2350_jack_state(char *out, size_t out_len);
+/* `jack [<input> <value>]` from the monitor (rp2350_models.h) */
+int mm_rp2350_jack_monitor(const char *args, char *out, size_t out_len);
 
 #endif /* M33MU_CPU_RP2350_JACK_H */

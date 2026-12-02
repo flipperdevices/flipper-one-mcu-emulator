@@ -47,7 +47,7 @@ after `z0` it resumes with the instruction the breakpoint replaced.
 | Command | Effect |
 |---|---|
 | `reset` | a system reset of the core and the peripherals; the board models and the flash keep their state (an MCU reset with the rest of the board powered) |
-| `power-cycle` | off and on again: RAM is cleared, flash keeps what it holds, the core resets. The flash operation count starts again at 0. A cut that fired is spent; one still armed waits for this power-up, so arm a cut and then power-cycle into an update that starts at boot |
+| `power-cycle` | off and on again: RAM is cleared, flash keeps what it holds, the core resets. The board's models go back to their power-on state too (rp2350); what a test set from outside (a plugged charger, a finger) stays. The flash operation count starts again at 0. A cut that fired is spent; one still armed waits for this power-up, so arm a cut and then power-cycle into an update that starts at boot |
 
 ## Flash
 

@@ -200,3 +200,21 @@ void mm_rp2350_jack_stats(void)
     fprintf(stderr, "[JACK] changes=%llu plug=%s\n", (unsigned long long)g.n_changes, k_plug[g.plug]);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+int mm_rp2350_jack_monitor(const char *args, char *out, size_t out_len)
+{
+    char name[16], value[32];
+    while (*args == ' ') args++;
+    if (*args == '\0') {
+        if (mm_rp2350_jack_state(out, out_len)) return 1;
+        snprintf(out, out_len, "jack: the model is off (M33MU_JACK=1)");
+        return -1;
+    }
+    if (sscanf(args, "%15s %31s", name, value) != 2) {
+        snprintf(out, out_len, "jack [plug|key|micbias|mic_ohm <value>]");
+        return -1;
+    }
+    if (!mm_rp2350_jack_set(name, value, out, out_len)) return -1;
+    out[0] = '\0';
+    return 1;
+}

@@ -374,3 +374,15 @@ void mm_rp2350_ws2812_stats(void)
             (unsigned long long)g.n_violations);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+int mm_rp2350_ws2812_monitor(const char *args, char *out, size_t out_len)
+{
+    while (*args == ' ') args++;
+    if (*args != '\0') {
+        snprintf(out, out_len, "ws2812: no arguments");
+        return -1;
+    }
+    if (mm_rp2350_ws2812_state(out, out_len)) return 1;
+    snprintf(out, out_len, "ws2812: the model is off (M33MU_WS2812=1)");
+    return -1;
+}

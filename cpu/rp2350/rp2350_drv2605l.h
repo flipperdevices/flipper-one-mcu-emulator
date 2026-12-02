@@ -12,4 +12,7 @@
 void mm_rp2350_drv2605l_attach(void);
 void mm_rp2350_drv2605l_stats(void);
 
+/* the board loses power and gets it back (rp2350_models.h) */
+void mm_rp2350_drv2605l_power_cycle(void);
+
 #endif /* M33MU_CPU_RP2350_DRV2605L_H */

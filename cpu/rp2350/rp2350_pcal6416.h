@@ -36,4 +36,7 @@ mm_u16 mm_rp2350_pcal6416_driven_high(mm_u32 bus, mm_u8 addr7);
 /* Counters, printed in the exit report. */
 void mm_rp2350_pcal6416_stats(void);
 
+/* the board loses power and gets it back (rp2350_models.h) */
+void mm_rp2350_pcal6416_power_cycle(void);
+
 #endif /* M33MU_CPU_RP2350_PCAL6416_H */

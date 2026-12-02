@@ -345,3 +345,9 @@ void mm_rp2350_drv2605l_stats(void)
             (unsigned long long)g.n_play, (unsigned long long)g.n_cal, (unsigned long long)g.n_dropped);
     if (g.log != 0 && g.log != stdout) fflush(g.log);
 }
+
+void mm_rp2350_drv2605l_power_cycle(void)
+{
+    if (g.enabled <= 0) return;
+    por();
+}

@@ -241,8 +241,9 @@ class Emulator:
         return {"locked": state["locked"] == "1", "count": int(state["count"]), "pc": int(state["pc"], 16)}
 
     def power_cycle(self):
-        """Off and on again: RAM cleared, flash and OTP kept. UART input queued
-        and not yet read is dropped."""
+        """Off and on again: RAM cleared, flash and OTP kept; the board's
+        parts back to their power-on state (the host off), what the test set
+        from outside kept. UART input queued and not yet read is dropped."""
         self.gdb.must("power-cycle")
         name = self.env.get("M33MU_JD9853_FRAME")
         if name:  # the panel shows nothing until the firmware draws again

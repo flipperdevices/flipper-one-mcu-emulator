@@ -12,4 +12,7 @@
 void mm_rp2350_iqs7211e_attach(void);
 void mm_rp2350_iqs7211e_stats(void);
 
+/* the board loses power and gets it back (rp2350_models.h) */
+void mm_rp2350_iqs7211e_power_cycle(void);
+
 #endif /* M33MU_CPU_RP2350_IQS7211E_H */

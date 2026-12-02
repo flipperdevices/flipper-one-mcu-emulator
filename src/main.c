@@ -6023,6 +6023,7 @@ int main(int argc, char **argv)
                         (void)mm_flash_ops_take_stall_us();
                         mm_flash_ops_set_count(0u);
                         mm_flash_ops_clear_latches();
+                        mm_gdb_run_power_cycle_hook(); /* the board's parts too */
                         apply_reset_view(opt_tui ? &tui : 0, &execution.cores[0].cpu, &execution.map, execution.clock.cycle_total,
                                          opt_tui ? &tui_steps_offset : 0,
                                          opt_tui ? &tui_steps_latched : 0);

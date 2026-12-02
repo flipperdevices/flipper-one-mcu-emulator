@@ -47,6 +47,8 @@ void mm_typec_set_log(FILE *log);
  * port controller model): returns MM_FALSE with a message for an unknown
  * name or a bad value. */
 mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_len);
+/* the board lost power and got it back: the partner starts afresh */
+void mm_typec_power_cycle(mm_u64 t);
 
 /* PD frames on the CC wire (half duplex, timed: mm_pd_frame_us).
  * The port controller registers for the partner's frames: start is MM_TRUE

@@ -23,4 +23,7 @@ void mm_rp2350_ina219_attach(void);
 /* Counters, printed in the exit report. */
 void mm_rp2350_ina219_stats(void);
 
+/* the board loses power and gets it back (rp2350_models.h) */
+void mm_rp2350_ina219_power_cycle(void);
+
 #endif /* M33MU_CPU_RP2350_INA219_H */

@@ -21,5 +21,7 @@ void mm_rp2350_pwm_gpio_written(void);
 const mm_u32 *mm_rp2350_pwm_regs(void);
 /* The `pwm` monitor command; MM_FALSE when off. */
 mm_bool mm_rp2350_pwm_state(char *out, size_t out_len);
+/* `pwm` from the monitor (rp2350_models.h) */
+int mm_rp2350_pwm_monitor(const char *args, char *out, size_t out_len);
 
 #endif /* M33MU_CPU_RP2350_PWM_H */

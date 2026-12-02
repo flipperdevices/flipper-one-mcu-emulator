@@ -129,6 +129,16 @@ class TypeCTest(unittest.TestCase):
         self.assertIn("contract: 9000 mV 3000 mA, we are sink/UFP", log)
         self.assertIn("sink limit: 3000 mA (pd contract)", log)
 
+    def test_a_charger_plugged_across_a_power_cycle(self):
+        # the board loses power with a charger in: the charger sees it go and
+        # come back, and offers its capabilities to the new boot
+        self.assertIn("contract: 9000 mV", self.plug("src", seconds=1.5))
+        self.emu.power_cycle()
+        self.mark = len(self.rtt())
+        self.dev.boot()
+        self.emu.run(1.5)
+        self.assertIn("contract: 9000 mV 3000 mA, we are sink/UFP", self.since())
+
     def test_contract_as_source(self):
         mark = len(self.fusb_log())
         log = self.plug("snk")
