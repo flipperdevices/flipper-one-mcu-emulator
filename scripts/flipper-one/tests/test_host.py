@@ -127,12 +127,23 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.emu.host()["phase"], "maskrom")
         self.assertEqual(self.host_states()[-1], MASKROM)
 
-    def test_handover(self):
-        self.emu.host("handover", "1")
+    def handover(self, how):
+        self.emu.host("handover", how)
         self.start()
         self.emu.run(8.0)
+        if "Invalid CPU state from I2C" in codec.clean(self.emu.log().encode()):
+            self.skipTest("this firmware knows no pivot or kexec request (before b04896c)")
         self.assertEqual(self.host_states(), [STARTING, RUNNING, HANDOVER, RUNNING])
         self.assertEqual(self.emu.host()["cpustate"], "online")
+
+    def test_handover_by_switch_root(self):
+        self.handover("pivot")
+        self.assertIn("CPUSTATE pivot-request", self.emu.log("host.log"))
+
+    def test_handover_by_kexec(self):
+        self.handover("kexec")
+        log = self.emu.log("host.log")
+        self.assertRegex(log, r"CPUSTATE kexec-request[\s\S]*CPUSTATE shutting-down[\s\S]*PROBE")
 
     def test_a_power_cycle_cuts_the_host(self):
         # the board loses power: the Main Expander forgets SYS_S5_EN, the host

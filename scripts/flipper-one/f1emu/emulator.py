@@ -313,7 +313,7 @@ class Emulator:
 
     def host(self, name=None, value=""):
         """An input of the host CPU model (suspend, resume, reboot, poweroff,
-        crash, hang bootloader|kernel|none, handover 0|1, kernel_ms, online_ms,
+        crash, hang bootloader|kernel|none, handover none|pivot|kexec, kernel_ms, online_ms,
         state <n>, micbias <mV>), or with no arguments its state as a dict.
         Needs env M33MU_HOST=1 and M33MU_I2C1_MASTER=live."""
         if name is not None:

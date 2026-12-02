@@ -12,8 +12,10 @@
  * writes nothing.  Otherwise, kernel_ms later the driver probes: it writes
  * the interrupt masks (0x0180, 0x0182, 0x0184, all unmasked) and CPUSTATE
  * (0x0040) kernel-init; online_ms later userspace writes online.  With
- * handover set the boot loader's kernel first shuts down (shutting-down) and
- * the profile's kernel probes again.
+ * handover the boot loader's userspace hands over to the profile, online_ms /
+ * 2 after the probe: pivot writes pivot-request and online_ms later online
+ * (switch root, the same kernel); kexec writes kexec-request, then
+ * shutting-down, and the profile's kernel probes again.
  *
  * Interrupt: CPU_INTn (GPIO42, open drain, level low) is sampled every
  * millisecond while the driver is bound.  Low: like regmap-irq the host reads
@@ -33,7 +35,7 @@
  *   crash     silent from now on, until its power goes off and on
  *   hang bootloader|kernel|none   stop the next boot before the probe /
  *             before online
- *   handover 0|1, kernel_ms <ms>, online_ms <ms>
+ *   handover none|pivot|kexec, kernel_ms <ms>, online_ms <ms>
  *   state <n> write CPUSTATE n as is
  *   micbias <mV>  the codec's MICBIAS while the host is up (the jack model)
  *   frame <pattern>  one frame of the flipper-one-display driver (below)
@@ -91,11 +93,14 @@
 
 enum cpustate {
     CS_UNKNOWN, CS_BOOTLOADER, CS_KERNEL_INIT, CS_ONLINE, CS_SUSPEND_REQ, CS_SUSPEND, CS_REBOOT_REQ,
-    CS_POWEROFF_REQ, CS_SHUTTING_DOWN, CS_POWERED_OFF, CS_RESTARTING, CS_COUNT
+    CS_POWEROFF_REQ, CS_SHUTTING_DOWN, CS_POWERED_OFF, CS_RESTARTING, CS_KEXEC_REQ, CS_PIVOT_REQ, CS_COUNT
 };
 static const char *const k_cs[CS_COUNT] = {"unknown", "bootloader", "kernel-init", "online", "suspend-request",
                                            "suspend", "reboot-request", "poweroff-request", "shutting-down",
-                                           "powered-off", "restarting"};
+                                           "powered-off", "restarting", "kexec-request", "pivot-request"};
+
+/* how the boot loader hands over to the profile */
+enum handover { HO_NONE, HO_PIVOT, HO_KEXEC };
 
 enum phase { PH_OFF, PH_MASKROM, PH_BOOT, PH_KERNEL, PH_SUSPENDED, PH_GOING_DOWN, PH_DOWN, PH_CRASHED };
 static const char *const k_phase[] = {"off", "maskrom", "booting", "kernel", "suspended", "going-down", "down",
@@ -125,7 +130,7 @@ static struct {
     FILE *log;
     int int_pin;
     mm_u32 kernel_ms, online_ms;
-    mm_bool handover;
+    enum handover handover;
     mm_bool handover_done;
     enum hang hang;
     int micbias_mv;
@@ -283,13 +288,22 @@ static void probe(void)
     for (r = 0; r < 3u; ++r) write_reg(REG_INTMSK_INPUT + 2u * r, 0u, MM_TRUE);
     set_cpustate(CS_KERNEL_INIT);
     arm_poll();
-    if (g.handover && !g.handover_done) {
-        /* the boot loader's kernel hands over to the profile's */
+    if (g.handover != HO_NONE && !g.handover_done) {
+        /* the boot loader's userspace hands over to the profile: switch
+         * root in the same kernel, which then writes online; or kexec, the
+         * kernel going down and the profile's probing again */
         g.handover_done = MM_TRUE;
-        g.seq[0] = CS_SHUTTING_DOWN;
-        g.n_seq = 1;
         g.i_seq = 0;
-        g.after_seq = PH_BOOT;
+        if (g.handover == HO_PIVOT) {
+            g.seq[0] = CS_PIVOT_REQ;
+            g.n_seq = 1;
+            g.after_seq = PH_KERNEL;
+        } else {
+            g.seq[0] = CS_KEXEC_REQ;
+            g.seq[1] = CS_SHUTTING_DOWN;
+            g.n_seq = 2;
+            g.after_seq = PH_BOOT;
+        }
         mm_rp2350_ev_arm_us(&g.ev_step, (mm_u64)g.online_ms * 500u);
         return;
     }
@@ -348,6 +362,10 @@ static void on_step(void *ctx, mm_u64 at)
     case PH_DOWN:
         g.bound = MM_FALSE;
         set_phase(PH_DOWN);
+        break;
+    case PH_KERNEL:
+        /* switched root: the new userspace comes up */
+        mm_rp2350_ev_arm_us(&g.ev_online, (mm_u64)g.online_ms * 1000u);
         break;
     default:
         break;
@@ -642,7 +660,16 @@ mm_bool mm_rp2350_host_set(const char *name, const char *value, char *err, size_
     if (strcmp(name, "hang") == 0) {
         g.hang = strcmp(value, "bootloader") == 0 ? HANG_BOOTLOADER : strcmp(value, "kernel") == 0 ? HANG_KERNEL : HANG_NONE;
     } else if (strcmp(name, "handover") == 0) {
-        g.handover = atoi(value) != 0 ? MM_TRUE : MM_FALSE;
+        if (strcmp(value, "pivot") == 0) {
+            g.handover = HO_PIVOT;
+        } else if (strcmp(value, "kexec") == 0) {
+            g.handover = HO_KEXEC;
+        } else if (strcmp(value, "none") == 0) {
+            g.handover = HO_NONE;
+        } else {
+            snprintf(err, err_len, "host: handover none|pivot|kexec");
+            return MM_FALSE;
+        }
     } else if (strcmp(name, "kernel_ms") == 0) {
         g.kernel_ms = (mm_u32)strtoul(value, 0, 0);
     } else if (strcmp(name, "online_ms") == 0) {
