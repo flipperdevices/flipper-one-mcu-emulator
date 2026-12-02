@@ -99,5 +99,34 @@ class StatusLedsTest(unittest.TestCase):
         self.assertEqual(c1[0] & 0xffff, 0)
 
 
+@unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
+class ExpanderResetTest(unittest.TestCase):
+    """KEY_LED_EXPANDER_RSTn (GPIO43) is open drain with a pull-up on the
+    board: anything pulling it low resets the Control Expander, whose outputs,
+    the chains' load switches, go back to inputs.  Its own emulator: the
+    firmware does not know its expander lost the settings."""
+
+    def setUp(self):
+        self.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
+                            os.path.join(BUILD, "partition_table.uf2"),
+                            env={"M33MU_WS2812_LOG": "ws2812.log"}).start()
+        self.dev = Device(self.emu)
+        self.dev.boot()
+
+    def tearDown(self):
+        self.emu.close()
+
+    def test_reset_line_pulled_low_cuts_the_power(self):
+        self.assertEqual(self.dev.cli(f"led {NET} {RED}"), "")
+        self.emu.read_until_quiet(0.3, quiet=0.1)
+        self.assertTrue(self.emu.leds()[0][0])
+        self.emu.gpio(43, 0)
+        self.emu.read_until_quiet(0.1, quiet=0.05)
+        self.emu.gpio(43, None)
+        self.emu.read_until_quiet(0.1, quiet=0.05)
+        self.assertFalse(self.emu.leds()[0][0])
+        self.assertIn("chain1 off", self.emu.log("ws2812.log"))
+
+
 if __name__ == "__main__":
     unittest.main()

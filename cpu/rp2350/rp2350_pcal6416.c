@@ -75,6 +75,7 @@
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
+#include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_timers.h"
 
 struct pcal6416 {
@@ -366,18 +367,14 @@ static void load_env(struct pcal6416 *d)
            d->name, k_bus_name[d->bus], (unsigned)d->addr, d->int_pin, d->reset_pin, (unsigned)d->ext);
 }
 
-/* RESET is driven by an MCU pad: low when the pad's output enable is on and
- * its output level is 0, IO_BANK0 OEOVER/OUTOVER applied (the firmware makes
- * an open-drain output out of OEOVER = invert and OUTOVER = low). */
-static void sample_reset(struct pcal6416 *d, mm_u64 t)
+/* RESET follows its line: low resets the registers, held low keeps the part
+ * off the bus.  The firmware drives it as an open-drain output (OEOVER =
+ * invert, OUTOVER = low) against the board's pull-up. */
+static void reset_changed(void *ctx, mm_u64 t, mm_u64 changed, mm_u64 level)
 {
-    mm_u64 out, oe, bit;
-    mm_u8 low;
-
-    if (d->reset_pin < 0) return;
-    bit = 1ull << d->reset_pin;
-    mm_rp2350_sio_drive(&oe, &out);
-    low = ((oe & bit) != 0u && (out & bit) == 0u) ? 1u : 0u;
+    struct pcal6416 *d = (struct pcal6416 *)ctx;
+    mm_u8 low = (level & (1ull << d->reset_pin)) == 0u ? 1u : 0u;
+    (void)changed;
     if (low == d->in_reset) return;
     d->in_reset = low;
     logf_head(d, t, "RESET");
@@ -466,7 +463,6 @@ static mm_bool dev_start(void *ctx, mm_u64 t, mm_u8 addr7, mm_bool read)
     struct pcal6416 *d = (struct pcal6416 *)ctx;
     (void)addr7;
     end_xfer(d);
-    sample_reset(d, t);
     if (d->in_reset) return MM_FALSE;
     d->n_match++;
     d->addressed = 1u;
@@ -529,11 +525,10 @@ static void dev_stop(void *ctx, mm_u64 t, mm_bool restart)
     end_xfer((struct pcal6416 *)ctx);
 }
 
-/* INT (open drain with its pull-up) and the RESET sample */
+/* INT (open drain with its pull-up) */
 static void dev_pads(void *ctx, mm_u64 *high, mm_u64 *low)
 {
     struct pcal6416 *d = (struct pcal6416 *)ctx;
-    sample_reset(d, mm_rp2350_now_cycles());
     if (d->int_pin < 0) return;
     if (d->int_low) {
         if (low != 0) *low |= 1ull << d->int_pin;
@@ -579,7 +574,11 @@ void mm_rp2350_pcal6416_attach(void)
         struct pcal6416 *d = &g_dev[i];
         if (d->enabled < 0) load_env(d);
         if (!d->enabled) continue;
-        if (!mm_rp2350_i2c_attach(d->bus, (mm_u8)d->addr, d->name, &k_dev_ops, d)) d->enabled = 0;
+        if (!mm_rp2350_i2c_attach(d->bus, (mm_u8)d->addr, d->name, &k_dev_ops, d)) {
+            d->enabled = 0;
+            continue;
+        }
+        if (d->reset_pin >= 0) mm_rp2350_pads_watch(1ull << d->reset_pin, reset_changed, d);
     }
 }
 

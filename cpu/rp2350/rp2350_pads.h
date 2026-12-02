@@ -33,9 +33,19 @@ void mm_rp2350_pads_source(const char *name, enum mm_rp2350_pad_kind kind, mm_rp
  * overrides applied, pads with OD or ISO set left out. */
 void mm_rp2350_pads_mcu(mm_u64 *oe, mm_u64 *out);
 
-/* Line levels for the MCU's drive given (oe, out) and its pad pull-ups. */
-mm_u64 mm_rp2350_pads_resolve(mm_u64 oe, mm_u64 out, mm_u64 pullups);
+/* Line levels for the MCU's drive given (oe, out). */
+mm_u64 mm_rp2350_pads_resolve(mm_u64 oe, mm_u64 out);
 /* Line levels now. */
 mm_u64 mm_rp2350_pads_levels(void);
+
+/* A model that acts when lines in mask change level: fn gets the time, the
+ * lines that changed and the levels of all watched lines.  The first call
+ * after a model registers reports every watched line, changed or not.  A change only a
+ * source makes (mm_rp2350_pads_source) is not reported. */
+typedef void (*mm_rp2350_pad_watch_fn)(void *ctx, mm_u64 t, mm_u64 changed, mm_u64 level);
+void mm_rp2350_pads_watch(mm_u64 mask, mm_rp2350_pad_watch_fn fn, void *ctx);
+/* Something that moves line levels was written: the MCU's GPIO, pad or
+ * PIO state.  Calls the watchers whose lines changed. */
+void mm_rp2350_pads_changed(void);
 
 #endif

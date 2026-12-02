@@ -1480,8 +1480,7 @@ static mm_bool rp2350_gpio_set_external_input_cb(void *opaque, int bank, int pin
     return MM_TRUE;
 }
 
-/* Pad pull-ups (PADS_BANK0 GPIOn.PUE): an undriven pin with a pull-up reads 1,
- * anything else undriven reads 0 (pull-down or floating). */
+/* Pad pull-ups (PADS_BANK0 GPIOn.PUE); rp2350_pads.c adds the board's pulls. */
 mm_u64 mm_rp2350_pad_pullups(void)
 {
     static mm_u32 gen = 0u;
@@ -1496,6 +1495,23 @@ mm_u64 mm_rp2350_pad_pullups(void)
         gen = g_bank_gen;
     }
     return pu;
+}
+
+/* Pad pull-downs (PADS_BANK0 GPIOn.PDE). */
+mm_u64 mm_rp2350_pad_pulldowns(void)
+{
+    static mm_u32 gen = 0u;
+    static mm_u64 pd = 0u;
+    mm_u32 pin;
+    if (gen != g_bank_gen) {
+        pd = 0u;
+        for (pin = 0; pin < 48u; ++pin) {
+            mm_u32 v = pads_bank0.regs[(4u + 4u * pin) / 4u];
+            if ((v & (1u << 2)) != 0u) pd |= 1ull << pin;
+        }
+        gen = g_bank_gen;
+    }
+    return pd;
 }
 
 /*
@@ -2285,11 +2301,11 @@ static mm_bool bank_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32
 }
 
 /* SIO GPIO outputs or output enables were written (registers or the GPIO
- * coprocessor): tell the pad listeners and the display model (chip select). */
+ * coprocessor): tell the line watchers and the pad listeners. */
 static void sio_outputs_written(void)
 {
+    mm_rp2350_pads_changed();
     mm_rp2350_gpio_publish();
-    mm_rp2350_jd9853_sio_written();
     mm_rp2350_pwm_gpio_written();
 }
 
@@ -2327,6 +2343,7 @@ static mm_bool gpio_bank_write(void *opaque, mm_u32 offset, mm_u32 size_bytes, m
     }
     ok = bank_write(opaque, offset, size_bytes, value);
     if (ok) {
+        mm_rp2350_pads_changed();
         mm_rp2350_gpio_publish();
         mm_rp2350_pwm_gpio_written();
     }
@@ -3175,6 +3192,7 @@ void mm_rp2350_mmio_reset(void)
     clocks.regs[CLK_PERI_CTRL / 4u] = (1u << CLK_PERI_CTRL_ENABLE_BIT);
     clocks.regs[CLK_REF_SELECTED / 4u] = 1u;
     clocks.regs[CLK_SYS_SELECTED / 4u] = 1u;
+    mm_rp2350_pads_changed(); /* the MCU let go of its lines */
 }
 
 static mm_u32 cp0_mask_apply(mm_u32 current, mm_u32 value, mm_u8 op)

@@ -49,6 +49,7 @@
 #include "rp2350/rp2350_drv2605l.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
+#include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_timers.h"
 
 #define NREG 0x23u
@@ -85,6 +86,7 @@ static struct {
     /* state */
     mm_u8 r[NREG];
     mm_u8 en;
+    mm_u8 en_line; /* the EN line's level, from its watcher */
     int busy;
     mm_u64 busy_until;
     /* transfer */
@@ -117,15 +119,9 @@ static void por(void)
     g.busy = IDLE;
 }
 
-/* EN is high when the MCU drives the pad high, IO_BANK0 OEOVER/OUTOVER
- * applied. */
 static mm_u8 en_high(void)
 {
-    mm_u64 out, oe, bit;
-    if (g.en_pin < 0) return 1u;
-    bit = 1ull << g.en_pin;
-    mm_rp2350_sio_drive(&oe, &out);
-    return ((oe & bit) != 0u && (out & bit) != 0u) ? 1u : 0u;
+    return g.en_pin < 0 ? 1u : g.en_line;
 }
 
 static void finish(mm_u64 t, const char *why)
@@ -158,6 +154,15 @@ static void advance(mm_u64 t)
         g.en = en;
         if (!en) finish(t, "stopped by EN low");
     }
+}
+
+/* EN changed: a stop by EN low ends what GO started then and there */
+static void en_changed(void *ctx, mm_u64 t, mm_u64 changed, mm_u64 level)
+{
+    (void)ctx;
+    (void)changed;
+    g.en_line = (level & (1ull << g.en_pin)) != 0u ? 1u : 0u;
+    advance(t);
 }
 
 static void go(mm_u64 t)
@@ -255,6 +260,7 @@ static void load_env(void)
                    g.bus == MM_RP2350_I2C_BUS1 ? "i2c1" : "pio", (unsigned)g.addr, g.en_pin);
     fflush(g.log);
     printf("[DRV2605L] model on: addr=0x%02x EN=GPIO%d\n", (unsigned)g.addr, g.en_pin);
+    if (g.en_pin >= 0) mm_rp2350_pads_watch(1ull << g.en_pin, en_changed, 0);
 }
 
 static mm_bool dev_start(void *ctx, mm_u64 t, mm_u8 addr7, mm_bool read)

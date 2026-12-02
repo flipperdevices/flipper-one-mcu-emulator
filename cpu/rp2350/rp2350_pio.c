@@ -348,7 +348,7 @@ static void pio_pads_refresh(void)
     driven &= ~g_out_off;
     /* pulls and the board's parts on top (rp2350_pads.c), the PIO bus
      * devices' open-drain SDA among them */
-    g_pad_level = mm_rp2350_pads_resolve(driven, level, g_pullups);
+    g_pad_level = mm_rp2350_pads_resolve(driven, level);
     g_pads_dirty = MM_FALSE;
 }
 
@@ -1525,6 +1525,7 @@ void mm_rp2350_pio_tick(mm_u64 cycles)
     }
     pio_run_cycles(cycles, active);
     for (i = 0; i < PIO_COUNT; ++i) pio_update_irqs(&g_pio[i]);
+    mm_rp2350_pads_changed();
     mm_rp2350_gpio_publish();
     sig = pio_state_sig(active, &all_stalled, &max_div);
     if (all_stalled && sig == g_quiet_sig) {

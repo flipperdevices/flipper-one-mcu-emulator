@@ -30,9 +30,6 @@ int mm_rp2350_jd9853_te_pin(void);
 /* A word the firmware put in the HSTX FIFO (frame capture, M33MU_JD9853_FRAME). */
 void mm_rp2350_jd9853_hstx_word(mm_u32 word);
 
-/* SIO GPIO outputs were written (chip select may have moved). */
-void mm_rp2350_jd9853_sio_written(void);
-
 /* Frames written to M33MU_JD9853_FRAME so far. */
 mm_u64 mm_rp2350_jd9853_frames(void);
 

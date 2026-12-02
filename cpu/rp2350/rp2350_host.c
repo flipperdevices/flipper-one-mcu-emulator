@@ -72,6 +72,7 @@
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_jack.h"
 #include "rp2350/rp2350_mmio.h"
+#include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_pio.h"
 #include "rp2350/rp2350_sched.h"
@@ -129,6 +130,7 @@ static struct {
     mm_bool decided;
     FILE *log;
     int int_pin;
+    mm_bool int_low; /* CPU_INTn's level, from its watcher */
     mm_u32 kernel_ms, online_ms;
     enum handover handover;
     mm_bool handover_done;
@@ -263,14 +265,19 @@ static void set_phase(enum phase p)
     micbias(p == PH_KERNEL ? MM_TRUE : MM_FALSE);
 }
 
-/* CPU_INTn as the MCU drives it: low when driven low, IO_BANK0 overrides applied */
+/* CPU_INTn, watched; the kernel's level interrupt is polled every
+ * millisecond */
+static void int_changed(void *ctx, mm_u64 t, mm_u64 changed, mm_u64 level)
+{
+    (void)ctx;
+    (void)t;
+    (void)changed;
+    g.int_low = (level & (1ull << g.int_pin)) == 0u ? MM_TRUE : MM_FALSE;
+}
+
 static mm_bool int_asserted(void)
 {
-    mm_u64 out, oe, bit;
-    if (g.int_pin < 0) return MM_FALSE;
-    bit = 1ull << g.int_pin;
-    mm_rp2350_sio_drive(&oe, &out);
-    return ((oe & bit) != 0u && (out & bit) == 0u) ? MM_TRUE : MM_FALSE;
+    return g.int_pin >= 0 && g.int_low ? MM_TRUE : MM_FALSE;
 }
 
 static void arm_poll(void)
@@ -794,6 +801,8 @@ void mm_rp2350_host_attach(void)
     mm_rp2350_ev_init(&g.ev_idle, on_idle, 0);
     mm_rp2350_ev_init(&g.ev_beat, on_beat, 0);
     mm_rp2350_i2c1_master_listen(on_result, 0);
+    if (g.int_pin >= 0 && g.int_pin < 48) mm_rp2350_pads_watch(1ull << g.int_pin, int_changed, 0);
+    else g.int_pin = -1;
     fprintf(g.log, "# host CPU (emulated, not silicon): flipper-one-mcu driver on I2C1, CPU_INTn GPIO%d; "
                    "t_us = emulated time since reset\n", g.int_pin);
     on_expander(0, mm_rp2350_now_cycles(), mm_rp2350_pcal6416_driven_high(MM_RP2350_I2C_PIO, EXP_ADDR));

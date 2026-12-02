@@ -60,6 +60,7 @@ mm_u64 mm_rp2350_cpu_hz(void);
 mm_bool mm_rp2350_reset_asserted(mm_u32 mask);
 mm_u32 mm_rp2350_gpio_funcsel(mm_u32 pin);
 mm_u64 mm_rp2350_pad_pullups(void);
+mm_u64 mm_rp2350_pad_pulldowns(void);
 mm_u32 mm_rp2350_bank_generation(void);
 void mm_rp2350_gpio_overrides(mm_u64 masks[6]);
 /* What SIO drives on the pads: OE and OUT after the IO_BANK0 OEOVER/OUTOVER,

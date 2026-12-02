@@ -50,7 +50,8 @@ static struct {
     mm_u32 words;      /* FIFO words of the frame in progress, header included */
     mm_bool done;      /* this CS-low span already gave a frame */
     mm_u64 frames;
-} g = {-1, 5, 60u, 1000u, 0u, 0, 17, 258u, 144u, 0, 0u, MM_FALSE, 0u};
+    mm_bool cs_low;    /* the chip select line's level, from its watcher */
+} g = {-1, 5, 60u, 1000u, 0u, 0, 17, 258u, 144u, 0, 0u, MM_FALSE, 0u, MM_FALSE};
 
 #define HEADER_WORDS 4u
 
@@ -62,6 +63,7 @@ static mm_u64 env_u64(const char *name, mm_u64 def)
 }
 
 static void te_pads(void *ctx, mm_u64 *high, mm_u64 *low);
+static void cs_changed(void *ctx, mm_u64 t, mm_u64 changed, mm_u64 level);
 
 static void load_env(void)
 {
@@ -91,6 +93,7 @@ static void load_env(void)
         g.buf = (mm_u8 *)malloc(g.width * g.height);
         if (g.buf == 0) g.frame_path = 0;
         else printf("[JD9853] frames (%ux%u, CS GPIO%d) to %s\n", g.width, g.height, g.cs_pin, g.frame_path);
+        if (g.frame_path != 0) mm_rp2350_pads_watch(1ull << g.cs_pin, cs_changed, 0);
     }
 }
 
@@ -159,12 +162,17 @@ mm_u64 mm_rp2350_jd9853_take_rises(void)
     return n;
 }
 
-/* chip select as SIO drives it: MM_TRUE when the pin is SIO, output, low */
-static mm_bool cs_low(void)
+/* chip select: up ends the frame, the next low starts one */
+static void cs_changed(void *ctx, mm_u64 t, mm_u64 changed, mm_u64 level)
 {
-    mm_u64 out, oe, bit = 1ull << g.cs_pin;
-    mm_rp2350_sio_drive(&oe, &out);
-    return ((oe & bit) != 0u && (out & bit) == 0u) ? MM_TRUE : MM_FALSE;
+    (void)ctx;
+    (void)t;
+    (void)changed;
+    g.cs_low = (level & (1ull << g.cs_pin)) == 0u ? MM_TRUE : MM_FALSE;
+    if (!g.cs_low) {
+        g.words = 0u;
+        g.done = MM_FALSE;
+    }
 }
 
 static void write_frame(void)
@@ -180,25 +188,11 @@ static void write_frame(void)
     if (rename(tmp, g.frame_path) == 0) g.frames++;
 }
 
-void mm_rp2350_jd9853_sio_written(void)
-{
-    if (g.enabled <= 0 || g.frame_path == 0) return;
-    if (!cs_low()) {  /* chip select up: the next low starts a frame */
-        g.words = 0u;
-        g.done = MM_FALSE;
-    }
-}
-
 void mm_rp2350_jd9853_hstx_word(mm_u32 word)
 {
     mm_u32 total;
     if (!mm_rp2350_jd9853_enabled() || g.frame_path == 0) return;
-    if (!cs_low()) {
-        g.words = 0u;
-        g.done = MM_FALSE;
-        return;
-    }
-    if (g.done) return;
+    if (!g.cs_low || g.done) return;
     total = HEADER_WORDS + g.width * g.height / 4u;
     if (g.words >= HEADER_WORDS) {
         mm_u32 i = (g.words - HEADER_WORDS) * 4u;

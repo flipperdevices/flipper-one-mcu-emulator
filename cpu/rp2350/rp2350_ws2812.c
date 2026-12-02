@@ -44,6 +44,7 @@
 #include "rp2350/rp2350_ws2812.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
+#include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_pio.h"
 #include "rp2350/rp2350_sched.h"
@@ -85,6 +86,7 @@ static struct {
     mm_bool decided;
     FILE *log;
     int pwr_pin;
+    mm_bool pwr_line; /* the boost enable line's level, from its watcher */
     mm_bool exp_ok;
     mm_u16 exp_high;
     mm_u32 nchains;
@@ -115,15 +117,9 @@ static void logf_head(mm_u64 t, const char *what)
     fprintf(g.log, "t_us=%-10llu %-7s", (unsigned long long)to_us(t), what);
 }
 
-/* the boost enable: high when the MCU drives the pad high, IO_BANK0
- * OEOVER/OUTOVER applied */
 static mm_bool boost_on(void)
 {
-    mm_u64 out, oe, bit;
-    if (g.pwr_pin < 0) return MM_TRUE;
-    bit = 1ull << g.pwr_pin;
-    mm_rp2350_sio_drive(&oe, &out);
-    return ((oe & bit) != 0u && (out & bit) != 0u) ? MM_TRUE : MM_FALSE;
+    return g.pwr_pin < 0 ? MM_TRUE : g.pwr_line;
 }
 
 static mm_bool chain_power(const struct chain *c)
@@ -161,6 +157,15 @@ static void power_update(mm_u64 t)
         fprintf(g.log, " chain%d %s\n", c->idx, p ? "on, LEDs dark until data" : "off, LEDs dark");
         fflush(g.log);
     }
+}
+
+/* the boost enable changed: the chains get or lose their power now */
+static void pwr_changed(void *ctx, mm_u64 t, mm_u64 changed, mm_u64 level)
+{
+    (void)ctx;
+    (void)changed;
+    g.pwr_line = (level & (1ull << g.pwr_pin)) != 0u ? MM_TRUE : MM_FALSE;
+    power_update(t);
 }
 
 static void violation(struct chain *c, int kind, mm_u32 ns)
@@ -359,6 +364,8 @@ void mm_rp2350_ws2812_attach(void)
     g.exp_ok = mm_rp2350_pcal6416_listen(MM_RP2350_I2C_BUS0, EXP_ADDR, on_expander, 0);
     if (g.exp_ok) g.exp_high = mm_rp2350_pcal6416_driven_high(MM_RP2350_I2C_BUS0, EXP_ADDR);
     mm_rp2350_pio_watch(mask, on_edges, 0);
+    if (g.pwr_pin >= 0 && g.pwr_pin < 48) mm_rp2350_pads_watch(1ull << g.pwr_pin, pwr_changed, 0);
+    else g.pwr_pin = -1;
     fprintf(g.log, "# WS2812 LED chains (emulated, not silicon): %u chains, boost GPIO%d, load switches %s; "
                    "colours rrggbb; t_us = emulated time since reset\n",
             (unsigned)n, g.pwr_pin, g.exp_ok ? "on the Control Expander" : "always on (no Control Expander model)");
