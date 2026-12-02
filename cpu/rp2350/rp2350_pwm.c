@@ -49,6 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_pwm.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_timers.h"
@@ -326,11 +327,11 @@ void mm_rp2350_pwm_attach(void)
     v = getenv("M33MU_PWM_LOG");
     if (v != 0 && v[0] != '\0' && strcmp(v, "-") != 0) g.log = fopen(v, "w");
     if (g.log == 0) g.log = stdout;
-    g.pin[P_R] = 10;
-    g.pin[P_G] = 24;
-    g.pin[P_B] = 35;
-    g.pin[P_BL_EN] = 13;
-    g.pin[P_BL_FB] = 6;
+    g.pin[P_R] = BOARD_GPIO_LED_RED;
+    g.pin[P_G] = BOARD_GPIO_LED_GREEN;
+    g.pin[P_B] = BOARD_GPIO_LED_BLUE;
+    g.pin[P_BL_EN] = BOARD_GPIO_DISPLAY_BACKLIGHT_EN;
+    g.pin[P_BL_FB] = BOARD_GPIO_DISPLAY_BACKLIGHT_PWM;
     if ((v = getenv("M33MU_PWM_LED")) != 0 && v[0] != '\0') {
         char *end;
         int k;

@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_bq28z620.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_timers.h"
@@ -138,8 +139,8 @@ static void load_env(void)
     const char *p;
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
-    g.bus = MM_RP2350_I2C_PIO;
-    g.addr = 0x55u;
+    g.bus = BOARD_BUS_MAIN;
+    g.addr = BOARD_ADDR_GAUGE;
     g.soc = 80u;
     g.voltage_mv = 7600u;
     g.current_ma = -300;

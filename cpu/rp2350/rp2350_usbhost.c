@@ -43,14 +43,14 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_usbhost.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_timers.h"
 
-#define EXP_ADDR 0x20u
-#define BIT_USB2_SEL (1u << 8)
+#define BIT_USB2_SEL BOARD_BIT(BOARD_MAIN_USB2_0_SEL)
 #define RETRY_US 100u
 #define STEP_US 10u
 #define CTRL_TIMEOUT_US 500000u
@@ -570,9 +570,9 @@ void mm_rp2350_usbhost_attach(const struct mm_usbdev_ops *ops, void *opaque)
 static void listen_expander(void)
 {
     if (g.enabled <= 0 || !g.exp_wanted || g.exp_listening) return;
-    if (mm_rp2350_pcal6416_listen(MM_RP2350_I2C_PIO, EXP_ADDR, on_expander, 0)) {
+    if (mm_rp2350_pcal6416_listen(BOARD_EXP_MAIN, on_expander, 0)) {
         g.exp_listening = MM_TRUE;
-        on_expander(0, mm_rp2350_now_cycles(), mm_rp2350_pcal6416_driven_high(MM_RP2350_I2C_PIO, EXP_ADDR));
+        on_expander(0, mm_rp2350_now_cycles(), mm_rp2350_pcal6416_driven_high(BOARD_EXP_MAIN));
     }
 }
 

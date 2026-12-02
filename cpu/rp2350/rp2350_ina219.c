@@ -70,6 +70,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_ina219.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_timers.h"
@@ -208,7 +209,7 @@ static void load_env(void)
     const char *p;
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
-    g.addr = 0x45u;
+    g.addr = BOARD_ADDR_POWER_MONITOR;
     g.vshunt_uv = 60000;
     g.vbus_mv = 7600u;
     if ((p = getenv("M33MU_INA219_ADDR")) != 0 && p[0] != '\0') g.addr = (mm_u32)strtoul(p, 0, 0) & 0x7fu;
@@ -515,13 +516,13 @@ void mm_rp2350_ina219_attach(void)
 {
     mm_u32 a;
     if (!mm_rp2350_ina219_enabled()) return;
-    (void)mm_rp2350_i2c_attach(MM_RP2350_I2C_PIO, (mm_u8)g.addr, "INA219", &k_ina_ops, 0);
+    (void)mm_rp2350_i2c_attach(BOARD_BUS_MAIN, (mm_u8)g.addr, "INA219", &k_ina_ops, 0);
     for (a = 0; a < 128u; a++) {
         if (!g.extra[a]) continue;
         g_xdev[a] = (struct regfile16 *)calloc(1, sizeof(struct regfile16));
         if (g_xdev[a] == 0) continue;
         g_xdev[a]->addr = (mm_u8)a;
-        (void)mm_rp2350_i2c_attach(MM_RP2350_I2C_PIO, (mm_u8)a, "register file", &k_x_ops, g_xdev[a]);
+        (void)mm_rp2350_i2c_attach(BOARD_BUS_MAIN, (mm_u8)a, "register file", &k_x_ops, g_xdev[a]);
     }
 }
 

@@ -8,20 +8,19 @@
  * NOT a model of the silicon.
  *
  * Two instances, the Flipper One expanders, each off unless its variable is
- * set:
- *   M33MU_PCAL6416=1         Control Expander: I2C0, 0x20, INT GPIO46, RESET GPIO43,
- *                            EXT 0xffff
- *   M33MU_PCAL6416_MAIN=1    Main Expander: PIO bus, 0x20, INT GPIO39, RESET GPIO38,
- *                            EXT 0x007f (inputs idle high, outputs read low)
- * and for each, with the same prefix:
+ * set, wired as rp2350_board.c says:
+ *   M33MU_PCAL6416=1         Control (Key/LED) Expander
+ *   M33MU_PCAL6416_MAIN=1    Main Expander
+ * and for each, with the same prefix, what overrides the board:
  *   _LOG=<file>    register access log ("-" or unset: stdout)
  *   _BUS=0|1|pio   I2C0, I2C1 or the PIO bus
  *   _ADDR=0x20     7-bit address (ADDR pin low; 0x21 = high)
  *   _EXT=          level each port pin sees from outside while it is high
- *                  impedance (bit 8 + n = P1_n), at the start; tests change it
- *                  during a run (mm_rp2350_pcal6416_set_inputs)
- *   _INT=46        GPIO the INT output is wired to (-1: none)
- *   _RESET=43      GPIO that drives RESET (-1: none)
+ *                  impedance (bit 8 + n = P1_n), at the start (the board's
+ *                  resistors); tests change it during a run
+ *                  (mm_rp2350_pcal6416_set_inputs)
+ *   _INT=          GPIO the INT output is wired to (-1: none)
+ *   _RESET=        GPIO line that is RESET (-1: none)
  *
  * Bus side: byte level, from the bus the device is attached to; the device
  * ACKs its own address and every byte written to it.
@@ -59,9 +58,8 @@
  *        while a pending source is unmasked; reading the port clears it, and
  *        a latched pin that went back before the read raises nothing more.
  *   RESET: low restores the power-on register values and the device does not
- *        answer while it is low.  The pin is sampled when the bus addresses
- *        the device, when its inputs change and when the MCU reads its GPIO
- *        inputs.
+ *        answer while it is low.  It follows its line's level
+ *        (rp2350_pads.c), the board's pull-up included.
  *
  * Not modelled: pull-up/pull-down resistors (46h-49h only store; EXT is the
  * level), drive strength, port pin timing (tv(Q), tv(INT), trst(INT)), level
@@ -73,6 +71,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_pcal6416.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pads.h"
@@ -87,7 +86,6 @@ struct pcal6416 {
     mm_u32 bus;
     int int_pin;
     int reset_pin;
-    mm_u16 ext_default;
     mm_u16 ext;
     /* registers, [0] = port 0, [1] = port 1 */
     mm_u8 out[2];
@@ -133,15 +131,10 @@ struct pcal6416 {
 
 #define N_PCAL 2u
 
+/* indexed by enum mm_rp2350_expander */
 static struct pcal6416 g_dev[N_PCAL] = {
-    {.name = "Control", .prefix = "M33MU_PCAL6416", .enabled = -1,
-     .addr = 0x20u, .bus = MM_RP2350_I2C_BUS0, .int_pin = 46, .reset_pin = 43, .ext_default = 0xffffu},
-    /* P0_0..P0_6 are fault, interrupt and power-good inputs, idle high; the
-     * other pins are outputs that read low until the firmware drives them
-     * (it reads them back at start and treats high host rails as a running
-     * host) */
-    {.name = "Main", .prefix = "M33MU_PCAL6416_MAIN", .enabled = -1,
-     .addr = 0x20u, .bus = MM_RP2350_I2C_PIO, .int_pin = 39, .reset_pin = 38, .ext_default = 0x007fu},
+    {.prefix = "M33MU_PCAL6416", .enabled = -1},
+    {.prefix = "M33MU_PCAL6416_MAIN", .enabled = -1},
 };
 
 static const char *const k_bus_name[MM_RP2350_I2C_BUSES] = {"I2C0", "I2C1", "PIO bus"};
@@ -343,7 +336,15 @@ static void load_env(struct pcal6416 *d)
     const char *p;
     d->enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!d->enabled) return;
-    d->ext = d->ext_default;
+    {
+        const struct mm_rp2350_board_expander *b = mm_rp2350_board_expander((enum mm_rp2350_expander)(d - g_dev));
+        d->name = b->name;
+        d->bus = b->bus;
+        d->addr = b->addr;
+        d->int_pin = b->int_gpio;
+        d->reset_pin = b->reset_gpio;
+        d->ext = b->idle_high;
+    }
     if ((p = env(d, "_ADDR")) != 0 && p[0] != '\0') d->addr = (mm_u32)strtoul(p, 0, 0) & 0x7fu;
     if ((p = env(d, "_BUS")) != 0 && p[0] != '\0') {
         d->bus = (strcmp(p, "pio") == 0 || strcmp(p, "PIO") == 0) ? MM_RP2350_I2C_PIO
@@ -597,37 +598,32 @@ static mm_bool set_inputs(struct pcal6416 *d, mm_u16 mask, mm_u16 level)
     return MM_TRUE;
 }
 
-mm_bool mm_rp2350_pcal6416_listen(mm_u32 bus, mm_u8 addr7, mm_rp2350_pcal6416_fn fn, void *ctx)
+static struct pcal6416 *dev_on(enum mm_rp2350_expander e)
 {
-    mm_u32 i;
-    for (i = 0; i < N_PCAL; i++) {
-        struct pcal6416 *d = &g_dev[i];
-        if (d->enabled <= 0 || d->bus != bus || d->addr != addr7 || d->n_out_fn >= 4u) continue;
-        d->out_fn[d->n_out_fn] = fn;
-        d->out_ctx[d->n_out_fn] = ctx;
-        d->n_out_fn++;
-        return MM_TRUE;
-    }
-    return MM_FALSE;
+    if ((unsigned)e >= N_PCAL || g_dev[e].enabled <= 0) return 0;
+    return &g_dev[e];
 }
 
-mm_u16 mm_rp2350_pcal6416_driven_high(mm_u32 bus, mm_u8 addr7)
+mm_bool mm_rp2350_pcal6416_listen(enum mm_rp2350_expander e, mm_rp2350_pcal6416_fn fn, void *ctx)
 {
-    mm_u32 i;
-    for (i = 0; i < N_PCAL; i++)
-        if (g_dev[i].enabled > 0 && g_dev[i].bus == bus && g_dev[i].addr == addr7) return driven_high(&g_dev[i]);
-    return 0u;
+    struct pcal6416 *d = dev_on(e);
+    if (d == 0 || d->n_out_fn >= 4u) return MM_FALSE;
+    d->out_fn[d->n_out_fn] = fn;
+    d->out_ctx[d->n_out_fn] = ctx;
+    d->n_out_fn++;
+    return MM_TRUE;
 }
 
-mm_bool mm_rp2350_pcal6416_set_inputs(mm_u32 bus, mm_u8 addr7, mm_u16 mask, mm_u16 level)
+mm_u16 mm_rp2350_pcal6416_driven_high(enum mm_rp2350_expander e)
 {
-    mm_u32 i;
-    for (i = 0; i < N_PCAL; ++i) {
-        struct pcal6416 *d = &g_dev[i];
-        if (d->enabled <= 0 || d->bus != bus || d->addr != addr7) continue;
-        return set_inputs(d, mask, level);
-    }
-    return MM_FALSE;
+    struct pcal6416 *d = dev_on(e);
+    return d != 0 ? driven_high(d) : 0u;
+}
+
+mm_bool mm_rp2350_pcal6416_set_inputs(enum mm_rp2350_expander e, mm_u16 mask, mm_u16 level)
+{
+    struct pcal6416 *d = dev_on(e);
+    return d != 0 ? set_inputs(d, mask, level) : MM_FALSE;
 }
 
 void mm_rp2350_pcal6416_stats(void)

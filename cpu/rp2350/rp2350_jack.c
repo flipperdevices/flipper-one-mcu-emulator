@@ -39,6 +39,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_jack.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_adc.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_timers.h"
@@ -180,7 +181,7 @@ void mm_rp2350_jack_attach(void)
     v = getenv("M33MU_JACK_LOG");
     if (v != 0 && v[0] != '\0' && strcmp(v, "-") != 0) g.log = fopen(v, "w");
     if (g.log == 0) g.log = stdout;
-    g.detect_pin = 45;
+    g.detect_pin = BOARD_GPIO_HP_DETECT;
     if ((v = getenv("M33MU_JACK_DETECT")) != 0 && v[0] != '\0') g.detect_pin = (int)strtol(v, 0, 0);
     g.key_ch = 7u;
     if ((v = getenv("M33MU_JACK_KEY_CH")) != 0 && v[0] != '\0') g.key_ch = (mm_u32)strtoul(v, 0, 0);

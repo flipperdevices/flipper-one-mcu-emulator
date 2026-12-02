@@ -43,6 +43,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_ina4230.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_timers.h"
@@ -196,10 +197,10 @@ static void load_env(void)
 {
     const char *v = getenv("M33MU_INA4230");
     const char *p;
-    const char *addrs = "0x40,0x41,0x43,0x44,0x46";
+    const char *addrs = BOARD_ADDRS_RAIL_MONITORS;
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
-    g.bus = MM_RP2350_I2C_PIO;
+    g.bus = BOARD_BUS_MAIN;
     if ((p = getenv("M33MU_INA4230_BUS")) != 0 && p[0] != '\0') (void)mm_rp2350_i2c_bus_by_name(p, &g.bus);
     if ((p = getenv("M33MU_INA4230_ADDRS")) != 0 && p[0] != '\0') addrs = p;
     p = addrs;

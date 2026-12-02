@@ -53,6 +53,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_bq25798.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_mmio.h"
@@ -233,8 +234,9 @@ static void refresh(mm_u64 t)
         logf_head(t, "INT");
         fprintf(g.log, " pulse, flags 0x22=0x%02x 0x23=0x%02x\n", (unsigned)g.r[0x22], (unsigned)g.r[0x23]);
         /* open drain on the Main Expander's P0_2, latched there */
-        (void)mm_rp2350_pcal6416_set_inputs(MM_RP2350_I2C_PIO, 0x20u, 0x0004u, 0x0000u);
-        (void)mm_rp2350_pcal6416_set_inputs(MM_RP2350_I2C_PIO, 0x20u, 0x0004u, 0x0004u);
+        (void)mm_rp2350_pcal6416_set_inputs(BOARD_EXP_MAIN, BOARD_BIT(BOARD_MAIN_BQ25798_INTN), 0u);
+        (void)mm_rp2350_pcal6416_set_inputs(BOARD_EXP_MAIN, BOARD_BIT(BOARD_MAIN_BQ25798_INTN),
+                                            BOARD_BIT(BOARD_MAIN_BQ25798_INTN));
     }
     if (g.log != 0) fflush(g.log);
 }
@@ -258,8 +260,8 @@ static void load_env(void)
     mm_u32 vbus_mv = 0u;
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
-    g.bus = MM_RP2350_I2C_PIO;
-    g.addr = 0x6bu;
+    g.bus = BOARD_BUS_MAIN;
+    g.addr = BOARD_ADDR_CHARGER;
     g.vbat_mv = 7600u;
     g.load_ma = 0u;
     g.tdie_c = 30;

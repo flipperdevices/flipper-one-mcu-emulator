@@ -68,6 +68,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_host.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c1_master.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_jack.h"
@@ -78,9 +79,8 @@
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_timers.h"
 
-#define EXP_ADDR 0x20u
-#define BIT_SYS_S5 (1u << 12)
-#define BIT_MASKROM (1u << 15)
+#define BIT_SYS_S5 BOARD_BIT(BOARD_MAIN_VCC5V0_SYS_S5_EN)
+#define BIT_MASKROM BOARD_BIT(BOARD_MAIN_MASKROM)
 #define MCU 0x69u
 
 #define REG_INTSTS 0x0000u
@@ -759,17 +759,17 @@ void mm_rp2350_host_attach(void)
     if (g.log == 0) g.log = stdout;
     g.kernel_ms = 2000u;
     g.online_ms = 2000u;
-    g.int_pin = 42;
+    g.int_pin = BOARD_GPIO_CPU_INTN;
     if ((v = getenv("M33MU_HOST_KERNEL_MS")) != 0 && v[0] != '\0') g.kernel_ms = (mm_u32)strtoul(v, 0, 0);
     if ((v = getenv("M33MU_HOST_ONLINE_MS")) != 0 && v[0] != '\0') g.online_ms = (mm_u32)strtoul(v, 0, 0);
     if ((v = getenv("M33MU_HOST_INT")) != 0 && v[0] != '\0') g.int_pin = (int)strtol(v, 0, 0);
-    g.pin_cs = 25;
-    g.pin_sck = 26;
-    g.pin_mosi = 28;
-    g.pin_active = 27;
+    g.pin_cs = BOARD_GPIO_CPU_SPI_CS;
+    g.pin_sck = BOARD_GPIO_CPU_SPI_SCK;
+    g.pin_mosi = BOARD_GPIO_CPU_SPI_MOSI;
+    g.pin_active = BOARD_GPIO_CPU_SPI_ACTIVE;
     g.spi_hz = 33000000u;
     if ((v = getenv("M33MU_HOST_SPI")) != 0 && v[0] != '\0') {
-        int p[4] = {25, 26, 28, 27};
+        int p[4] = {BOARD_GPIO_CPU_SPI_CS, BOARD_GPIO_CPU_SPI_SCK, BOARD_GPIO_CPU_SPI_MOSI, BOARD_GPIO_CPU_SPI_ACTIVE};
         char *end;
         int k;
         for (k = 0; k < 4; ++k) {
@@ -787,7 +787,7 @@ void mm_rp2350_host_attach(void)
         g.enabled = 0;
         return;
     }
-    if (!mm_rp2350_pcal6416_listen(MM_RP2350_I2C_PIO, EXP_ADDR, on_expander, 0)) {
+    if (!mm_rp2350_pcal6416_listen(BOARD_EXP_MAIN, on_expander, 0)) {
         printf("[HOST] needs the Main Expander model (M33MU_PCAL6416_MAIN); off\n");
         g.enabled = 0;
         return;
@@ -805,7 +805,7 @@ void mm_rp2350_host_attach(void)
     else g.int_pin = -1;
     fprintf(g.log, "# host CPU (emulated, not silicon): flipper-one-mcu driver on I2C1, CPU_INTn GPIO%d; "
                    "t_us = emulated time since reset\n", g.int_pin);
-    on_expander(0, mm_rp2350_now_cycles(), mm_rp2350_pcal6416_driven_high(MM_RP2350_I2C_PIO, EXP_ADDR));
+    on_expander(0, mm_rp2350_now_cycles(), mm_rp2350_pcal6416_driven_high(BOARD_EXP_MAIN));
     fflush(g.log);
     printf("[HOST] host CPU model on\n");
 }

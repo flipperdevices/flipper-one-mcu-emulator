@@ -42,6 +42,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_ws2812.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pads.h"
@@ -52,7 +53,6 @@
 
 #define MAX_CHAINS 4
 #define MAX_LEDS 32
-#define EXP_ADDR 0x20u
 
 enum { V_T0H, V_T1H, V_T0L, V_T1L, V_BIT, V_GAP, V_KINDS };
 static const char *const k_vname[V_KINDS] = {"T0H", "T1H", "T0L", "T1L", "bit", "low"};
@@ -329,9 +329,9 @@ static mm_u32 parse_list(const char *s, int *v, mm_u32 n)
 void mm_rp2350_ws2812_attach(void)
 {
     const char *v;
-    int pins[MAX_CHAINS] = {29, 30, 31, -1};
+    int pins[MAX_CHAINS] = {BOARD_GPIO_GROUP1_LED_DIN, BOARD_GPIO_GROUP2_LED_DIN, BOARD_GPIO_GROUP3_LED_DIN, -1};
     int leds[MAX_CHAINS] = {4, 6, 6, 0};
-    int bits[MAX_CHAINS] = {15, 14, 13, -1};
+    int bits[MAX_CHAINS] = {BOARD_KEY_LED_GROUP1_LED_PWR, BOARD_KEY_LED_GROUP2_LED_PWR, BOARD_KEY_LED_GROUP3_LED_PWR, -1};
     mm_u32 n = 3, i;
     mm_u64 mask = 0u;
     if (g.decided) return;
@@ -345,7 +345,7 @@ void mm_rp2350_ws2812_attach(void)
     if ((v = getenv("M33MU_WS2812_PINS")) != 0 && v[0] != '\0') n = parse_list(v, pins, MAX_CHAINS);
     if ((v = getenv("M33MU_WS2812_LEDS")) != 0 && v[0] != '\0') parse_list(v, leds, MAX_CHAINS);
     if ((v = getenv("M33MU_WS2812_EXP_BITS")) != 0 && v[0] != '\0') parse_list(v, bits, MAX_CHAINS);
-    g.pwr_pin = 11;
+    g.pwr_pin = BOARD_GPIO_LED_POWER_EN;
     if ((v = getenv("M33MU_WS2812_PWR")) != 0 && v[0] != '\0') g.pwr_pin = (int)strtol(v, 0, 0);
     g.strobe_ns = 600u;
     if ((v = getenv("M33MU_WS2812_STROBE_NS")) != 0 && v[0] != '\0') g.strobe_ns = strtoull(v, 0, 0);
@@ -361,8 +361,8 @@ void mm_rp2350_ws2812_attach(void)
         mm_rp2350_ev_init(&c->ev_latch, on_latch, c);
         if (c->pin >= 0 && c->pin < 48) mask |= 1ull << c->pin;
     }
-    g.exp_ok = mm_rp2350_pcal6416_listen(MM_RP2350_I2C_BUS0, EXP_ADDR, on_expander, 0);
-    if (g.exp_ok) g.exp_high = mm_rp2350_pcal6416_driven_high(MM_RP2350_I2C_BUS0, EXP_ADDR);
+    g.exp_ok = mm_rp2350_pcal6416_listen(BOARD_EXP_KEY_LED, on_expander, 0);
+    if (g.exp_ok) g.exp_high = mm_rp2350_pcal6416_driven_high(BOARD_EXP_KEY_LED);
     mm_rp2350_pio_watch(mask, on_edges, 0);
     if (g.pwr_pin >= 0 && g.pwr_pin < 48) mm_rp2350_pads_watch(1ull << g.pwr_pin, pwr_changed, 0);
     else g.pwr_pin = -1;

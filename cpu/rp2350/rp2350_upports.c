@@ -55,20 +55,20 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_upports.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_timers.h"
 
-#define EXP_ADDR 0x20u
-#define ADDR 0x47u
-#define BIT_INT 0x0010u     /* P0_4 */
-#define BIT_C_PG 0x0020u    /* P0_5 */
-#define BIT_A_PG 0x0040u    /* P0_6 */
-#define BIT_NMUX_EN 0x0080u /* P0_7 */
-#define BIT_A_EN 0x0400u    /* P1_2 */
-#define BIT_RAIL 0x0800u    /* P1_3 */
+#define ADDR BOARD_ADDR_UP_PORTS_MUX
+#define BIT_INT BOARD_BIT(BOARD_MAIN_MUX_INT_N)
+#define BIT_C_PG BOARD_BIT(BOARD_MAIN_TYPE_C_UP_SWITCH_PG)
+#define BIT_A_PG BOARD_BIT(BOARD_MAIN_TYPE_A_UP_SW_PG)
+#define BIT_NMUX_EN BOARD_BIT(BOARD_MAIN_MUX_EN)
+#define BIT_A_EN BOARD_BIT(BOARD_MAIN_TYPE_A_UP_SW_EN)
+#define BIT_RAIL BOARD_BIT(BOARD_MAIN_VCC5V0_DEVICE_S0_EN)
 #define SOFT_START_US 3000u
 
 enum attach { AT_NONE = 0, AT_SNK, AT_SRC, AT_AUDIO, AT_DEBUG };
@@ -123,7 +123,7 @@ static void logf_head(mm_u64 t, const char *what)
 
 static void exp_inputs(mm_u16 mask, mm_u16 level)
 {
-    (void)mm_rp2350_pcal6416_set_inputs(MM_RP2350_I2C_PIO, EXP_ADDR, mask, level);
+    (void)mm_rp2350_pcal6416_set_inputs(BOARD_EXP_MAIN, mask, level);
 }
 
 static void mux_reset(void)
@@ -427,18 +427,18 @@ void mm_rp2350_upports_attach(void)
     mm_rp2350_ev_init(&g.typec.ev, on_sw, &g.typec);
     mm_rp2350_ev_init(&g.ev_attach, on_attach, 0);
     mux_reset();
-    if (!mm_rp2350_pcal6416_listen(MM_RP2350_I2C_PIO, EXP_ADDR, on_expander, 0)) {
+    if (!mm_rp2350_pcal6416_listen(BOARD_EXP_MAIN, on_expander, 0)) {
         printf("[HD3SS3220] needs the Main Expander model (M33MU_PCAL6416_MAIN); off\n");
         g.enabled = 0;
         return;
     }
-    if (!mm_rp2350_i2c_attach(MM_RP2350_I2C_PIO, ADDR, "HD3SS3220", &k_ops, 0)) {
+    if (!mm_rp2350_i2c_attach(BOARD_BUS_MAIN, ADDR, "HD3SS3220", &k_ops, 0)) {
         g.enabled = 0;
         return;
     }
     /* INT_N released: the level shifter is off without the mux's 3.3 V */
     exp_inputs(BIT_INT, BIT_INT);
-    on_expander(0, mm_rp2350_now_cycles(), mm_rp2350_pcal6416_driven_high(MM_RP2350_I2C_PIO, EXP_ADDR));
+    on_expander(0, mm_rp2350_now_cycles(), mm_rp2350_pcal6416_driven_high(BOARD_EXP_MAIN));
     fprintf(g.log, "# upper USB ports (emulated, not silicon): HD3SS3220 at 0x47 on the VCC5V0_DEVICE rail, "
                    "two TPS25210 switches; t_us = emulated time since reset\n");
     fflush(g.log);

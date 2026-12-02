@@ -32,6 +32,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_jd9853.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_timers.h"
@@ -70,10 +71,10 @@ static void load_env(void)
     const char *v = getenv("M33MU_JD9853");
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
-    g.pin = (int)env_u64("M33MU_JD9853_TE", 5u);
+    g.pin = (int)env_u64("M33MU_JD9853_TE", BOARD_GPIO_DISPLAY_TE);
     g.hz = env_u64("M33MU_JD9853_HZ", 60u);
     g.te_us = env_u64("M33MU_JD9853_TE_US", 1000u);
-    if (g.pin < 0 || g.pin > 47) g.pin = 5;
+    if (g.pin < 0 || g.pin > 47) g.pin = BOARD_GPIO_DISPLAY_TE;
     if (g.hz == 0u) g.hz = 60u;
     if (g.te_us == 0u || g.te_us * g.hz >= 1000000u) g.te_us = 1000000u / g.hz / 2u;
     printf("[JD9853] TE on GPIO%d, %llu Hz, high %llu us of each frame\n",
@@ -82,10 +83,10 @@ static void load_env(void)
     g.frame_path = getenv("M33MU_JD9853_FRAME");
     if (g.frame_path != 0 && g.frame_path[0] == '\0') g.frame_path = 0;
     if (g.frame_path != 0) {
-        g.cs_pin = (int)env_u64("M33MU_JD9853_CS", 17u);
+        g.cs_pin = (int)env_u64("M33MU_JD9853_CS", BOARD_GPIO_DISPLAY_CS);
         g.width = (mm_u32)env_u64("M33MU_JD9853_W", 258u);
         g.height = (mm_u32)env_u64("M33MU_JD9853_H", 144u);
-        if (g.cs_pin < 0 || g.cs_pin > 47) g.cs_pin = 17;
+        if (g.cs_pin < 0 || g.cs_pin > 47) g.cs_pin = BOARD_GPIO_DISPLAY_CS;
         if (g.width == 0u || g.height == 0u || (g.width * g.height) % 4u != 0u) {
             g.width = 258u;
             g.height = 144u;

@@ -47,6 +47,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_drv2605l.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pads.h"
@@ -243,9 +244,9 @@ static void load_env(void)
     const char *p;
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
-    g.bus = MM_RP2350_I2C_BUS0;
-    g.addr = 0x5au;
-    g.en_pin = 7;
+    g.bus = BOARD_BUS_CONTROL;
+    g.addr = BOARD_ADDR_HAPTIC;
+    g.en_pin = BOARD_GPIO_HAPTIC_EN;
     g.vdd_mv = 3300u;
     if ((p = getenv("M33MU_DRV2605L_BUS")) != 0 && p[0] != '\0') (void)mm_rp2350_i2c_bus_by_name(p, &g.bus);
     if ((p = getenv("M33MU_DRV2605L_ADDR")) != 0 && p[0] != '\0') g.addr = (mm_u32)strtoul(p, 0, 0) & 0x7fu;

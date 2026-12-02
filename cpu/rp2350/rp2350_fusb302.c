@@ -77,6 +77,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include "rp2350/rp2350_fusb302.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pcal6416.h"
@@ -309,7 +310,7 @@ static void drive_int(mm_u64 t)
     if (low) g.n_int++;
     if (g.int_gpio >= 0) mm_rp2350_gpio_set_external((mm_u32)g.int_gpio, low ? 0 : 1);
     if (g.exp_bit >= 0)
-        (void)mm_rp2350_pcal6416_set_inputs(MM_RP2350_I2C_PIO, 0x20u, (mm_u16)(1u << g.exp_bit),
+        (void)mm_rp2350_pcal6416_set_inputs(BOARD_EXP_MAIN, (mm_u16)(1u << g.exp_bit),
                                             low ? 0u : (mm_u16)(1u << g.exp_bit));
     logf_head(t, "INT_N");
     fprintf(g.log, " %s (INTERRUPT=0x%02x A=0x%02x B=0x%02x)\n", low ? "low" : "released",
@@ -1014,10 +1015,10 @@ static void load_env(void)
     const char *p;
     g.enabled = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? 1 : 0;
     if (!g.enabled) return;
-    g.bus = MM_RP2350_I2C_PIO;
-    g.addr = 0x22u;
-    g.int_gpio = 34;
-    g.exp_bit = 3;
+    g.bus = BOARD_BUS_MAIN;
+    g.addr = BOARD_ADDR_TYPEC;
+    g.int_gpio = BOARD_GPIO_AUDIO_HEADSET_INT;
+    g.exp_bit = BOARD_MAIN_FUSB302_INTN;
     g.device_id = 0x91u;
     if ((p = getenv("M33MU_FUSB302_BUS")) != 0 && p[0] != '\0') (void)mm_rp2350_i2c_bus_by_name(p, &g.bus);
     if ((p = getenv("M33MU_FUSB302_ADDR")) != 0 && p[0] != '\0') g.addr = (mm_u32)strtoul(p, 0, 0) & 0x7fu;

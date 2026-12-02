@@ -212,9 +212,14 @@ emu.run(0.6)
   `rp2350_upports.c` for one that follows Main Expander outputs. Add its line
   to the table in `rp2350_models.c`: attach, monitor command, counters at
   exit, and what it does when the board loses power (`power_cycle`).
+  Where the part sits (bus, address, MCU lines, expander pins) and the
+  resistors on those lines come from `rp2350_board.h` and `rp2350_board.c`,
+  named after the schematic nets; the model's variables only override them.
   A line the model drives (an INT, a detect pin) goes through
   `rp2350_pads.h`: a driver, open-drain or strong, and `mm_rp2350_pads_set`;
   SIO, the PIO blocks and the GPIO interrupts all read the level it gives.
+  A model that acts on a line the MCU drives (a RESET, an EN) watches it
+  with `mm_rp2350_pads_watch`.
 - Add its variable to [the environment table](rp2350-flipper-one.md#environment),
   its monitor command to [gdb-monitor.md](gdb-monitor.md), its f1emu call to
   the README, and its row to [the board](#the-board) here; turn it on in

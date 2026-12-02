@@ -17,6 +17,7 @@
  */
 #include <string.h>
 #include "rp2350/rp2350_pads.h"
+#include "rp2350/rp2350_board.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_pio.h"
 #include "rp2350/rp2350_timers.h"
@@ -28,51 +29,23 @@
 /* The RP2350 pad pull, about 50k: a board resistor below it wins over it. */
 #define PAD_PULL_OHMS 50000u
 
-/* Flipper One's resistors on the MCU's lines (Control A.4 and Main A.4
- * schematics; through the X4/X8 interconnect where the line goes on). */
-static const struct {
-    int gpio;
-    mm_bool up;
-    mm_u32 ohms;
-} k_board_pulls[] = {
-    {0, MM_TRUE, 10000u},   /* QSPI_SS1, R24 */
-    {1, MM_FALSE, 100000u}, /* nBOOT_DISABLE, R93 */
-    {5, MM_FALSE, 100000u}, /* DISPLAY_TE, R59 */
-    {7, MM_FALSE, 100000u}, /* Haptic_EN, R82 */
-    {9, MM_TRUE, 2200u},    /* TOUCHPAD_RDY, R77 */
-    {11, MM_FALSE, 100000u}, /* LED_POWER_EN, R3 */
-    {13, MM_FALSE, 100000u}, /* DISPLAY_BACKLIGHT_EN, R62 */
-    {20, MM_TRUE, 2200u},   /* I2C control SDA, R19 */
-    {21, MM_TRUE, 2200u},   /* I2C control SCL, R20 */
-    {22, MM_TRUE, 4700u},   /* I2C main SDA, R21 */
-    {23, MM_TRUE, 4700u},   /* I2C main SCL, R22 */
-    {25, MM_TRUE, 47000u},  /* CPU SPI CS, R23 */
-    {34, MM_TRUE, 47000u},  /* AUDIO_HEADSET_INT, R403 on Main */
-    /* MAIN_BOARD_RESET, R86; on Main it reaches EXPANDER_RSTn and RESET_L
-     * through diodes that pass only a low, each with its own pull-up */
-    {38, MM_TRUE, 10000u},
-    {39, MM_TRUE, 47000u},  /* MAIN_EXPANDER_INTn, R16 on Main */
-    {42, MM_TRUE, 47000u},  /* CPU_INTn, R9 on Main */
-    {43, MM_TRUE, 10000u},  /* KEY_LED_EXPANDER_RSTn, R31 */
-    {46, MM_TRUE, 10000u},  /* KEY_LED_EXPANDER_INTn, R30 */
-};
-#define N_BOARD_PULLS (sizeof(k_board_pulls) / sizeof(k_board_pulls[0]))
-
 /* the board's pulls: those that beat the pad's pull, those that do not */
 static mm_u64 g_strong, g_strong_up, g_weak, g_weak_up;
 static mm_bool g_pulls_done;
 
 static void board_pulls(void)
 {
-    size_t i;
+    mm_u32 i, n;
+    const struct mm_rp2350_board_pull *p;
     if (g_pulls_done) return;
-    for (i = 0; i < N_BOARD_PULLS; ++i) {
-        mm_u64 bit = 1ull << k_board_pulls[i].gpio;
-        mm_bool strong = k_board_pulls[i].ohms < PAD_PULL_OHMS ? MM_TRUE : MM_FALSE;
+    p = mm_rp2350_board_pulls(&n);
+    for (i = 0; i < n; ++i) {
+        mm_u64 bit = 1ull << p[i].gpio;
+        mm_bool strong = p[i].ohms < PAD_PULL_OHMS ? MM_TRUE : MM_FALSE;
         if (strong) g_strong |= bit;
         else g_weak |= bit;
-        if (k_board_pulls[i].up && strong) g_strong_up |= bit;
-        if (k_board_pulls[i].up && !strong) g_weak_up |= bit;
+        if (p[i].up && strong) g_strong_up |= bit;
+        if (p[i].up && !strong) g_weak_up |= bit;
     }
     g_pulls_done = MM_TRUE;
 }
