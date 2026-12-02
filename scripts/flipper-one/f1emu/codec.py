@@ -100,3 +100,34 @@ def parse_message(payload):
         else:
             raise ValueError(f"Unexpected protobuf wire type {wire_type}")
     return fields
+
+
+# Flipper_One_Frame.Encoding (assets/proto/frame.proto)
+ENCODING_PLAIN = 0
+ENCODING_RUN_LENGTH = 1
+
+
+def decode_frame(encoding, data):
+    """The pixels of a Frame's data: PLAIN as is; RUN_LENGTH is opcodes, one
+    with the high bit set followed by (op & 0x7F) pixels as they are,
+    otherwise by one pixel repeated (op & 0x7F) times."""
+    if encoding == ENCODING_PLAIN:
+        return bytes(data)
+    if encoding != ENCODING_RUN_LENGTH:
+        raise ValueError(f"frame encoding {encoding} is not supported")
+    out = bytearray()
+    i = 0
+    while i < len(data):
+        op = data[i]
+        count = op & 0x7F
+        if op & 0x80:
+            if i + 1 + count > len(data):
+                raise ValueError("RUN_LENGTH frame data ends inside a literal run")
+            out += data[i + 1:i + 1 + count]
+            i += 1 + count
+        else:
+            if i + 1 >= len(data):
+                raise ValueError("RUN_LENGTH frame data ends inside a repeat")
+            out += bytes([data[i + 1]]) * count
+            i += 2
+    return bytes(out)

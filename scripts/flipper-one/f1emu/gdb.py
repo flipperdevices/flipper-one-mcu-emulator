@@ -68,6 +68,12 @@ class Gdb:
                 continue
             return reply == "OK", out
 
+    def packet(self, payload):
+        """Send one GDB remote packet (e.g. "Z0,10030a30,2") and return the
+        reply."""
+        self.send(payload)
+        return self._read_packet()
+
     def must(self, text):
         ok, out = self.monitor(text)
         if not ok:

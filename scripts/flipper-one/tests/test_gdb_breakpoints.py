@@ -59,8 +59,7 @@ class SoftwareBreakpointTest(unittest.TestCase):
         self.emu.close()
 
     def packet(self, text):
-        self.gdb.send(text)
-        return self.gdb._read_packet()
+        return self.gdb.packet(text)
 
     def mem(self, addr, length):
         return bytes.fromhex(self.packet(f"m{addr:x},{length:x}"))

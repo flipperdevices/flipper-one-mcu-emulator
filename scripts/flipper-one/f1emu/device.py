@@ -182,9 +182,11 @@ class RpcSession:
         finally:
             self.send(codec.FIELD_STOP_VIRTUAL_DISPLAY, b"")
         frame = codec.parse_message(message[codec.FIELD_FRAME])
-        width, height, encoding, data = frame.get(1, 0), frame.get(2, 0), frame.get(3, 0), frame.get(5, b"")
-        if encoding != 0:
-            raise RuntimeError(f"frame encoding {encoding} is not supported")
+        width, height, encoding = frame.get(1, 0), frame.get(2, 0), frame.get(3, 0)
+        try:
+            data = codec.decode_frame(encoding, frame.get(5, b""))
+        except ValueError as error:
+            raise RuntimeError(str(error)) from None
         if len(data) != width * height:
             raise RuntimeError(f"frame is {len(data)} bytes, expected {width}x{height}")
         return width, height, data

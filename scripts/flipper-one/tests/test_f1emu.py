@@ -31,6 +31,11 @@ class CodecTest(unittest.TestCase):
         inner = codec.parse_message(codec.parse_message(msg[1:])[codec.FIELD_BUTTON_EVENT])
         self.assertEqual(inner, {1: 8, 2: 2})
 
+    def test_run_length_frame(self):
+        data = bytes([0x03, 0x10, 0x82, 0x01, 0x02, 0x00, 0x05, 0x01, 0xff])
+        self.assertEqual(codec.decode_frame(codec.ENCODING_RUN_LENGTH, data),
+                         bytes([0x10, 0x10, 0x10, 0x01, 0x02, 0xff]))
+
     def test_prompt(self):
         self.assertTrue(codec.at_prompt(b"uptime\r\nUptime: 0h0m3s\r\n\x1b[0mcontrol>: "))
         self.assertFalse(codec.at_prompt(b"control>: uptime\r\nUptime"))
