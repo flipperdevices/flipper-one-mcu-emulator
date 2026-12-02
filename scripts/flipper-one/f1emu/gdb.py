@@ -8,6 +8,10 @@ class GdbError(RuntimeError):
     pass
 
 
+class LockupError(GdbError):
+    """The core locked up (a fault it could not take) while the device ran."""
+
+
 class Gdb:
     def __init__(self, port, host="127.0.0.1", connect_timeout=30.0, io_timeout=300.0):
         """Connect, and wait for the stop reply m33mu sends to a new client: a

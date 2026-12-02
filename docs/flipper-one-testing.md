@@ -189,15 +189,19 @@ emu.run(0.6)
 1. Keep the work dir and read `rtt.log` (the firmware log, crash dumps
    included), `m33mu.log` (faults, timeouts, model statistics at exit) and
    the logs of the models involved.
-2. Break in the firmware from a test: `emu.gdb.packet("Z0,<addr>,2")`, then
+2. `LockupError` from `emu.run()`: the core locked up (a fault it could not
+   take) during that run; `emu.lockup()` tells whether it still is and its PC,
+   `m33mu.log` has the faults before it. A watchdog or `gdb.must("reset")`
+   ends it.
+3. Break in the firmware from a test: `emu.gdb.packet("Z0,<addr>,2")`, then
    `emu.run(seconds)`; the core stops with PC at the breakpoint. Take the
    address from the firmware ELF of the same build (`arm-none-eabi-nm`): a
    rebuild moves functions. `scripts/flipper-one/tests/test_gdb_breakpoints.py`
    shows the steps. To debug by hand, start m33mu with `--gdb --port N` and
    connect `arm-none-eabi-gdb` (in the firmware toolchain) with the ELF.
-3. Trace a block: `M33MU_USB_TRACE=1` (USB controller), `M33MU_I2C1_TRACE=1`
+4. Trace a block: `M33MU_USB_TRACE=1` (USB controller), `M33MU_I2C1_TRACE=1`
    (I2C1 slave), `M33MU_PROT_TRACE=1` (memory protection faults).
-4. Profile a slow test with `perf record` on the m33mu process, in a container
+5. Profile a slow test with `perf record` on the m33mu process, in a container
    started with `--privileged` and Ubuntu's `linux-tools-generic`.
 
 ## Change the emulator

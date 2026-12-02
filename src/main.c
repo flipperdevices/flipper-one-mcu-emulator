@@ -1602,7 +1602,8 @@ static mm_bool parse_u32(const char *s, mm_u32 *out);
 
 /* Under a debugger, a run ended by a lockup goes on with the core locked up (see
  * g_core_locked). A debugging session is told with a stop; a harness running for
- * a stretch of virtual time (`monitor run-for`) just sees nothing more happen. */
+ * a stretch of virtual time (`monitor run-for`) runs on to its deadline and reads
+ * the lockup with `monitor lockup`. */
 static mm_bool hold_lockup(mm_bool opt_gdb, struct mm_gdb_stub *gdb, mm_bool *done,
                            struct mm_cpu *cpu)
 {
@@ -1615,6 +1616,9 @@ static mm_bool hold_lockup(mm_bool opt_gdb, struct mm_gdb_stub *gdb, mm_bool *do
     }
     *done = MM_FALSE;
     g_core_locked = MM_TRUE;
+    gdb->lockups++;
+    gdb->locked = MM_TRUE;
+    gdb->lockup_pc = cpu->r[15];
     cpu->sleeping = MM_TRUE;
     printf("[LOCKUP] core locked up until the next reset\n");
     if (mm_gdb_stub_should_run(gdb) && mm_gdb_stub_cycles_to_deadline(gdb) == (mm_u64)-1) {
@@ -5362,6 +5366,7 @@ int main(int argc, char **argv)
             gdb.vcycles = &execution.clock.virtual_cycles;
             gdb.cpu_hz = cpu_hz;
             g_core_locked = MM_FALSE;           /* a reset ends a lockup */
+            gdb.locked = MM_FALSE;
             (void)mm_execution_state_signal_set_cpu_hz(&execution, cpu_hz);
             if (fault_clock_count > 0u) {
                 mm_u8 i;

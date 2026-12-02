@@ -440,6 +440,33 @@ void mm_rp2350_timers_reset(void)
     }
 }
 
+/* Cycles until the next armed alarm of a running timer fires, (mm_u64)-1
+ * when none is armed: a sleeping core is woken for it, not at the next
+ * SysTick or run-for deadline. */
+mm_u64 mm_rp2350_timers_next_event(void)
+{
+    mm_u64 hz = RP2350_CLOCK_GET_HZ();
+    mm_u64 cycles_per_us = (hz < 1000000ull) ? 1u : (hz / 1000000ull);
+    mm_u64 best = (mm_u64)-1;
+    int i;
+    mm_u32 k;
+    for (i = 0; i < 2; ++i) {
+        const struct rp2350_timer *t = &g_timers[i];
+        mm_u32 low = (mm_u32)(t->time_us & 0xffffffffu);
+        if ((t->pause & 1u) != 0u || t->armed == 0u) continue;
+        for (k = 0; k < 4u; ++k) {
+            mm_u64 us, cycles;
+            if ((t->armed & (1u << k)) == 0u) continue;
+            us = (mm_u64)(mm_u32)(t->alarm[k] - low);
+            if (us == 0u) us = 1ull << 32; /* due at the next wrap */
+            cycles = us * cycles_per_us;
+            cycles = cycles > g_cycle_accum ? cycles - g_cycle_accum : 1u;
+            if (cycles < best) best = cycles;
+        }
+    }
+    return best;
+}
+
 void mm_rp2350_timers_tick(mm_u64 cycles)
 {
     mm_u64 hz = RP2350_CLOCK_GET_HZ();

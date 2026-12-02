@@ -241,6 +241,9 @@ void mm_gdb_stub_init(struct mm_gdb_stub *stub)
     stub->run_deadline_set = MM_FALSE;
     stub->run_deadline = 0u;
     stub->request_power_cycle = MM_FALSE;
+    stub->lockups = 0u;
+    stub->locked = MM_FALSE;
+    stub->lockup_pc = 0u;
     stub->flash_timing = 0;
 }
 
@@ -1336,6 +1339,10 @@ static mm_bool gdb_monitor_harness(struct mm_gdb_stub *stub, struct mm_memmap *m
         stub->run_deadline = mm_gdb_stub_vtime(stub) + (v * stub->cpu_hz) / 1000000u;
         stub->run_deadline_set = MM_TRUE;
         harness_reply(stub, 0);
+    } else if (strcmp(cmd, "lockup") == 0) {
+        snprintf(line, sizeof(line), "locked %d\ncount %u\npc 0x%08x\n", stub->locked ? 1 : 0,
+                 (unsigned)stub->lockups, (unsigned)stub->lockup_pc);
+        harness_reply(stub, line);
     } else if (strcmp(cmd, "power-cycle") == 0) {
         stub->request_power_cycle = MM_TRUE;
         harness_reply(stub, 0);

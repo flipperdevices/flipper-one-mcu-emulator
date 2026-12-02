@@ -62,6 +62,11 @@ struct mm_gdb_stub {
     mm_bool run_deadline_set;
     mm_u64 run_deadline;
     mm_bool request_power_cycle;
+    /* lockups since the start (`monitor lockup`): the run loop counts them,
+     * keeps whether the core is locked up now and where it was */
+    mm_u32 lockups;
+    mm_bool locked;
+    mm_u32 lockup_pc;
     const struct mm_flash_timing *flash_timing;
 };
 

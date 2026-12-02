@@ -122,6 +122,10 @@ or until another master writes memory. Loops that poll a device, a timer or a
 GPIO are not fixed points and run as they are. The UARTs move a character per
 character time while the core sleeps, as they do while it runs.
 
+A sleeping core wakes at the next of: SysTick, an armed TIMER0/1 alarm, a
+device model's event, the next UART character, the `run-for` deadline. So an
+alarm (a pico-sdk `sleep_us`, an alarm pool) fires at its microsecond.
+
 GPIO interrupts work as on the chip for core 0: `INTR` (input levels, edges
 latched in virtual time and cleared by writing 1), `PROC0_INTE`/`INTF`/`INTS`
 and the secure `IRQSUMMARY` raise `IO_IRQ_BANK0`. Edges of the device models'

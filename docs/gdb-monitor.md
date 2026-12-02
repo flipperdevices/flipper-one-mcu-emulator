@@ -40,6 +40,7 @@ after `z0` it resumes with the instruction the breakpoint replaced.
 | `vtime` | `vtime <cycles> <hz>`: virtual cycles since start, across resets, and the current core clock |
 | `run-for <us>` | the next `c` stops (`S05`) after `us` microseconds of virtual time, or earlier at a breakpoint or a power cut. A core asleep in WFI does not sleep past it |
 | `run-for off` | drop the deadline |
+| `lockup` | `locked 0\|1` (the core is locked up now: a fault it could not take; only a reset ends it), `count` (lockups since the start), `pc` (the core's PC at the last one). A `run-for` goes on through a lockup to its deadline |
 
 ## Power
 

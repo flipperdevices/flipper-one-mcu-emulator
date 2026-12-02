@@ -15,7 +15,7 @@ import tempfile
 import time
 import uuid
 
-from .gdb import Gdb, GdbError
+from .gdb import Gdb, GdbError, LockupError
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 EMU_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
@@ -114,6 +114,7 @@ class Emulator:
         self.gdb = None
         self._rx = {base: b"" for base in self.uarts}
         self._rx[USB] = b""
+        self._lockups = 0
 
     def _default_binary(self):
         for rel in ("build-linux/m33mu", "build/m33mu"):
@@ -225,6 +226,19 @@ class Emulator:
         reply = self.gdb.cont()
         if reply != "S05":
             raise GdbError(f"core stopped with {reply} (see {self.workdir}/m33mu.log)")
+        state = self.lockup()
+        if state["count"] != self._lockups:
+            self._lockups = state["count"]
+            raise LockupError(f"the core locked up at pc 0x{state['pc']:08x}"
+                              f"{'' if state['locked'] else ', then a reset'}"
+                              f" (see {self.workdir}/rtt.log and m33mu.log)")
+
+    def lockup(self):
+        """{"locked": still locked up, "count": lockups so far, "pc": where the
+        last one happened}. A locked-up core runs nothing until a reset (the
+        watchdog's, or `gdb.must("reset")`); run() raises LockupError for one."""
+        state = dict(line.split(" ", 1) for line in self.gdb.must("lockup").splitlines() if line)
+        return {"locked": state["locked"] == "1", "count": int(state["count"]), "pc": int(state["pc"], 16)}
 
     def power_cycle(self):
         """Off and on again: RAM cleared, flash and OTP kept. UART input queued

@@ -678,7 +678,7 @@ mm_u64 mm_rp2350_extra_next_event(void)
     /* the next TE edge of the display model (M33MU_JD9853), so a sleeping
      * core sees the pin change and its GPIO interrupt; and the next UART
      * character, so a transfer goes on at its baud rate while the core
-     * sleeps between FIFO interrupts */
+     * sleeps between FIFO interrupts; and the next TIMER alarm */
     mm_u64 at = mm_rp2350_jd9853_next_event();
     mm_u64 uart = mm_rp2350_pl011_next_event();
     if (uart < at) at = uart;
@@ -689,6 +689,10 @@ mm_u64 mm_rp2350_extra_next_event(void)
     {
         mm_u64 ev = mm_rp2350_ev_next(); /* device model events */
         if (ev < at) at = ev;
+    }
+    {
+        mm_u64 alarm = mm_rp2350_timers_next_event(); /* TIMER0/1 alarms */
+        if (alarm < at) at = alarm;
     }
     return at;
 }

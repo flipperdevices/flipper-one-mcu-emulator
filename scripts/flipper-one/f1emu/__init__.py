@@ -9,6 +9,7 @@
 
 from .device import Device, RpcSession, write_png
 from .emulator import BOARD_MODELS, UART0, UART1, USB, Emulator
+from .gdb import GdbError, LockupError
 from .ucsi import Ucsi, UcsiError
 
-__all__ = ["BOARD_MODELS", "UART0", "UART1", "USB", "Device", "Emulator", "RpcSession", "Ucsi", "UcsiError", "write_png"]
+__all__ = ["BOARD_MODELS", "UART0", "UART1", "USB", "Device", "Emulator", "GdbError", "LockupError", "RpcSession", "Ucsi", "UcsiError", "write_png"]
