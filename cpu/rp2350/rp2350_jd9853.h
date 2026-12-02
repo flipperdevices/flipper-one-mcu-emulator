@@ -16,9 +16,6 @@
 /* MM_TRUE when M33MU_JD9853 is set to something other than "" or "0". */
 mm_bool mm_rp2350_jd9853_enabled(void);
 
-/* OR the TE level at the current virtual time into high or low (bit n =
- * GPIOn).  Nothing when the model is off. */
-void mm_rp2350_jd9853_pads(mm_u64 *high, mm_u64 *low);
 
 /* Cycles until the next TE edge, (mm_u64)-1 when the model is off. */
 mm_u64 mm_rp2350_jd9853_next_event(void);

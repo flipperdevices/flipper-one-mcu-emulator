@@ -9,6 +9,7 @@
 #include "rp2350/rp2350_pwm.h"
 #include "rp2350/cpu_config.h"
 #include "rp2350/rp2350_mmio.h"
+#include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_extra.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_jd9853.h"
@@ -1377,21 +1378,17 @@ void mm_rp2350_sio_drive(mm_u64 *oe_out, mm_u64 *out_out)
     if (out_out != 0) *out_out = out & sio_pins;
 }
 
-/* Pads driven by SIO, for the PIO model to fold into its input view. */
-void mm_rp2350_sio_pad_state(mm_u32 *out_lo, mm_u32 *out_hi, mm_u32 *oe_lo, mm_u32 *oe_hi)
+/* External drive on GPIO0..47 (bit n): a test (`monitor gpio`), the mm_gpio
+ * external input writer, the models that hold a line (rp2350_pads.c) */
+static int ext_driver(void)
 {
-    if (out_lo != 0) *out_lo = sio.out_lo;
-    if (out_hi != 0) *out_hi = sio.out_hi;
-    if (oe_lo != 0) *oe_lo = sio.oe_lo;
-    if (oe_hi != 0) *oe_hi = sio.oe_hi;
+    static int id = -1;
+    if (id < 0) id = mm_rp2350_pads_driver("external", MM_RP2350_PAD_STRONG);
+    return id;
 }
 
-/* External drive on GPIO0..47 (bit n), set through the mm_gpio external
- * input writer by a host circuit or signal replay. */
-static mm_u64 g_ext_level;
-static mm_u64 g_ext_valid;
-
 #define RP2350_GPIO_COUNT 48u
+#define GPIO_PADS48 0xffffffffffffull
 #define RP2350_PAD_PDE (1u << 2)
 #define RP2350_PAD_PUE (1u << 3)
 #define RP2350_PAD_OD  (1u << 7)
@@ -1402,42 +1399,30 @@ static mm_u8 g_pub_level[RP2350_GPIO_COUNT];
 static struct mm_gpio_pad_config g_pub_cfg[RP2350_GPIO_COUNT];
 static mm_bool g_pub_valid;
 
-void mm_rp2350_gpio_external(mm_u64 *level_out, mm_u64 *valid_out)
+/* pads whose output is off: OD (output disable) or ISO (isolated) set */
+mm_u64 mm_rp2350_pad_output_off(void)
 {
-    if (level_out != 0) *level_out = g_ext_level;
-    if (valid_out != 0) *valid_out = g_ext_valid;
+    static mm_u32 gen = 0u;
+    static mm_u64 off = 0u;
+    mm_u32 pin;
+    if (gen != g_bank_gen) {
+        off = 0u;
+        for (pin = 0; pin < RP2350_GPIO_COUNT; ++pin) {
+            if ((pads_bank0.regs[(4u + 4u * pin) / 4u] & (RP2350_PAD_OD | RP2350_PAD_ISO)) != 0u) off |= 1ull << pin;
+        }
+        gen = g_bank_gen;
+    }
+    return off;
 }
 
-/* GPIOs whose output driver is on: SIO with OE, or a PIO that owns the pin
- * and enables its output. Returns the driven mask and levels. */
+/* GPIOs whose output driver is on (rp2350_pads.c). Returns the driven mask
+ * and levels. */
 static mm_u64 rp2350_gpio_driven(mm_u64 *level_out)
 {
-    mm_u32 pio_lo = 0u, pio_hi = 0u, poe_lo = 0u, poe_hi = 0u;
-    mm_u64 driven = 0u;
-    mm_u64 level = 0u;
-    mm_u64 sio_out, sio_oe;
-    mm_u64 pio_out;
-    mm_u64 pio_oe;
-    mm_u32 n;
-    mm_rp2350_sio_drive(&sio_oe, &sio_out);
-    mm_rp2350_pio_pad_state(&pio_lo, &pio_hi, &poe_lo, &poe_hi);
-    pio_out = (mm_u64)pio_lo | ((mm_u64)pio_hi << 32);
-    pio_oe = (mm_u64)poe_lo | ((mm_u64)poe_hi << 32);
-    for (n = 0; n < RP2350_GPIO_COUNT; ++n) {
-        mm_u64 bit = 1ull << n;
-        mm_u32 fs = mm_rp2350_gpio_funcsel(n);
-        mm_u32 pad = pads_bank0.regs[(4u + 4u * n) / 4u];
-        if ((pad & (RP2350_PAD_OD | RP2350_PAD_ISO)) != 0u) continue;
-        if (fs == RP2350_FUNCSEL_SIO && (sio_oe & bit) != 0u) {
-            driven |= bit;
-            level |= sio_out & bit;
-        } else if ((pio_oe & bit) != 0u) {
-            driven |= bit;
-            level |= pio_out & bit;
-        }
-    }
-    if (level_out != 0) *level_out = level;
-    return driven;
+    mm_u64 oe = 0u, out = 0u;
+    mm_rp2350_pads_mcu(&oe, &out);
+    if (level_out != 0) *level_out = out & oe & GPIO_PADS48;
+    return oe & GPIO_PADS48;
 }
 
 void mm_rp2350_gpio_publish(void)
@@ -1481,26 +1466,17 @@ void mm_rp2350_gpio_publish(void)
 void mm_rp2350_gpio_set_external(mm_u32 n, int level)
 {
     if (n >= RP2350_GPIO_COUNT) return;
-    if (level < 0) {
-        g_ext_valid &= ~(1ull << n);
-    } else {
-        g_ext_valid |= 1ull << n;
-        if (level) g_ext_level |= 1ull << n;
-        else g_ext_level &= ~(1ull << n);
-    }
+    if (level < 0) mm_rp2350_pads_release(ext_driver(), 1ull << n);
+    else mm_rp2350_pads_set(ext_driver(), 1ull << n, level ? (1ull << n) : 0u);
 }
 
 static mm_bool rp2350_gpio_set_external_input_cb(void *opaque, int bank, int pin,
                                                  mm_bool level, mm_u64 late_cycles)
 {
-    mm_u32 n;
     (void)opaque;
     (void)late_cycles;
     if (bank < 0 || bank > 2 || pin < 0 || pin > 15) return MM_FALSE;
-    n = (mm_u32)bank * 16u + (mm_u32)pin;
-    g_ext_valid |= 1ull << n;
-    if (level) g_ext_level |= 1ull << n;
-    else g_ext_level &= ~(1ull << n);
+    mm_rp2350_gpio_set_external((mm_u32)bank * 16u + (mm_u32)pin, level ? 1 : 0);
     return MM_TRUE;
 }
 
@@ -1530,53 +1506,10 @@ mm_u64 mm_rp2350_pad_pullups(void)
  */
 static void sio_sync_inputs(void)
 {
-    mm_u32 pio_lo = 0u;
-    mm_u32 pio_hi = 0u;
-    mm_u32 oe_lo = 0u;
-    mm_u32 oe_hi = 0u;
-    mm_u64 pu = mm_rp2350_pad_pullups();
-    mm_u64 driven;
-    mm_u64 ext;
-    mm_u64 soe, sout;
-    mm_u32 soe_lo, soe_hi, sout_lo, sout_hi;
-
-    /* SIO on the pads: its function selected, IO_BANK0 overrides applied */
-    mm_rp2350_sio_drive(&soe, &sout);
-    soe_lo = (mm_u32)soe;
-    soe_hi = (mm_u32)(soe >> 32);
-    sout_lo = (mm_u32)sout;
-    sout_hi = (mm_u32)(sout >> 32);
-    mm_rp2350_pio_pad_state(&pio_lo, &pio_hi, &oe_lo, &oe_hi);
-    /* SIO-driven pins read their output, PIO-driven pins the PIO level,
-     * undriven pins their pull (was: always the SIO output latch). */
-    sio.in_lo = (sout_lo & soe_lo & ~oe_lo) | (pio_lo & oe_lo) |
-                ((mm_u32)pu & ~soe_lo & ~oe_lo);
-    sio.in_hi = (sout_hi & soe_hi & ~oe_hi) | (pio_hi & oe_hi) |
-                ((mm_u32)(pu >> 32) & ~soe_hi & ~oe_hi);
-    /* pins device models hold (the PCAL6416A INT lines with their pull-ups) */
-    {
-        mm_u64 high = 0u;
-        mm_u64 low = 0u;
-        if (mm_rp2350_i2c_dev_pads(&high, &low)) {
-            sio.in_lo = (sio.in_lo | ((mm_u32)high & ~soe_lo & ~oe_lo)) & ~(mm_u32)low;
-            sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~soe_hi & ~oe_hi)) & ~(mm_u32)(low >> 32);
-        }
-    }
-    /* TE output of the display panel (M33MU_JD9853=1) */
-    if (mm_rp2350_jd9853_enabled()) {
-        mm_u64 high = 0u;
-        mm_u64 low = 0u;
-        mm_rp2350_jd9853_pads(&high, &low);
-        sio.in_lo = (sio.in_lo | ((mm_u32)high & ~soe_lo & ~oe_lo)) & ~((mm_u32)low & ~soe_lo & ~oe_lo);
-        sio.in_hi = (sio.in_hi | ((mm_u32)(high >> 32) & ~soe_hi & ~oe_hi)) & ~((mm_u32)(low >> 32) & ~soe_hi & ~oe_hi);
-    }
-    if (g_ext_valid != 0u) {
-        /* an external circuit beats the pull */
-        driven = rp2350_gpio_driven(0);
-        ext = g_ext_valid & ~driven;
-        sio.in_lo = (sio.in_lo & ~(mm_u32)ext) | ((mm_u32)g_ext_level & (mm_u32)ext);
-        sio.in_hi = (sio.in_hi & ~(mm_u32)(ext >> 32)) | ((mm_u32)(g_ext_level >> 32) & (mm_u32)(ext >> 32));
-    }
+    /* the line levels (rp2350_pads.c): the MCU's drive, pulls, the parts */
+    mm_u64 level = mm_rp2350_pads_levels();
+    sio.in_lo = (mm_u32)level;
+    sio.in_hi = (mm_u32)(level >> 32) & 0xffffu;
 }
 
 static mm_bool resets_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 *value_out)
@@ -3187,7 +3120,7 @@ void mm_rp2350_mmio_reset(void)
     memset(&io_qspi, 0, sizeof(io_qspi));
     memset(&pads_bank0, 0, sizeof(pads_bank0));
     memset(&pads_qspi, 0, sizeof(pads_qspi));
-    /* g_ext_level/g_ext_valid stay: what drives a pin from outside the
+    /* the external drive stays (rp2350_pads.c): what drives a pin from outside the
      * MCU (a plugged jack, a device's line) does not change with its reset */
     g_pub_valid = MM_FALSE;
     g_irq_level = 0u;

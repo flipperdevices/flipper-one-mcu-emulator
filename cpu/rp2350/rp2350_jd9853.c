@@ -33,6 +33,7 @@
 #include <string.h>
 #include "rp2350/rp2350_jd9853.h"
 #include "rp2350/rp2350_mmio.h"
+#include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_timers.h"
 
 static struct {
@@ -60,6 +61,8 @@ static mm_u64 env_u64(const char *name, mm_u64 def)
     return strtoull(v, 0, 0);
 }
 
+static void te_pads(void *ctx, mm_u64 *high, mm_u64 *low);
+
 static void load_env(void)
 {
     const char *v = getenv("M33MU_JD9853");
@@ -73,6 +76,7 @@ static void load_env(void)
     if (g.te_us == 0u || g.te_us * g.hz >= 1000000u) g.te_us = 1000000u / g.hz / 2u;
     printf("[JD9853] TE on GPIO%d, %llu Hz, high %llu us of each frame\n",
            g.pin, (unsigned long long)g.hz, (unsigned long long)g.te_us);
+    mm_rp2350_pads_source("panel TE", MM_RP2350_PAD_STRONG, te_pads, 0);
     g.frame_path = getenv("M33MU_JD9853_FRAME");
     if (g.frame_path != 0 && g.frame_path[0] == '\0') g.frame_path = 0;
     if (g.frame_path != 0) {
@@ -112,7 +116,15 @@ static void timing(mm_u64 *period, mm_u64 *high)
     if (*high == 0u || *high >= *period) *high = *period / 2u;
 }
 
-void mm_rp2350_jd9853_pads(mm_u64 *high, mm_u64 *low)
+static void te_level(mm_u64 *high, mm_u64 *low);
+
+static void te_pads(void *ctx, mm_u64 *high, mm_u64 *low)
+{
+    (void)ctx;
+    te_level(high, low);
+}
+
+static void te_level(mm_u64 *high, mm_u64 *low)
 {
     mm_u64 period, hi;
     mm_u64 bit;

@@ -31,6 +31,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include "rp2350/rp2350_pio.h"
+#include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_dma.h"
@@ -187,6 +188,7 @@ static mm_u64 g_pio_owner[PIO_COUNT];  /* pins whose FUNCSEL selects this block 
 static mm_u64 g_sio_out;
 static mm_u64 g_sio_oe;
 static mm_u64 g_pullups = 0u;
+static mm_u64 g_out_off = 0u; /* pads with OD or ISO set */
 static mm_u64 g_over[6]; /* oe inv/low/high, out inv/low/high */
 
 static mm_u64 apply_over(mm_u64 v, mm_u64 inv, mm_u64 lo, mm_u64 hi)
@@ -215,6 +217,7 @@ static mm_u64 g_now; /* emulated time of the PIO cycle being run */
  * slave model, M33MU_INA219=1).  g_ext_low = pads it currently pulls low. */
 static mm_bool g_ext_on = MM_FALSE;
 static mm_u64 g_ext_low = 0u;
+static int g_ext_id = -1;    /* its pads driver (rp2350_pads.c) */
 static mm_bool g_pio_trace;
 static mm_bool g_trace_checked;
 
@@ -318,6 +321,7 @@ static void pio_pads_snapshot(void)
             }
         }
         g_pullups = mm_rp2350_pad_pullups();
+        g_out_off = mm_rp2350_pad_output_off();
         mm_rp2350_gpio_overrides(g_over);
         last_gen = gen;
     }
@@ -340,18 +344,11 @@ static void pio_pads_refresh(void)
         driven |= own;
     }
     level |= g_sio_out & g_sio_oe & ~driven;
-    level |= g_pullups & ~g_sio_oe & ~driven; /* pad pull-ups on undriven pins */
-    {
-        /* Undriven pins read what an external circuit drives. */
-        mm_u64 ext_level = 0u;
-        mm_u64 ext_valid = 0u;
-        mm_u64 undriven;
-        mm_rp2350_gpio_external(&ext_level, &ext_valid);
-        undriven = ext_valid & ~(driven | g_sio_oe);
-        level = (level & ~undriven) | (ext_level & undriven);
-    }
-    if (g_ext_on) level &= ~g_ext_low;        /* an open-drain device wins */
-    g_pad_level = level;
+    driven |= g_sio_oe;
+    driven &= ~g_out_off;
+    /* pulls and the board's parts on top (rp2350_pads.c), the PIO bus
+     * devices' open-drain SDA among them */
+    g_pad_level = mm_rp2350_pads_resolve(driven, level, g_pullups);
     g_pads_dirty = MM_FALSE;
 }
 
@@ -387,9 +384,13 @@ static mm_bool pio_wave_in(mm_u64 t0, mm_u64 cycles)
 static void pio_ext_step(void)
 {
     mm_u32 guard;
+    if (g_ext_id < 0) g_ext_id = mm_rp2350_pads_driver("PIO bus devices", MM_RP2350_PAD_OPEN_DRAIN);
     for (guard = 0; guard < 4u; ++guard) {
         mm_u64 low = mm_rp2350_i2c_pio_pads(pio_pad_levels());
         if (low == g_ext_low) break;
+        /* the lines the bus devices hold low, released where they let go */
+        mm_rp2350_pads_set(g_ext_id, low | g_ext_low, 0u);
+        mm_rp2350_pads_release(g_ext_id, g_ext_low & ~low);
         g_ext_low = low;
         g_pads_dirty = MM_TRUE;
     }
@@ -1355,6 +1356,7 @@ void mm_rp2350_pio_reset(void)
     g_pads_dirty = MM_TRUE;
     g_ext_on = mm_rp2350_i2c_has_devices(MM_RP2350_I2C_PIO);
     g_ext_low = 0u;
+    if (g_ext_id >= 0) mm_rp2350_pads_release(g_ext_id, ~0ull);
 }
 
 void mm_rp2350_pio_bind_nvic(struct mm_nvic *nvic)

@@ -19,6 +19,7 @@
 #include <string.h>
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_models.h"
+#include "rp2350/rp2350_pads.h"
 #include "rp2350/rp2350_timers.h"
 
 #define DEVS_PER_BUS 16u
@@ -70,9 +71,20 @@ mm_bool mm_rp2350_i2c_has_devices(mm_u32 bus)
     return (bus < MM_RP2350_I2C_BUSES && g_bus[bus].n != 0u) ? MM_TRUE : MM_FALSE;
 }
 
+static void dev_pads(void *ctx, mm_u64 *high, mm_u64 *low)
+{
+    (void)ctx;
+    (void)mm_rp2350_i2c_dev_pads(high, low);
+}
+
 void mm_rp2350_i2c_devices_init(void)
 {
+    static mm_bool done = MM_FALSE;
+    if (done) return;
+    done = MM_TRUE;
     mm_rp2350_models_attach(); /* every board model, rp2350_models.c */
+    /* the lines the devices hold (the expanders' INT with their pull-ups) */
+    mm_rp2350_pads_source("i2c devices", MM_RP2350_PAD_OPEN_DRAIN, dev_pads, 0);
 }
 
 static struct i2c_dev *cur_dev(mm_u32 bus)
