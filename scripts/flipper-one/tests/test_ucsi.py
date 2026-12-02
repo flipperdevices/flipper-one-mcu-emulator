@@ -72,6 +72,15 @@ class UcsiTest(unittest.TestCase):
     def fusb_log(self):
         return self.emu.log("fusb302.log")
 
+    def test_a_connect_raises_the_alert(self):
+        self.opm.alert()  # cleared by the read
+        self.set("partner", "src")
+        self.emu.run(1.5)
+        self.assertTrue(self.opm.alert())
+        self.assertFalse(self.opm.alert())
+        self.assertEqual(self.opm.wait_connector_change(), 1)
+        self.status()
+
     def test_version_and_capability(self):
         self.assertEqual(self.opm.version(), 0x0300)
         cap = self.opm.capability()

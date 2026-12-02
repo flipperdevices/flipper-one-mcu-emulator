@@ -260,14 +260,8 @@ static struct {
 
 static mm_u64 pads_driven_low(void)
 {
-    mm_u32 out_lo = 0u, out_hi = 0u, oe_lo = 0u, oe_hi = 0u;
-    mm_u64 over[6], out, oe;
-    mm_rp2350_sio_pad_state(&out_lo, &out_hi, &oe_lo, &oe_hi);
-    mm_rp2350_gpio_overrides(over);
-    out = (mm_u64)out_lo | ((mm_u64)out_hi << 32);
-    oe = (mm_u64)oe_lo | ((mm_u64)oe_hi << 32);
-    oe = ((oe ^ over[0]) & ~over[1]) | over[2];
-    out = ((out ^ over[3]) & ~over[4]) | over[5];
+    mm_u64 out, oe;
+    mm_rp2350_sio_drive(&oe, &out);
     return oe & ~out & 0xffffffffffffull;
 }
 

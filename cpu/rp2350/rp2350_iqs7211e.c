@@ -45,7 +45,8 @@
  * Windows: RDY low until a STOP to the device (or I2C_TIMEOUT, 100 ms if 0),
  * then released; every ACTIVE_MODE_RR (10 ms if 0) in stream mode, one report
  * period after an event in event mode.  The data a window reports is taken
- * when it opens; gestures and movement are cleared when it closes.
+ * when it opens; the gestures and movement it reported are cleared when it
+ * closes, those that came while it was open go to the next one.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -97,6 +98,7 @@ static struct {
     struct finger f[2];
     mm_u16 gesture;
     mm_bool moved;
+    mm_bool moved_open;     /* moved again while a window was open */
     mm_bool event;          /* something for event mode to report */
     mm_bool open;           /* RDY low */
     mm_bool reset_pending;  /* SW_RESET once the window closes */
@@ -184,6 +186,13 @@ static void open_window(mm_u64 t)
     mm_u32 timeout_ms = g.r[R_I2C_TIMEOUT] ? g.r[R_I2C_TIMEOUT] : 100u;
     if (g.open) return;
     snapshot();
+    g.moved_open = MM_FALSE;
+    if (g.r[R_GESTURES] != 0u || (g.r[R_INFO] & IF_MOVEMENT)) {
+        logf_head(t, "WINDOW");
+        fprintf(g.log, " reports gestures 0x%04x%s\n", (unsigned)g.r[R_GESTURES],
+                (g.r[R_INFO] & IF_MOVEMENT) ? ", movement" : "");
+        fflush(g.log);
+    }
     g.open = MM_TRUE;
     g.event = MM_FALSE;
     g.n_windows++;
@@ -209,8 +218,10 @@ static void close_window(mm_u64 t, mm_bool timed_out)
     g.open = MM_FALSE;
     rdy(MM_FALSE);
     mm_rp2350_ev_cancel(&g.ev_timeout);
-    g.gesture = 0u;
-    g.moved = MM_FALSE;
+    /* what the window reported is cleared; what came while it was open
+     * waits for the next one */
+    g.gesture &= (mm_u16)~g.r[R_GESTURES];
+    if (!g.moved_open) g.moved = MM_FALSE;
     if (timed_out) {
         g.n_timeouts++;
         logf_head(t, "WINDOW");
@@ -368,7 +379,10 @@ static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err
             return MM_FALSE;
         }
         f->down = MM_TRUE;
-        if (was) g.moved = MM_TRUE;
+        if (was) {
+            g.moved = MM_TRUE;
+            if (g.open) g.moved_open = MM_TRUE;
+        }
         logf_head(t, "FINGER");
         fprintf(g.log, " %s at %u,%u%s\n", name[5] == '2' ? "2" : "1", (unsigned)f->x, (unsigned)f->y,
                 was ? " (moved)" : " (down)");

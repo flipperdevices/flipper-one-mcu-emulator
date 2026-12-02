@@ -303,10 +303,6 @@ static void pio_pads_snapshot(void)
 {
     static mm_u32 last_gen = 0u;
     mm_u32 gen = mm_rp2350_bank_generation();
-    mm_u32 lo = 0u;
-    mm_u32 hi = 0u;
-    mm_u32 oe_lo = 0u;
-    mm_u32 oe_hi = 0u;
     mm_u32 pin;
     mm_u32 i;
 
@@ -325,9 +321,7 @@ static void pio_pads_snapshot(void)
         mm_rp2350_gpio_overrides(g_over);
         last_gen = gen;
     }
-    mm_rp2350_sio_pad_state(&lo, &hi, &oe_lo, &oe_hi);
-    g_sio_out = (mm_u64)lo | ((mm_u64)hi << 32);
-    g_sio_oe = (mm_u64)oe_lo | ((mm_u64)oe_hi << 32);
+    mm_rp2350_sio_drive(&g_sio_oe, &g_sio_out);
     g_pads_dirty = MM_TRUE;
 }
 

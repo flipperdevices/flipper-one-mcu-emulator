@@ -336,7 +336,7 @@ static void protocol_reset(void)
     g.soft_reset_sent = MM_FALSE;
     mm_rp2350_ev_cancel(&g.ev_receive);
     mm_rp2350_ev_cancel(&g.ev_delayed);
-    mm_typec_pd_partner_flush();
+    mm_typec_pd_partner_flush(MM_TRUE);
 }
 
 static void tx_done(mm_u64 t, mm_u32 type, mm_u32 ndo, mm_bool ok);

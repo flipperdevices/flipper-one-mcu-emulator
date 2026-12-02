@@ -359,11 +359,13 @@ class Emulator:
     def write(self, data, base=UART1):
         """Queue bytes for the firmware to receive."""
         data = bytes(data)
-        for i in range(0, len(data), 128):
+        # a monitor command is at most 255 characters: 96 bytes in hex and
+        # the command fit
+        for i in range(0, len(data), 96):
             if base == USB:
-                self.gdb.must(f"usb write {data[i:i + 128].hex()}")
+                self.gdb.must(f"usb write {data[i:i + 96].hex()}")
             else:
-                self.gdb.must(f"uart write 0x{base:x} {data[i:i + 128].hex()}")
+                self.gdb.must(f"uart write 0x{base:x} {data[i:i + 96].hex()}")
 
     def read(self, base=UART1):
         """What the firmware sent since the last read (no time passes)."""

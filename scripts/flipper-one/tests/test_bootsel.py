@@ -87,6 +87,21 @@ class BootselTest(unittest.TestCase):
         self.assertTrue(int(self.bootsel()["pads_low"], 16) >> DISPLAY_RESET & 1,
                         "the display reset was not low when the firmware called reboot()")
 
+    def test_overrides_drive_a_pad_only_through_its_function(self):
+        # IO_BANK0 OEOVER/OUTOVER act on the function the pin has selected:
+        # forced on and low, GPIO41 on SIO drives its pad low, GPIO40 on
+        # UART does not (no UART is driving it either)
+        def ctrl(pin, funcsel):
+            value = (3 << 14) | (2 << 12) | funcsel  # OEOVER high, OUTOVER low
+            addr = 0x40028004 + pin * 8
+            self.assertEqual(self.emu.gdb.packet(f"M{addr:x},4:{struct.pack('<I', value).hex()}"), "OK")
+        ctrl(40, 2)
+        ctrl(41, 5)
+        self.emu.write(b"power boot\r")
+        self.emu.run(0.5)
+        low = int(self.bootsel()["pads_low"], 16)
+        self.assertEqual((low >> 40 & 1, low >> 41 & 1), (0, 1))
+
     def test_a_reset_brings_the_firmware_back(self):
         self.emu.write(b"power boot\r")
         self.emu.run(0.5)

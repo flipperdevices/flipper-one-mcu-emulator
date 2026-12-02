@@ -88,6 +88,17 @@ class HostTest(unittest.TestCase):
         h = self.emu.host()
         self.assertEqual((h["phase"], h["cpustate"]), ("kernel", "online"))
 
+    def test_a_wake_during_suspend_calls_it_off(self):
+        # woken between suspend-req and suspend: Linux stays up
+        self.up()
+        self.emu.host("suspend")
+        self.emu.run(0.05)
+        self.assertEqual(self.emu.host()["cpustate"], "suspend-request")
+        self.emu.host("resume")
+        self.emu.run(0.5)
+        h = self.emu.host()
+        self.assertEqual((h["phase"], h["cpustate"]), ("kernel", "online"))
+
     def test_reboot_from_linux(self):
         self.up()
         self.emu.host("reboot")

@@ -63,6 +63,10 @@ mm_u64 mm_rp2350_pad_pullups(void);
 mm_u32 mm_rp2350_bank_generation(void);
 void mm_rp2350_gpio_overrides(mm_u64 masks[6]);
 void mm_rp2350_sio_pad_state(mm_u32 *out_lo, mm_u32 *out_hi, mm_u32 *oe_lo, mm_u32 *oe_hi);
+/* What SIO drives on the pads: OE and OUT after the IO_BANK0 OEOVER/OUTOVER,
+ * on pins whose function select is SIO only (0 elsewhere). Bit n is GPIOn.
+ * Device models that look at an MCU output pin use this. */
+void mm_rp2350_sio_drive(mm_u64 *oe, mm_u64 *out);
 /* Levels an external circuit drives on undriven GPIOs (mm_gpio external
  * input writer), and which GPIOs it drives. */
 void mm_rp2350_gpio_external(mm_u64 *level_out, mm_u64 *valid_out);

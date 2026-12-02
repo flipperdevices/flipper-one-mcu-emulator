@@ -115,7 +115,7 @@ class Ucsi:
         m = re.search(r"-> OK read: ([0-9a-f ]+)$", line)
         if not m:
             raise UcsiError(f"read 0x{a:04x}: {line}")
-        return bool(int.from_bytes(bytes.fromhex(m.group(1)), "big") & 1)
+        return bool(int.from_bytes(bytes.fromhex(m.group(1)), "little") & 1)
 
     def wait_alert(self, timeout=1.0):
         waited = 0.0

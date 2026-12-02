@@ -13,7 +13,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from f1emu import Device, Emulator  # noqa: E402
+from f1emu import Device, Emulator, codec  # noqa: E402
 
 BUILD = os.environ.get("F1EMU_BUILD")
 
@@ -61,6 +61,12 @@ class JackTest(unittest.TestCase):
         self.emu.run(0.6)
         return pressed
 
+    def test_a_channel_without_a_source_reads_mid_scale(self):
+        channels = {int(c): (int(mv), src) for c, mv, src in
+                    (line.split() for line in self.emu.gdb.must("adc").splitlines() if line)}
+        self.assertEqual(channels[0], (0x7FF * 3300 // 4096, "none"))
+        self.assertEqual(channels[7][1], "model")
+
     def test_nothing_after_boot(self):
         self.assertEqual(self.state(), 0)
 
@@ -70,6 +76,14 @@ class JackTest(unittest.TestCase):
         self.emu.jack("plug", "none")
         self.emu.run(0.3)
         self.assertEqual(self.state(), 0)
+
+    def test_plugged_across_an_mcu_reset(self):
+        # the plug holds the detect pin; an MCU reset does not let it go
+        self.plug("headphones")
+        self.emu.gdb.must("reset")
+        self.emu.read_until(codec.at_prompt, 5.0)
+        self.emu.run(SETTLE)
+        self.assertEqual(self.state(), PRESENT)
 
     def test_a_short_plug_is_not_reported(self):
         self.emu.jack("plug", "headphones")

@@ -404,11 +404,17 @@ void mm_typec_pd_partner_send(mm_u64 t, const struct mm_pd_frame *f)
     p_try_start(t);
 }
 
-void mm_typec_pd_partner_flush(void)
+void mm_typec_pd_partner_flush(mm_bool keep_goodcrc)
 {
-    mm_u32 keep = g.p_on_wire ? 1u : 0u;
-    g.pq_n = g.pq_n < keep ? g.pq_n : keep;
-    if (!g.p_on_wire) mm_rp2350_ev_cancel(&g.ev_p_start);
+    mm_u32 i, n = g.p_on_wire ? 1u : 0u;
+    /* a protocol reset (Soft_Reset received) still acknowledges what it got:
+     * the PHY sends the GoodCRC whatever the protocol layer does next */
+    for (i = n; i < g.pq_n; ++i) {
+        mm_u16 h = mm_pd_header(&g.pq[i]);
+        if (keep_goodcrc && MM_PD_HDR_TYPE(h) == MM_PD_GOODCRC && MM_PD_HDR_NDO(h) == 0u) g.pq[n++] = g.pq[i];
+    }
+    g.pq_n = n;
+    if (!g.p_on_wire && n == 0u) mm_rp2350_ev_cancel(&g.ev_p_start);
 }
 
 static void init_once(void)
@@ -489,13 +495,14 @@ void mm_typec_partner_become(mm_u64 t, int role)
 static void plug(mm_u64 t, enum kind kind)
 {
     g.hold = MM_FALSE;
-    mm_typec_pd_partner_flush();
+    mm_typec_pd_partner_flush(MM_FALSE);
     mm_rp2350_ev_cancel(&g.ev_debounce);
     mm_rp2350_ev_cancel(&g.ev_toggle);
     vbus_off(t);
     g.kind = kind;
     g.st = S_IDLE;
     g.drp_rp = MM_FALSE;
+    pd_role_update(t); /* the partner unplugged forgets its PD state */
     logf_t(t, "plugged: %s%s", k_kind[kind], g.flip ? ", flipped" : "");
     if (kind == P_DRP) {
         g.st = S_TOGGLING;

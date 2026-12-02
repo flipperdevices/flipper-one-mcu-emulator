@@ -371,19 +371,12 @@ static void load_env(struct pcal6416 *d)
  * an open-drain output out of OEOVER = invert and OUTOVER = low). */
 static void sample_reset(struct pcal6416 *d, mm_u64 t)
 {
-    mm_u32 out_lo = 0u, out_hi = 0u, oe_lo = 0u, oe_hi = 0u;
-    mm_u64 over[6];
     mm_u64 out, oe, bit;
     mm_u8 low;
 
     if (d->reset_pin < 0) return;
     bit = 1ull << d->reset_pin;
-    mm_rp2350_sio_pad_state(&out_lo, &out_hi, &oe_lo, &oe_hi);
-    mm_rp2350_gpio_overrides(over);
-    out = (mm_u64)out_lo | ((mm_u64)out_hi << 32);
-    oe = (mm_u64)oe_lo | ((mm_u64)oe_hi << 32);
-    oe = ((oe ^ over[0]) & ~over[1]) | over[2];
-    out = ((out ^ over[3]) & ~over[4]) | over[5];
+    mm_rp2350_sio_drive(&oe, &out);
     low = ((oe & bit) != 0u && (out & bit) == 0u) ? 1u : 0u;
     if (low == d->in_reset) return;
     d->in_reset = low;

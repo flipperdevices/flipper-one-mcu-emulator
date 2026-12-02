@@ -16,6 +16,7 @@
 
 #define VREF_MV 3300u
 #define TEMP_MV 706u /* 27 C: 0.706 V (RP2350 data sheet) */
+#define NONE_CODE 0x7ffu /* a channel nothing drives reads mid-scale */
 
 static struct {
     mm_rp2350_adc_fn fn[MM_RP2350_ADC_CHANNELS];
@@ -63,7 +64,7 @@ static mm_u32 channel_mv(mm_u32 ch, const char **src)
         return TEMP_MV;
     }
     *src = "none";
-    return 0u;
+    return (NONE_CODE * VREF_MV) / 4096u;
 }
 
 mm_u32 mm_rp2350_adc_convert(mm_u32 ch)
@@ -72,6 +73,7 @@ mm_u32 mm_rp2350_adc_convert(mm_u32 ch)
     mm_u32 mv;
     if (ch >= MM_RP2350_ADC_CHANNELS) return 0u;
     mv = channel_mv(ch, &src);
+    if (src[0] == 'n') return NONE_CODE;
     if (mv >= VREF_MV) return 0xfffu;
     return (mv * 4096u) / VREF_MV;
 }

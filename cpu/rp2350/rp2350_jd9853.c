@@ -150,12 +150,8 @@ mm_u64 mm_rp2350_jd9853_take_rises(void)
 /* chip select as SIO drives it: MM_TRUE when the pin is SIO, output, low */
 static mm_bool cs_low(void)
 {
-    mm_u32 out_lo, out_hi, oe_lo, oe_hi;
     mm_u64 out, oe, bit = 1ull << g.cs_pin;
-    if (mm_rp2350_gpio_funcsel((mm_u32)g.cs_pin) != 5u) return MM_FALSE;
-    mm_rp2350_sio_pad_state(&out_lo, &out_hi, &oe_lo, &oe_hi);
-    out = (mm_u64)out_lo | ((mm_u64)out_hi << 32);
-    oe = (mm_u64)oe_lo | ((mm_u64)oe_hi << 32);
+    mm_rp2350_sio_drive(&oe, &out);
     return ((oe & bit) != 0u && (out & bit) == 0u) ? MM_TRUE : MM_FALSE;
 }
 

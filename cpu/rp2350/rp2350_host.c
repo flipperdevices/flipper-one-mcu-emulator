@@ -180,25 +180,27 @@ static void cancel_all(void)
     mm_rp2350_ev_cancel(&g.ev_poll);
 }
 
-static void submit(const char *cmd, enum job job, mm_u32 reg)
+/* queues a transfer; MM_FALSE when the master refused it */
+static mm_bool submit(const char *cmd, enum job job, mm_u32 reg)
 {
     char err[128];
     int line;
     if (g.n_pend >= MAX_PENDING) {
         logf_head("I2C");
         fprintf(g.log, " queue full, dropped: %s\n", cmd);
-        return;
+        return MM_FALSE;
     }
     line = mm_rp2350_i2c1_master_submit(cmd, err, sizeof(err));
     if (line <= 0) {
         logf_head("I2C");
         fprintf(g.log, " %s: %s\n", cmd, err);
-        return;
+        return MM_FALSE;
     }
     g.pend[g.n_pend].line = line;
     g.pend[g.n_pend].job = job;
     g.pend[g.n_pend].reg = reg;
     g.n_pend++;
+    return MM_TRUE;
 }
 
 static void read_reg(mm_u32 reg, mm_u32 len, enum job job)
@@ -206,8 +208,7 @@ static void read_reg(mm_u32 reg, mm_u32 len, enum job job)
     char cmd[64];
     snprintf(cmd, sizeof(cmd), "write_read %02x %02x %02x : %u", MCU, (unsigned)(reg >> 8), (unsigned)(reg & 0xffu),
              (unsigned)len);
-    submit(cmd, job, reg);
-    g.irq_jobs++;
+    if (submit(cmd, job, reg)) g.irq_jobs++;
 }
 
 /* a register write of the driver; it stays in the regmap cache */
@@ -260,17 +261,10 @@ static void set_phase(enum phase p)
 /* CPU_INTn as the MCU drives it: low when driven low, IO_BANK0 overrides applied */
 static mm_bool int_asserted(void)
 {
-    mm_u32 out_lo = 0u, out_hi = 0u, oe_lo = 0u, oe_hi = 0u;
-    mm_u64 over[6];
     mm_u64 out, oe, bit;
     if (g.int_pin < 0) return MM_FALSE;
     bit = 1ull << g.int_pin;
-    mm_rp2350_sio_pad_state(&out_lo, &out_hi, &oe_lo, &oe_hi);
-    mm_rp2350_gpio_overrides(over);
-    out = (mm_u64)out_lo | ((mm_u64)out_hi << 32);
-    oe = (mm_u64)oe_lo | ((mm_u64)oe_hi << 32);
-    oe = ((oe ^ over[0]) & ~over[1]) | over[2];
-    out = ((out ^ over[3]) & ~over[4]) | over[5];
+    mm_rp2350_sio_drive(&oe, &out);
     return ((oe & bit) != 0u && (out & bit) == 0u) ? MM_TRUE : MM_FALSE;
 }
 
@@ -377,6 +371,10 @@ static void resume(const char *why)
 {
     logf_head("RESUME");
     fprintf(g.log, " %s\n", why);
+    /* a suspend still on its way is called off */
+    mm_rp2350_ev_cancel(&g.ev_step);
+    g.n_seq = 0;
+    g.i_seq = 0;
     set_phase(PH_KERNEL);
     set_cpustate(g.resume_cs);
 }

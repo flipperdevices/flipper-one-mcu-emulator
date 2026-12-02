@@ -147,6 +147,26 @@ class TypeCTest(unittest.TestCase):
         self.assertLess(fusb.index("(I_HARDRST)"), fusb.index("SW_RESET"))
         self.assertIn("contract: 9000 mV 3000 mA", self.rtt()[mark:])
 
+    def test_a_soft_reset_from_us_is_acknowledged(self):
+        # the partner's PHY sends the GoodCRC before its protocol layer resets
+        self.plug("src", seconds=1.5)
+        mark, fmark = len(self.rtt()), len(self.fusb_log())
+        self.set("inject", "SOP:8d00")  # Soft_Reset, id 0, as our side would send it
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("PD <-   SOP GoodCRC id=0", fusb)
+        self.assertLess(fusb.index("PD <-   SOP GoodCRC id=0"), fusb.index("PD <-   SOP Accept id=0"))
+        self.assertIn("contract: 9000 mV 3000 mA", self.rtt()[mark:])
+
+    def test_a_sink_plugged_again_starts_pd_afresh(self):
+        self.plug("snk")
+        self.plug("none", seconds=0.5)
+        mark = len(self.fusb_log())
+        log = self.plug("snk")
+        self.assertIn("contract: 5000 mV 3000 mA, we are source/DFP", log)
+        # message IDs and policy state from the first plug are gone
+        self.assertIn("PARTNER PD state: sink wait caps", self.fusb_log()[mark:])
+
     def test_sink_detach_at_rp_3a(self):
         # at Rp 3.0 A a live Rd already reads as BC_LVL 3, so the detach is
         # the comparator's (docs/fusb302-model.md, item 24)

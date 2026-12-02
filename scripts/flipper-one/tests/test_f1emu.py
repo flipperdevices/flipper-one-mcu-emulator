@@ -72,9 +72,25 @@ class DeviceTest(unittest.TestCase):
         # no calibration in a blank NVM: the haptic service runs one at boot
         self.assertIn("Haptic auto-calibration successful", log)
 
+    def test_cli_after_a_long_line(self):
+        # a line longer than one monitor command goes in several
+        self.emu.write(b"x" * 300 + b"\r")
+        self.emu.run(0.3)
+        self.emu.read()
+        self.assertIn("Uptime:", self.dev.cli("uptime"))
+
     def test_panel_frame_matches_rpc(self):
-        self.emu.run(0.1)
-        self.assertEqual(self.dev.screenshot(), self.dev.screenshot_rpc())
+        # on Settings, a screen that stands still (the desktop is animated)
+        if "no app is running" not in self.dev.cli("desktop get_run_app"):
+            self.dev.cli("desktop stop_app")
+            self.emu.run(0.3)
+        self.dev.press("key4")
+        self.emu.run(0.5)
+        try:
+            self.assertEqual(self.dev.screenshot_rpc(), self.dev.screenshot())
+        finally:
+            self.dev.press("back")
+            self.emu.run(0.3)
 
     def test_screenshot_and_press(self):
         # from the desktop (a boot may have started the self check app),

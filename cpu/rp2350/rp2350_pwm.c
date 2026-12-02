@@ -111,15 +111,8 @@ static void logf_head(mm_u64 t, const char *what)
 
 static void sio_drive(int pin, mm_bool *driven, mm_bool *high)
 {
-    mm_u32 out_lo = 0u, out_hi = 0u, oe_lo = 0u, oe_hi = 0u;
-    mm_u64 over[6];
     mm_u64 out, oe, bit = 1ull << pin;
-    mm_rp2350_sio_pad_state(&out_lo, &out_hi, &oe_lo, &oe_hi);
-    mm_rp2350_gpio_overrides(over);
-    out = (mm_u64)out_lo | ((mm_u64)out_hi << 32);
-    oe = (mm_u64)oe_lo | ((mm_u64)oe_hi << 32);
-    oe = ((oe ^ over[0]) & ~over[1]) | over[2];
-    out = ((out ^ over[3]) & ~over[4]) | over[5];
+    mm_rp2350_sio_drive(&oe, &out);
     *driven = (oe & bit) != 0u ? MM_TRUE : MM_FALSE;
     *high = (out & bit) != 0u ? MM_TRUE : MM_FALSE;
 }

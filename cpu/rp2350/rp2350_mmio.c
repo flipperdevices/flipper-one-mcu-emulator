@@ -1315,6 +1315,10 @@ mm_bool mm_rp2350_active(void)
 }
 
 /* IO_BANK0 function select for a system GPIO (0x1f when out of range). */
+#define RP2350_FUNCSEL_SIO 5u
+#define RP2350_FUNCSEL_PIO0 6u
+#define RP2350_FUNCSEL_NULL 0x1fu
+
 mm_u32 mm_rp2350_gpio_funcsel(mm_u32 pin)
 {
     mm_u32 off;
@@ -1349,6 +1353,30 @@ void mm_rp2350_gpio_overrides(mm_u64 masks[6])
     for (k = 0; k < 6u; ++k) masks[k] = cache[k];
 }
 
+void mm_rp2350_sio_drive(mm_u64 *oe_out, mm_u64 *out_out)
+{
+    static mm_u32 gen = 0u;
+    static mm_bool valid = MM_FALSE;
+    static mm_u64 sio_pins = 0u;
+    mm_u64 over[6];
+    mm_u64 oe = (mm_u64)sio.oe_lo | ((mm_u64)sio.oe_hi << 32);
+    mm_u64 out = (mm_u64)sio.out_lo | ((mm_u64)sio.out_hi << 32);
+    mm_u32 pin;
+    if (!valid || gen != g_bank_gen) {
+        sio_pins = 0u;
+        for (pin = 0; pin < 48u; ++pin) {
+            if (mm_rp2350_gpio_funcsel(pin) == RP2350_FUNCSEL_SIO) sio_pins |= 1ull << pin;
+        }
+        gen = g_bank_gen;
+        valid = MM_TRUE;
+    }
+    mm_rp2350_gpio_overrides(over);
+    oe = ((oe ^ over[0]) & ~over[1]) | over[2];
+    out = ((out ^ over[3]) & ~over[4]) | over[5];
+    if (oe_out != 0) *oe_out = oe & sio_pins;
+    if (out_out != 0) *out_out = out & sio_pins;
+}
+
 /* Pads driven by SIO, for the PIO model to fold into its input view. */
 void mm_rp2350_sio_pad_state(mm_u32 *out_lo, mm_u32 *out_hi, mm_u32 *oe_lo, mm_u32 *oe_hi)
 {
@@ -1364,9 +1392,6 @@ static mm_u64 g_ext_level;
 static mm_u64 g_ext_valid;
 
 #define RP2350_GPIO_COUNT 48u
-#define RP2350_FUNCSEL_SIO 5u
-#define RP2350_FUNCSEL_PIO0 6u
-#define RP2350_FUNCSEL_NULL 0x1fu
 #define RP2350_PAD_PDE (1u << 2)
 #define RP2350_PAD_PUE (1u << 3)
 #define RP2350_PAD_OD  (1u << 7)
@@ -1390,17 +1415,11 @@ static mm_u64 rp2350_gpio_driven(mm_u64 *level_out)
     mm_u32 pio_lo = 0u, pio_hi = 0u, poe_lo = 0u, poe_hi = 0u;
     mm_u64 driven = 0u;
     mm_u64 level = 0u;
-    mm_u64 sio_out = (mm_u64)sio.out_lo | ((mm_u64)sio.out_hi << 32);
-    mm_u64 sio_oe = (mm_u64)sio.oe_lo | ((mm_u64)sio.oe_hi << 32);
+    mm_u64 sio_out, sio_oe;
     mm_u64 pio_out;
     mm_u64 pio_oe;
-    mm_u64 over[6];
     mm_u32 n;
-    /* IO_BANK0 OEOVER/OUTOVER sit between SIO and the pad: an open-drain
-     * line made of OEOVER=INVERT + OUTOVER=LOW is released with OE set */
-    mm_rp2350_gpio_overrides(over);
-    sio_oe = ((sio_oe ^ over[0]) & ~over[1]) | over[2];
-    sio_out = ((sio_out ^ over[3]) & ~over[4]) | over[5];
+    mm_rp2350_sio_drive(&sio_oe, &sio_out);
     mm_rp2350_pio_pad_state(&pio_lo, &pio_hi, &poe_lo, &poe_hi);
     pio_out = (mm_u64)pio_lo | ((mm_u64)pio_hi << 32);
     pio_oe = (mm_u64)poe_lo | ((mm_u64)poe_hi << 32);
@@ -1518,15 +1537,11 @@ static void sio_sync_inputs(void)
     mm_u64 pu = mm_rp2350_pad_pullups();
     mm_u64 driven;
     mm_u64 ext;
-    mm_u64 over[6];
-    mm_u64 soe = (mm_u64)sio.oe_lo | ((mm_u64)sio.oe_hi << 32);
-    mm_u64 sout = (mm_u64)sio.out_lo | ((mm_u64)sio.out_hi << 32);
+    mm_u64 soe, sout;
     mm_u32 soe_lo, soe_hi, sout_lo, sout_hi;
 
-    /* the pad sees SIO through the IO_BANK0 output/enable overrides */
-    mm_rp2350_gpio_overrides(over);
-    soe = ((soe ^ over[0]) & ~over[1]) | over[2];
-    sout = ((sout ^ over[3]) & ~over[4]) | over[5];
+    /* SIO on the pads: its function selected, IO_BANK0 overrides applied */
+    mm_rp2350_sio_drive(&soe, &sout);
     soe_lo = (mm_u32)soe;
     soe_hi = (mm_u32)(soe >> 32);
     sout_lo = (mm_u32)sout;
@@ -1538,8 +1553,6 @@ static void sio_sync_inputs(void)
                 ((mm_u32)pu & ~soe_lo & ~oe_lo);
     sio.in_hi = (sout_hi & soe_hi & ~oe_hi) | (pio_hi & oe_hi) |
                 ((mm_u32)(pu >> 32) & ~soe_hi & ~oe_hi);
-    /* pads an external device model holds (the INT line of the
-     * PCAL6416A model with its pull-up, M33MU_PCAL6416=1) */
     /* pins device models hold (the PCAL6416A INT lines with their pull-ups) */
     {
         mm_u64 high = 0u;
@@ -3174,8 +3187,8 @@ void mm_rp2350_mmio_reset(void)
     memset(&io_qspi, 0, sizeof(io_qspi));
     memset(&pads_bank0, 0, sizeof(pads_bank0));
     memset(&pads_qspi, 0, sizeof(pads_qspi));
-    g_ext_level = 0u;
-    g_ext_valid = 0u;
+    /* g_ext_level/g_ext_valid stay: what drives a pin from outside the
+     * MCU (a plugged jack, a device's line) does not change with its reset */
     g_pub_valid = MM_FALSE;
     g_irq_level = 0u;
     g_irq_edge_lo = 0u;
