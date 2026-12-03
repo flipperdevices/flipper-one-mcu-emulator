@@ -1383,7 +1383,7 @@ mm_bool mm_rp2350_pio_register(struct mmio_bus *bus)
     return MM_TRUE;
 }
 
-/* Bound so a long idle skip cannot turn into an unbounded loop. */
+/* A long idle skip runs PIO in steps of this many cycles at most. */
 #define PIO_MAX_TICK_CYCLES  (1u << 20)
 
 static mm_u32 pio_active_mask(void)
@@ -1497,22 +1497,15 @@ static mm_u64 g_quiet_pads;
 static mm_u64 g_quiet_sig;
 static mm_u64 g_quiet_run;
 
-void mm_rp2350_pio_tick(mm_u64 cycles)
+/* PIO for cycles that ended at now, in steps of at most PIO_MAX_TICK_CYCLES */
+static void pio_tick_step(mm_u64 t0, mm_u64 cycles, mm_u32 active)
 {
-    mm_u32 active;
     mm_u32 i;
     mm_bool all_stalled;
     mm_u32 max_div;
     mm_u64 sig;
 
-    if (!mm_rp2350_active() || cycles == 0u) return;
-    active = pio_active_mask();
-    if (active == 0u) {
-        g_pio_quiet = MM_FALSE;
-        return;
-    }
-    if (cycles > PIO_MAX_TICK_CYCLES) cycles = PIO_MAX_TICK_CYCLES;
-    g_tick_t0 = mm_rp2350_now_cycles() - cycles; /* the counter already moved on */
+    g_tick_t0 = t0;
     pio_pads_snapshot();
     if (pio_wave_in(g_tick_t0, cycles)) g_pio_quiet = MM_FALSE;
     if (g_pio_quiet) {
@@ -1539,6 +1532,26 @@ void mm_rp2350_pio_tick(mm_u64 cycles)
     } else {
         g_quiet_run = 0u;
         g_quiet_sig = sig;
+    }
+}
+
+void mm_rp2350_pio_tick(mm_u64 cycles)
+{
+    mm_u32 active;
+    mm_u64 t0;
+
+    if (!mm_rp2350_active() || cycles == 0u) return;
+    active = pio_active_mask();
+    if (active == 0u) {
+        g_pio_quiet = MM_FALSE;
+        return;
+    }
+    t0 = mm_rp2350_now_cycles() - cycles; /* the counter already moved on */
+    while (cycles != 0u) {
+        mm_u64 n = cycles > PIO_MAX_TICK_CYCLES ? PIO_MAX_TICK_CYCLES : cycles;
+        pio_tick_step(t0, n, active);
+        t0 += n;
+        cycles -= n;
     }
 }
 
