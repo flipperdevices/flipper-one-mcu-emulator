@@ -75,11 +75,13 @@ class Emulator:
     idle_skip: M33MU_IDLE_SLEEP, the core sleeps instead of spinning on a
     fixed point (the RTOS idle task between ticks); False runs every
     instruction.
+    rng_seed: seed of the emulator's random numbers (TRNG, ROSC random bit),
+    so runs repeat; None for a new one each run (m33mu.log has it).
     """
 
     def __init__(self, image, partition_table, models=True, env=None, docker=None,
                  m33mu=None, otp=None, workdir=None, keep=False, uarts=(UART1,), image_name="ubuntu:24.04",
-                 idle_skip=True):
+                 idle_skip=True, rng_seed=1):
         self.docker = (sys.platform == "darwin") if docker is None else docker
         self.remove_workdir = workdir is None and not keep
         self.workdir = workdir or tempfile.mkdtemp(prefix="f1emu-")
@@ -106,6 +108,7 @@ class Emulator:
         })
         self.m33mu = m33mu or os.environ.get("M33MU") or self._default_binary()
         self.uarts = tuple(uarts)
+        self.rng_seed = rng_seed
         self.image_name = image_name
         self.port = _free_port()
         self.proc = None
@@ -128,6 +131,8 @@ class Emulator:
     def start(self):
         args = ["--cpu", "rp2350", "--gdb", "--port", "3333" if self.docker else str(self.port),
                 "--no-realtime", "image.uf2"]
+        if self.rng_seed is not None:
+            args[-1:-1] = ["--rng-seed", str(self.rng_seed)]
         log = self._log = open(os.path.join(self.workdir, "m33mu.log"), "w")
         if self.docker:
             binary = os.path.abspath(self.m33mu)

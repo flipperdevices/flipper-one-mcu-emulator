@@ -30,6 +30,7 @@
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_extra.h"
 #include "rp2350/rp2350_pcal6416.h"
+#include "m33mu/host_rng.h"
 #include "rp2350/rp2350_i2c_dev.h"
 #include "rp2350/rp2350_jd9853.h"
 #include "rp2350/rp2350_pl011.h"
@@ -119,7 +120,9 @@ static mm_bool stub_read(void *opaque, mm_u32 offset, mm_u32 size_bytes, mm_u32 
         if (idx == 2u) v = (v & ~0x000f0f00u) | (1u << 8); /* FCS: EMPTY, LEVEL 0 */
     } else if (b->kind == STUB_ROSC) {
         if (idx == 0x18u / 4u) v |= (1u << 31) | (1u << 12); /* STATUS.STABLE|ENABLED */
-        if (idx == 0x1cu / 4u) v = (v * 1103515245u + 12345u) & 1u; /* RANDOMBIT */
+        /* RANDOMBIT, from the emulator's random stream; a debugger's read
+         * does not take a bit from it */
+        if (idx == 0x1cu / 4u) v = mmio_peek_mode() ? 0u : (mm_host_rng_u32() & 1u);
     }
     if (!mmio_peek_mode()) stub_log(b, "rd", offset, v);
     v >>= (offset & 3u) * 8u;

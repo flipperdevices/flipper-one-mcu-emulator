@@ -1,6 +1,7 @@
 """The core and its timers: a TIMER alarm wakes a sleeping core when it is
 due, not at the next SysTick or run-for deadline; a lockup during a run is
-reported by Emulator.run() and ends with a reset.
+reported by Emulator.run() and ends with a reset; the random numbers come
+from the seed f1emu gives.
 
     F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -v
 """
@@ -35,6 +36,9 @@ class CoreTest(unittest.TestCase):
         fired = re.findall(r"fired low=0x([0-9a-f]+) target=0x([0-9a-f]+)", self.emu.log("m33mu.log"))
         self.assertTrue(fired, "no TIMER alarm fired during the boot")
         self.assertEqual([int(low, 16) - int(target, 16) for low, target in fired], [0] * len(fired))
+
+    def test_random_numbers_from_the_seed(self):
+        self.assertIn("[RNG] host seed 0x00000001 (from --rng-seed)", self.emu.log("m33mu.log"))
 
     def test_lockup_is_reported(self):
         self.assertEqual(self.emu.lockup()["count"], 0)
