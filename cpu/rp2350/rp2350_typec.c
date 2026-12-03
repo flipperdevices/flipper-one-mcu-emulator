@@ -16,6 +16,8 @@
  *          stays a sink; it toggles again when that goes away
  *   ra     an e-marked cable with nothing on its far end: Ra on the VCONN pin
  *   audio  an audio adapter: Ra on both pins
+ * A USB host, a PC (mm_typec_plug_host, the USB host model's `usb attach`),
+ * is a source whose USB 2.0 pins carry data; any other partner has none.
  * The cable: `flip 1` puts the partner's CC on our CC2 (default CC1), the
  * other pin is the plug's VCONN pin; `emarker 1` puts Ra on it.
  * Settings: `rp default|1.5|3.0` (src and drp), `src_mv` (VBUS of a source,
@@ -67,6 +69,7 @@ static struct {
     int pd_role; /* what the PD partner was told last */
     mm_bool src_powered; /* a source partner turned VBUS on since it attached */
     mm_bool hold;        /* a PD swap is under way: no detach */
+    mm_bool host;        /* the partner is a USB host (a PC) */
     int vconn;           /* our VCONN switches, bit 0 CC1, bit 1 CC2 */
     /* the CC wire for PD frames */
     mm_typec_pd_fn chip_fn;
@@ -512,6 +515,18 @@ static void plug(mm_u64 t, enum kind kind)
     evaluate(t);
 }
 
+void mm_typec_plug_host(mm_u64 t, mm_bool on)
+{
+    init_once();
+    g.host = on;
+    plug(t, on ? P_SRC : P_NONE);
+}
+
+mm_bool mm_typec_partner_host(void)
+{
+    return g.host && g.kind != P_NONE ? MM_TRUE : MM_FALSE;
+}
+
 /* The board lost power: whatever is plugged in sees it go and come back,
  * as if plugged in again. */
 void mm_typec_power_cycle(mm_u64 t)
@@ -529,6 +544,7 @@ mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_
     if (strcmp(name, "partner") == 0) {
         for (i = 0; i < sizeof(k_kind) / sizeof(k_kind[0]); i++) {
             if (strcmp(value, k_kind[i]) == 0) {
+                g.host = MM_FALSE;
                 plug(t, (enum kind)i);
                 return MM_TRUE;
             }

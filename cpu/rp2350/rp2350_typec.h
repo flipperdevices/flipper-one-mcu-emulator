@@ -47,6 +47,11 @@ void mm_typec_set_log(FILE *log);
  * port controller model): returns MM_FALSE with a message for an unknown
  * name or a bad value. */
 mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_len);
+/* Plug a USB host (a PC: a source with data on the USB 2.0 pins) or pull
+ * it out; `set partner` puts in a partner without data. */
+void mm_typec_plug_host(mm_u64 t, mm_bool on);
+/* The partner is a USB host, so USB 2.0 has a host at the far end. */
+mm_bool mm_typec_partner_host(void);
 /* the board lost power and got it back: the partner starts afresh */
 void mm_typec_power_cycle(mm_u64 t);
 

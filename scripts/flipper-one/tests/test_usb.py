@@ -1,6 +1,7 @@
 """The firmware's USB device (TinyUSB, one CDC ACM port) through the USB host
 model (rp2350_usbhost.c, a PC on the main Type-C): enumeration, the CLI and
-RPC over USB, a cable pulled and plugged, a bus reset, DTR, and the USB 2.0
+RPC over USB, the PC pulled and plugged (on the Type-C model too, a charger
+there has no USB host), a bus reset, DTR, and the USB 2.0
 pins switching to the RK3576 while Linux runs (USB2.0_SEL).
 
     F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -v
@@ -67,6 +68,20 @@ class UsbTest(_UsbBase):
         self.plug()
         self.assertEqual(self.emu.usb()["enumerations"], "2")
         self.assertIn("Uptime:", self.usb.cli("uptime"))
+
+    def test_pc_pulled_from_the_type_c(self):
+        # the PC is the partner on the main Type-C: unplugging it there takes
+        # the USB host away as well
+        self.emu.dev_set("pio", 0x22, "partner", "none")
+        self.emu.run(0.2)
+        self.assertEqual(self.emu.usb()["state"], "detached")
+
+    def test_charger_has_no_usb_host(self):
+        # a charger in place of the PC: VBUS but no data on the USB 2.0 pins
+        self.emu.dev_set("pio", 0x22, "partner", "src")
+        self.emu.run(0.5)
+        self.assertEqual(self.emu.usb()["state"], "detached")
+        self.assertEqual(self.emu.usb()["cable"], "0")
 
     def test_bus_reset(self):
         self.emu.usb("reset")

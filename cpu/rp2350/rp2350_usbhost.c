@@ -8,7 +8,9 @@
  * (src/m33mu/usbdev.c) uses, so nothing on the machine running the emulator
  * needs USB.
  *
- * The line: the device is on the bus while a cable is in (`usb attach 1`),
+ * The line: the device is on the bus while the PC is plugged into the main
+ * Type-C (`usb attach 1` plugs it into the cable model, rp2350_typec.c, as a
+ * source; another partner there, or none, has no USB host),
  * the main Type-C's USB 2.0 pins are switched to the MCU (USB2.0_SEL, Main
  * Expander P1_0, low; high hands them to the RK3576) and the firmware has its
  * pull-up on.  100 ms after the device appears the host resets the bus and
@@ -29,11 +31,11 @@
  *
  * Environment:
  *   M33MU_USBHOST=1           enable (default: off)
- *   M33MU_USBHOST_ATTACH=1    the cable is in from the start (default 0)
+ *   M33MU_USBHOST_ATTACH=1    the PC is plugged in from the start (default 0)
  *   M33MU_USBHOST_LOG=<file>  log ("-" or unset: stdout)
  * Monitor (`usb ...`):
  *   usb                       the state: line, enumeration, descriptors
- *   usb attach 0|1            the cable
+ *   usb attach 0|1            plug the PC into the main Type-C, or pull it
  *   usb dtr 0|1               SET_CONTROL_LINE_STATE with DTR (and RTS)
  *   usb reset                 a bus reset: enumeration starts over
  *   usb write <hex>           bytes to the device's CDC OUT endpoint
@@ -49,6 +51,7 @@
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_sched.h"
 #include "rp2350/rp2350_timers.h"
+#include "rp2350/rp2350_typec.h"
 
 #define BIT_USB2_SEL BOARD_BIT(BOARD_MAIN_USB2_0_SEL)
 #define RETRY_US 100u
@@ -453,6 +456,17 @@ void mm_rp2350_usbhost_kick(void)
 
 static void listen_expander(void);
 
+/* the main Type-C: a USB host is at the far end or not */
+static void on_typec(void *ctx, mm_u64 t)
+{
+    mm_bool in = mm_typec_partner_host();
+    (void)ctx;
+    (void)t;
+    if (in == g.cable) return;
+    g.cable = in;
+    line_changed(in ? "PC plugged in" : "PC pulled out");
+}
+
 static void on_expander(void *ctx, mm_u64 t, mm_u16 high)
 {
     mm_bool mcu = (high & BIT_USB2_SEL) == 0u ? MM_TRUE : MM_FALSE;
@@ -495,8 +509,7 @@ int mm_rp2350_usbhost_monitor(const char *args, char *out, size_t out_len)
     while (*rest == ' ') rest++;
     out[0] = '\0';
     if (strcmp(verb, "attach") == 0) {
-        g.cable = atoi(rest) != 0 ? MM_TRUE : MM_FALSE;
-        line_changed(g.cable ? "cable in" : "cable out");
+        mm_typec_plug_host(mm_rp2350_now_cycles(), atoi(rest) != 0 ? MM_TRUE : MM_FALSE);
         return 1;
     }
     if (strcmp(verb, "dtr") == 0) {
@@ -556,14 +569,15 @@ void mm_rp2350_usbhost_attach(const struct mm_usbdev_ops *ops, void *opaque)
     g.dev = opaque;
     g.dtr = MM_TRUE;
     g.comm_itf = g.ep_in = g.ep_out = g.ep_notif = -1;
-    v = getenv("M33MU_USBHOST_ATTACH");
-    g.cable = (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) ? MM_TRUE : MM_FALSE;
     g.sel_mcu = MM_TRUE;
     mm_rp2350_ev_init(&g.ev, on_ev, 0);
     listen_expander();
+    mm_typec_listen(on_typec, 0);
     fprintf(g.log, "# USB host (emulated): the PC on the main Type-C; t_us = emulated time since reset\n");
     fflush(g.log);
     printf("[USBHOST] USB host model on\n");
+    v = getenv("M33MU_USBHOST_ATTACH");
+    if (v != 0 && v[0] != '\0' && strcmp(v, "0") != 0) mm_typec_plug_host(mm_rp2350_now_cycles(), MM_TRUE);
 }
 
 /* USB2.0_SEL: the expander model and this one attach in either order */
