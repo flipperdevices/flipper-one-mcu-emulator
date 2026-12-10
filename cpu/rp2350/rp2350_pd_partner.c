@@ -88,7 +88,9 @@
  *   send <message>    sends now: Get_Source_Cap, Get_Sink_Cap,
  *                     Get_Source_Cap_Extended, Soft_Reset, Get_Status,
  *                     Discover_Identity (a structured VDM), PR_Swap, DR_Swap,
- *                     VCONN_Swap, Hard_Reset
+ *                     VCONN_Swap, Hard_Reset; Request (as a sink with a
+ *                     contract: PDO `req` of the last Source_Capabilities
+ *                     again, a renegotiation)
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -158,6 +160,8 @@ static struct {
     mm_u32 pdo_mv[MAX_PDO], pdo_ma[MAX_PDO];
     mm_u32 npdo;
     mm_u32 req;
+    mm_u32 src_pdo[MAX_PDO]; /* the last Source_Capabilities it got, as a sink */
+    mm_u32 src_npdo;
     mm_u32 t_receive_us;
     /* protocol */
     mm_u32 tx_id;
@@ -642,11 +646,11 @@ static void src_request(mm_u64 t, mm_u32 rdo)
     send_ctrl(t, MM_PD_ACCEPT);
 }
 
-static void snk_caps(mm_u64 t, const struct mm_pd_frame *f)
+/* Requests PDO `req` of the Source_Capabilities it holds (or the first) */
+static void snk_request(mm_u64 t)
 {
-    mm_u32 n = MM_PD_HDR_NDO(mm_pd_header(f));
-    mm_u32 pos = g.req <= n ? g.req : 1u;
-    mm_u32 pdo = mm_pd_object(f, pos - 1u);
+    mm_u32 pos = g.req <= g.src_npdo ? g.req : 1u;
+    mm_u32 pdo = g.src_pdo[pos - 1u];
     mm_u32 ma = (pdo & 0x3ffu);
     mm_u32 rdo = (pos << 28) | (ma << 10) | ma | (1u << 25); /* USB communications capable */
     mm_rp2350_ev_cancel(&g.ev_policy);
@@ -655,6 +659,15 @@ static void snk_caps(mm_u64 t, const struct mm_pd_frame *f)
             (unsigned long)(ma * 10u));
     set_st(t, ST_SNK_WAIT_ACCEPT);
     send_msg(t, MM_PD_REQUEST, &rdo, 1u);
+}
+
+static void snk_caps(mm_u64 t, const struct mm_pd_frame *f)
+{
+    mm_u32 n = MM_PD_HDR_NDO(mm_pd_header(f)), i;
+    if (n > MAX_PDO) n = MAX_PDO;
+    for (i = 0; i < n; i++) g.src_pdo[i] = mm_pd_object(f, i);
+    g.src_npdo = n;
+    snk_request(t);
 }
 
 /* an answer to its own PR_Swap or DR_Swap */
@@ -1125,6 +1138,7 @@ void mm_pd_partner_rx(mm_u64 t, const struct mm_pd_frame *f)
         case A_WAIT:
             logf_pd(t, "fault: %s answered with %s", mm_pd_msg_name(h),
                     r->action == A_REJECT ? "Reject" : r->action == A_WAIT ? "Wait" : "Not_Supported");
+            mm_rp2350_ev_cancel(&g.ev_policy); /* it has the message: its own wait is over */
             send_ctrl(t, r->action == A_REJECT ? MM_PD_REJECT : r->action == A_WAIT ? T_WAIT : MM_PD_NOT_SUPPORTED);
             return;
         case A_DELAY:
@@ -1230,7 +1244,10 @@ static mm_bool send_cmd(mm_u64 t, const char *value)
         mm_u32 vdm = 0xff008001u | ((mm_u32)(g.rev >= 2 ? 1u : 0u) << 13); /* PD SID, structured, REQ */
         send_msg(t, MM_PD_VENDOR_DEFINED, &vdm, 1u);
     } else if (strcmp(value, "Hard_Reset") == 0) send_hard_reset(t);
-    else return MM_FALSE;
+    else if (strcmp(value, "Request") == 0) {
+        if (g.st != ST_SNK_READY || g.src_npdo == 0u) return MM_FALSE;
+        snk_request(t);
+    } else return MM_FALSE;
     return MM_TRUE;
 }
 
@@ -1281,7 +1298,7 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
         logf_pd(t, "send %s (test)", value);
         if (!send_cmd(t, value)) {
             snprintf(err, err_len, "send: Get_Source_Cap, Get_Sink_Cap, Get_Source_Cap_Extended, Get_Status, "
-                                   "Soft_Reset, Discover_Identity, PR_Swap, DR_Swap (from a ready contract), "
+                                   "Soft_Reset, Discover_Identity, PR_Swap, DR_Swap, Request (from a ready contract), "
                                    "VCONN_Swap, Hard_Reset");
             return MM_FALSE;
         }

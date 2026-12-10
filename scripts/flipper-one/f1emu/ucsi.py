@@ -47,6 +47,7 @@ SET_PDR = 0x0B
 GET_PDOS = 0x10
 GET_CONNECTOR_STATUS = 0x12
 GET_ERROR_STATUS = 0x13
+SET_POWER_LEVEL = 0x14
 
 POWER_OP_MODES = {1: "USB default", 2: "BC", 3: "PD", 4: "Type-C 1.5A", 5: "Type-C 3A", 6: "Type-C 5A"}
 PARTNER_TYPES = {1: "DFP", 2: "UFP", 3: "powered cable", 4: "powered cable + UFP", 5: "debug accessory",
@@ -219,6 +220,11 @@ class Ucsi:
     def set_uor(self, connector=1, to_dfp=False, to_ufp=False, accept=True):
         role = int(to_dfp) | (int(to_ufp) << 1) | (int(accept) << 2)
         return self.command(SET_UOR, connector | (role << 7))
+
+    def set_power_level(self, connector=1, sink_ma=0, source=False):
+        """SET_POWER_LEVEL: as a sink, Request the contract's PDO again at
+        sink_ma (0: its maximum); a renegotiation started by the OPM."""
+        return self.command(SET_POWER_LEVEL, connector | (int(source) << 7) | ((sink_ma // 50) << 20))
 
     def connector_reset(self, connector=1, data_reset=False):
         """Hard Reset (Type-C ErrorRecovery) by default, Data Reset with data_reset."""

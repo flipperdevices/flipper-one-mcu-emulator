@@ -145,6 +145,19 @@ class TypeCTest(unittest.TestCase):
         self.assertIn("contract: 5000 mV 3000 mA, we are source/DFP", log)
         self.assertIn("PARTNER PD contract: 5000 mV", self.fusb_log()[mark:])
 
+    def test_a_request_in_src_ready_renegotiates(self):
+        # PE_SRC_Ready takes a Request too: the sink changes its mind
+        self.plug("snk")
+        mark, fmark = len(self.rtt()), len(self.fusb_log())
+        self.set("req", 2)
+        self.set("send", "Request")
+        self.emu.run(0.5)
+        log = self.rtt()[mark:]
+        self.assertIn("SrcReady -> SrcTransitionSupply", log)
+        self.assertIn("supply 9000 mV", log)
+        self.assertIn("contract: 9000 mV 3000 mA, we are source/DFP", log)
+        self.assertIn("PARTNER PD contract: 9000 mV", self.fusb_log()[fmark:])
+
     def test_hard_reset_from_the_partner(self):
         # the receiver hangs after a Hard Reset until SW_RESET
         # (docs/fusb302-model.md, item 14): the firmware re-arms the chip
@@ -222,6 +235,14 @@ class TypeCTest(unittest.TestCase):
         self.assertIn("Source_Capabilities id=0 ndo=2 (bad CRC)", self.fusb_log()[mark:])
         self.assertIn("contract: 9000 mV 3000 mA", log)
 
+    def test_a_reject_without_contract_waits_for_capabilities(self):
+        # PD R3.2 8.3.3.3.4: no contract to fall back on, so Wait_for_Capabilities;
+        # the Hard Reset comes from the SinkWaitCapTimer, not at once
+        log = self.plug("src", seconds=2.5, fault="rx:Request:reject:1")
+        self.assertIn("reject without a contract", log)
+        self.assertLess(log.index("SnkWaitForAccept -> SnkWaitForCaps"), log.index("-> PendingHardResetSent"))
+        self.assertRegex(log, re.compile(r"PendingHardResetSent.*contract: 9000 mV", re.S))
+
     def test_no_ps_rdy_means_hard_reset(self):
         log = self.plug("src", seconds=3.0, fault="tx:PS_RDY:skip:1")
         self.assertRegex(log, re.compile(r"SnkWaitForPsRdy -> PendingHardResetSent.*contract: 9000 mV", re.S))
@@ -259,7 +280,6 @@ class QuietBcLvlTest(unittest.TestCase):
     the firmware then hears of a frame AUTO_CRC does not answer only at the
     next interrupt, too late for the partner's tReceive."""
 
-    @unittest.expectedFailure
     def test_get_source_cap_extended_is_acknowledged(self):
         with Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
                       os.path.join(BUILD, "partition_table.uf2"),

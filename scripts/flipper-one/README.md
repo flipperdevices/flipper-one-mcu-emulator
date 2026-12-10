@@ -64,6 +64,7 @@ emu.dev_set("pio", 0x22, "partner", "src")   # plug a PD source
 emu.run(1.5)
 print(opm.connector_status(1))                # GET_CONNECTOR_STATUS, decoded
 opm.set_pdr(1, to_source=True)                # PR_Swap started by the firmware
+opm.set_power_level(1, sink_ma=1000)          # the firmware Requests its PDO again at 1 A
 ```
 
 `Device(emu, port=USB)` talks to the firmware's USB console instead of

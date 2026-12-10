@@ -145,6 +145,22 @@ class UcsiTest(unittest.TestCase):
         self.assertEqual(self.status()["partner_type"], "UFP")
         self.assertIn("DR_Swap done: now UFP", self.fusb_log()[mark:])
 
+    def test_wait_to_a_request_is_asked_again(self):
+        # the source puts a renegotiation off with Wait: the contract stands
+        # and the same Request goes out again after tSinkRequest
+        self.plug("src", seconds=1.5)
+        self.set("fault", "rx:Request:wait:1")
+        fmark = len(self.fusb_log())
+        self.assertFalse(self.opm.set_power_level(1, sink_ma=1000).error)
+        self.emu.run(0.4)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("fault: Request answered with Wait", fusb)
+        self.assertEqual(fusb.count("PD ->   SOP Request"), 2)
+        self.assertEqual(fusb.count("PARTNER PD -> Accept"), 1)
+        st = self.status()
+        self.assertEqual(st["power_op_mode"], "PD")
+        self.assertEqual((st["rdo"] >> 10) & 0x3FF, 100)  # 1000 mA
+
     def test_connector_reset(self):
         # Hard Reset type: Type-C ErrorRecovery, the partner sees a detach
         self.plug("src")
