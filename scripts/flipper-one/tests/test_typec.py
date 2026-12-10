@@ -277,8 +277,8 @@ class TypeCTest(unittest.TestCase):
 @unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
 class QuietBcLvlTest(unittest.TestCase):
     """The same with BC_LVL still during PD traffic (M33MU_FUSB302_BCLVL_NOISE=0):
-    the firmware then hears of a frame AUTO_CRC does not answer only at the
-    next interrupt, too late for the partner's tReceive."""
+    the firmware must still acknowledge a frame AUTO_CRC does not answer in
+    time for the partner's tReceive."""
 
     def test_get_source_cap_extended_is_acknowledged(self):
         with Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
