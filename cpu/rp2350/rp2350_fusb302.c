@@ -60,14 +60,17 @@
  * on the wire), unless TOGGLE is 1 (it stays in the FIFO) or the partner is
  * on the wire (I_COLLISION, the frame stays: M33MU_FUSB302_COLL_KEEP).  Then
  * the chip waits 1 ms for GoodCRC: I_TXSENT, or N_RETRIES more tries with
- * AUTO_RETRY, then I_RETRYFAIL.  A GoodCRC from the FIFO is not waited on.
+ * AUTO_RETRY, then I_RETRYFAIL.  A GoodCRC from the FIFO is not waited on
+ * and raises no I_TXSENT.
  * Writing the FIFO while a frame goes out spoils it and the next.  Received
  * frames (receiver powered, TOGGLE 0, on the TX_CC pin, SOP' and SOP'' only
  * when enabled) go to the 80-byte RX FIFO as token, header, data and CRC-32,
  * GoodCRCs included; I_CRC_CHK for each; with AUTO_CRC the chip answers
  * GoodCRC 25 us after the frame (roles and revision from SWITCHES1) and raises
- * I_GCRCSENT, except for types above 0x0D (M33MU_FUSB302_GCRC_FILTER) and,
- * by M33MU_FUSB302_EXT_ACK, extended messages.  A Hard Reset either way
+ * I_GCRCSENT, except control type 0x11, Get_Source_Cap_Extended (measured
+ * 2026-12-10, other types above 0x0D are acknowledged;
+ * M33MU_FUSB302_GCRC_FILTER); extended messages are acknowledged too
+ * (measured, M33MU_FUSB302_EXT_ACK).  A Hard Reset either way
  * (I_HARDSENT, I_HARDRST) leaves the FIFOs as they are and the receiver deaf
  * until SW_RESET (M33MU_FUSB302_HR_HANG).  Reading FIFOS when it is empty
  * gives 0.  RX_FLUSH while a frame comes in: that frame lands without its
@@ -186,10 +189,11 @@ static struct {
     struct mm_rp2350_ev ev_ack_start;
     struct mm_rp2350_ev ev_ack_end;
     struct mm_rp2350_ev ev_tx_start;
-    struct mm_rp2350_ev ev_tx_sent; /* a GoodCRC of the firmware's own is out */
+    struct mm_rp2350_ev ev_tx_sent; /* I_TXSENT, M33MU_FUSB302_TXSENT_DELAY_US after the partner's GoodCRC */
     /* parameters for what is not known of the chip (docs/fusb302-model.md) */
-    int q_gcrc_filter;  /* 0: none, 1: types above 0x0D never acked (default), 2: only with SPEC_REV 10b/11b */
-    int q_ext_ack;      /* AUTO_CRC acks extended messages (1) */
+    int q_gcrc_filter;  /* 0: none, 1: control type 0x11, Get_Source_Cap_Extended, never acked (default,
+                         * measured 2026-12-10, other types above 0x0D are), 2: only with SPEC_REV 10b/11b */
+    int q_ext_ack;      /* AUTO_CRC acks extended messages (1, measured 2026-12-10) */
     int q_coll_keep;    /* a collision leaves the frame in the TX FIFO (1) */
     int q_hr_hang;      /* a Hard Reset hangs the receiver until SW_RESET (1) */
     mm_u32 t_gcrc_us;   /* how long the chip waits for GoodCRC (1000) */
@@ -562,8 +566,7 @@ static void send_now(mm_u64 t, const struct mm_pd_frame *f)
         return;
     }
     if (MM_PD_HDR_TYPE(mm_pd_header(f)) == MM_PD_GOODCRC && MM_PD_HDR_NDO(mm_pd_header(f)) == 0u) {
-        /* a GoodCRC from the FIFO: nothing to wait for (not known on the chip) */
-        mm_rp2350_ev_arm(&g.ev_tx_sent, end);
+        /* a GoodCRC from the FIFO: no I_TXSENT, no wait (measured 2026-12-10) */
         return;
     }
     g.tx_waiting = MM_TRUE;
@@ -691,7 +694,7 @@ static mm_bool auto_acks(mm_u16 h)
     mm_u32 rev = (g.r[R_SWITCHES1] >> 5) & 3u;
     if (!(g.r[R_SWITCHES1] & 0x04u)) return MM_FALSE;
     if (MM_PD_HDR_EXT(h)) return g.q_ext_ack ? MM_TRUE : MM_FALSE;
-    if (MM_PD_HDR_TYPE(h) > 0x0du && (g.q_gcrc_filter == 1 || (g.q_gcrc_filter == 2 && rev >= 2u))) return MM_FALSE;
+    if (MM_PD_HDR_TYPE(h) == 0x11u && (g.q_gcrc_filter == 1 || (g.q_gcrc_filter == 2 && rev >= 2u))) return MM_FALSE;
     return MM_TRUE;
 }
 

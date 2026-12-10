@@ -3,9 +3,8 @@
     F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -v
 
 The firmware does not do VDMs yet, so these inject our side's VDMs straight
-to the far end (`inject`) and read the answers in the model's log. The chip
-acknowledges every message type here (M33MU_FUSB302_GCRC_FILTER=0), or the
-partner's VDM answers would get no GoodCRC (docs/fusb302-model.md, item 1).
+to the far end (`inject`) and read the answers in the model's log; the chip
+acknowledges the partner's VDM answers itself (docs/fusb302-model.md, item 1).
 They need the firmware's UCSI PD stack for the attach; skipped otherwise.
 """
 
@@ -43,7 +42,7 @@ class DisplayPortTest(unittest.TestCase):
     def setUpClass(cls):
         cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
                            os.path.join(BUILD, "partition_table.uf2"),
-                           env={"M33MU_FUSB302_LOG": "fusb302.log", "M33MU_FUSB302_GCRC_FILTER": "0"}).start()
+                           env={"M33MU_FUSB302_LOG": "fusb302.log"}).start()
         Device(cls.emu).boot()
         if "[UcsiTc]" not in codec.clean(cls.emu.log().encode()):
             cls.emu.close()

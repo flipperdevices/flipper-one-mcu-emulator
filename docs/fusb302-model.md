@@ -36,8 +36,8 @@ Parameters for what is not known (`M33MU_FUSB302_*`):
 
 | Variable | Default | Meaning |
 |---|---|---|
-| `_GCRC_FILTER` | 1 | AUTO_CRC skips types above 0x0D: 0 never, 1 always, 2 only with SPEC_REV 10b/11b (item 1) |
-| `_EXT_ACK` | 1 | AUTO_CRC answers extended messages (item 3) |
+| `_GCRC_FILTER` | 1 | AUTO_CRC skips control type 0x11 (Get_Source_Cap_Extended) only: 0 never, 1 always, 2 only with SPEC_REV 10b/11b (item 1) |
+| `_EXT_ACK` | 1 | AUTO_CRC answers extended messages, measured (item 3) |
 | `_COLL_KEEP` | 1 | after I_COLLISION the frame stays in the TX FIFO (item 12) |
 | `_HR_HANG` | 1 | a Hard Reset, sent or received, hangs the receiver until SW_RESET (item 14) |
 | `_FLIP_NACK_US` | 20000 | FIFOS is refused this long after SWITCHES0 turns from Rd to Rp (item 15; the firmware waits 50 ms) |
@@ -45,9 +45,9 @@ Parameters for what is not known (`M33MU_FUSB302_*`):
 | `_SETTLE_US` | 30 | BC_LVL and COMP show the old setting this long after MEASURE or MEAS_CCx change (item 23; the firmware copes with 2 ms) |
 | `_BCLVL_NOISE` | 1 | while a frame is on the wire the measured pin sees the BMC high level, 1.1 V, so BC_LVL and COMP move and I_BC_LVL comes (item 25) |
 
-Also assumed, not checked on the chip: a frame AUTO_CRC does not answer
-raises I_CRC_CHK but no I_GCRCSENT; a GoodCRC written to the TX FIFO by the
-firmware goes out once, with no wait for an answer, and raises I_TXSENT; the
+Measured on the chip (2026-12-10): a frame AUTO_CRC does not answer raises
+I_CRC_CHK but no I_GCRCSENT; a GoodCRC written to the TX FIFO by the firmware
+goes out once, with no I_TXSENT and no retries. Assumed, not checked: the
 chip waits 1 ms for the partner's GoodCRC; a frame written to the TX FIFO
 while another goes out spoils both (item 11, from the firmware's comments).
 
@@ -89,10 +89,12 @@ measured on the bench, some with a PD analyser); **L** Linux
 
 ### GoodCRC and receive
 
-1. AUTO_CRC does not acknowledge messages with a type above 0x0D
-   (Get_Source_Cap_Extended 0x11, Vendor_Defined 0x0F). Measured on a CY4500:
-   137 of 137 received frames up to 0x0D acknowledged, 0 of 90 above. The
-   frame still lands in the RX FIFO, so the firmware sends GoodCRC itself
+1. AUTO_CRC does not acknowledge Get_Source_Cap_Extended (0x11) and nothing
+   else: measured 2026-12-10 with an iPhone, 0x0F, 0x12, 0x16, 0x17, 0x18
+   and extended messages acknowledged 80 us after the frame, 0x11 never (6 of
+   6). An earlier capture (137 of 137 frames up to 0x0D acknowledged, 0 of 90
+   above) was read as a filter on every type above 0x0D; all 90 were 0x11.
+   The frame still lands in the RX FIFO, so the firmware sends GoodCRC itself
    within tReceive. (FW `ucsi_ppm_prl.c`; also seen in
    [flipperone-linux-build-scripts #195](https://github.com/flipperdevices/flipperone-linux-build-scripts/issues/195) and C)
    - **Not verified:** whether the filter applies with SWITCHES1.SPEC_REV =
@@ -101,12 +103,14 @@ measured on the bench, some with a PD analyser); **L** Linux
 2. SWITCHES1.SPEC_REV 10b/11b ("Do Not Use") breaks acknowledgement of those
    types; the partner retries three times, Soft_Resets, in a loop. (FW
    `ucsi_ppm_phy.c`)
-3. **Not verified:** whether AUTO_CRC acknowledges extended messages
-   (Extended = 1). Parameter: acknowledged or not.
+3. AUTO_CRC acknowledges extended messages (Extended = 1): measured
+   2026-12-10, Get_Battery_Cap and Get_Manufacturer_Info. Parameter kept:
+   acknowledged (default) or not.
 4. The partner's GoodCRC to our transmission also goes into the RX FIFO.
    (L, FW)
 5. I_GCRCSENT and I_TXSENT sometimes come in the opposite order. (L, fix
-   ab69f6132114)
+   ab69f6132114) I_TXSENT comes with the partner's GoodCRC; a GoodCRC sent
+   from the FIFO has none (measured 2026-12-10).
 6. Frames received before AUTO_CRC is on stay in the RX FIFO, unacknowledged
    and with no interrupt. (FW)
 7. A read of FIFOS while RX is empty returns an undefined byte and shifts the
