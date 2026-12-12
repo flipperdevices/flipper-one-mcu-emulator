@@ -90,7 +90,9 @@
  *                     Discover_Identity (a structured VDM), PR_Swap, DR_Swap,
  *                     VCONN_Swap, Hard_Reset; Request (as a sink with a
  *                     contract: PDO `req` of the last Source_Capabilities
- *                     again, a renegotiation)
+ *                     again, a renegotiation); Source_Capabilities (as a
+ *                     source with a contract: its PDOs again, a Soft_Reset if
+ *                     they get no GoodCRC)
  */
 #include <stdarg.h>
 #include <stdio.h>
@@ -173,6 +175,7 @@ static struct {
     mm_u32 outq_n;
     mm_bool soft_reset_sent;
     mm_u32 caps_count;
+    mm_bool readvertise; /* Source_Capabilities again with a contract in place */
     mm_u32 contract_mv;
     struct rule rules[MAX_RULES];
     mm_u32 nrules;
@@ -229,6 +232,7 @@ static void logf_pd(mm_u64 t, const char *fmt, ...)
 static void set_st(mm_u64 t, enum pstate st)
 {
     if (g.st == st) return;
+    if (st != ST_SRC_SEND_CAPS) g.readvertise = MM_FALSE;
     g.st = st;
     logf_pd(t, "state: %s %s", g.role == MM_PD_ROLE_SNK ? "sink" : "source", k_state[st]);
 }
@@ -338,6 +342,7 @@ static void protocol_reset(void)
     g.waiting = MM_FALSE;
     g.outq_n = 0u;
     g.soft_reset_sent = MM_FALSE;
+    g.readvertise = MM_FALSE;
     mm_rp2350_ev_cancel(&g.ev_receive);
     mm_rp2350_ev_cancel(&g.ev_delayed);
     mm_typec_pd_partner_flush(MM_TRUE);
@@ -511,7 +516,9 @@ static void tx_done(mm_u64 t, mm_u32 type, mm_u32 ndo, mm_bool ok)
             send_hard_reset(t);
             return;
         }
-        if (g.st == ST_SRC_SEND_CAPS && type == MM_PD_SOURCE_CAP && !ctrl) {
+        /* nCapsCount applies before a contract; with one, a lost message is
+         * a transmission error like any other (PD R3.2 6.8.1, 8.3.3.2.3) */
+        if (g.st == ST_SRC_SEND_CAPS && type == MM_PD_SOURCE_CAP && !ctrl && !g.readvertise) {
             if (++g.caps_count < 50u) arm_ms(t, 150u);
             else logf_pd(t, "no GoodCRC to %u Source_Capabilities: the sink does not speak PD", 50u);
             return;
@@ -1244,7 +1251,15 @@ static mm_bool send_cmd(mm_u64 t, const char *value)
         mm_u32 vdm = 0xff008001u | ((mm_u32)(g.rev >= 2 ? 1u : 0u) << 13); /* PD SID, structured, REQ */
         send_msg(t, MM_PD_VENDOR_DEFINED, &vdm, 1u);
     } else if (strcmp(value, "Hard_Reset") == 0) send_hard_reset(t);
-    else if (strcmp(value, "Request") == 0) {
+    else if (strcmp(value, "Source_Capabilities") == 0) {
+        /* A source re-advertising from Ready, as one does after a change of
+         * what it can supply (PD R3.2 §8.3.3.2.3) or when it repeats an
+         * advertisement a sink's own message collided with. */
+        if (g.st != ST_SRC_READY) return MM_FALSE;
+        set_st(t, ST_SRC_SEND_CAPS);
+        g.readvertise = MM_TRUE;
+        arm_ms(t, 1u);
+    } else if (strcmp(value, "Request") == 0) {
         if (g.st != ST_SNK_READY || g.src_npdo == 0u) return MM_FALSE;
         snk_request(t);
     } else return MM_FALSE;
@@ -1299,7 +1314,7 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
         if (!send_cmd(t, value)) {
             snprintf(err, err_len, "send: Get_Source_Cap, Get_Sink_Cap, Get_Source_Cap_Extended, Get_Status, "
                                    "Soft_Reset, Discover_Identity, PR_Swap, DR_Swap, Request (from a ready contract), "
-                                   "VCONN_Swap, Hard_Reset");
+                                   "Source_Capabilities (from a ready source), VCONN_Swap, Hard_Reset");
             return MM_FALSE;
         }
         return MM_TRUE;

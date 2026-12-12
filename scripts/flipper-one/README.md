@@ -65,6 +65,11 @@ emu.run(1.5)
 print(opm.connector_status(1))                # GET_CONNECTOR_STATUS, decoded
 opm.set_pdr(1, to_source=True)                # PR_Swap started by the firmware
 opm.set_power_level(1, sink_ma=1000)          # the firmware Requests its PDO again at 1 A
+print(opm.cable_property(1))                  # GET_CABLE_PROPERTY, decoded
+opm.set_pdos(1, [fixed_pdo(5000, 3000)], source=True)  # our source PDOs (from f1emu.ucsi)
+if opm.set_sink_path(1, enable=False).error:  # our draw from VBUS off
+    print(opm.error_status(1))                # GET_ERROR_STATUS of the failed command
+opm.cancel()                                  # CANCEL: completes, nothing is ever Busy
 ```
 
 `Device(emu, port=USB)` talks to the firmware's USB console instead of

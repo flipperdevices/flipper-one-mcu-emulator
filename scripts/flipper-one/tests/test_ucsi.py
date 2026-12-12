@@ -14,7 +14,8 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from f1emu import Device, Emulator, Ucsi  # noqa: E402
+from f1emu import Device, Emulator, Ucsi, UcsiError  # noqa: E402
+from f1emu.ucsi import fixed_pdo  # noqa: E402
 
 BUILD = os.environ.get("F1EMU_BUILD")
 
@@ -88,6 +89,26 @@ class UcsiTest(unittest.TestCase):
         self.assertEqual(len(cap.data), 16)
         self.assertEqual(cap.data[4], 1)  # bNumConnectors
 
+    def test_cancel_with_nothing_running(self):
+        # no command is ever Busy; a CANCEL still completes, with Cancel Completed
+        r = self.opm.cancel()
+        self.assertTrue(r.cancelled)
+        self.assertFalse(r.error)
+        self.assertFalse(r.not_supported)
+        self.assertEqual(r.data, b"")
+
+    def test_cable_property_is_the_type_c_floor(self):
+        # no SOP', so the answer is what any cable without an e-marker guarantees
+        with self.assertRaises(UcsiError):
+            self.opm.cable_property(1)
+        self.plug("src")
+        cable = self.opm.cable_property(1)
+        self.assertEqual(cable["speed"], 480_000_000)
+        self.assertEqual(cable["current_ma"], 3000)
+        self.assertTrue(cable["vbus"])
+        self.assertFalse(cable["active"])
+        self.assertEqual(cable["plug"], "Type-C")
+
     def test_attach_as_sink(self):
         st = self.plug("src")
         self.assertTrue(st["change"] & CONNECT_CHANGE)
@@ -145,6 +166,23 @@ class UcsiTest(unittest.TestCase):
         self.assertEqual(self.status()["partner_type"], "UFP")
         self.assertIn("DR_Swap done: now UFP", self.fusb_log()[mark:])
 
+    def test_source_caps_during_our_dr_swap_park_the_swap(self):
+        # the source repeats its advertisement just as our DR_Swap goes out
+        # and never hears the swap: its AMS wins (PD R3.2 §6.9), the contract
+        # is renegotiated, and the swap goes out again from Ready
+        self.plug("src")
+        self.set("fault", "rx:DR_Swap:ignore:1")
+        mark = len(self.fusb_log())
+        self.assertFalse(self.opm.set_uor(1, to_dfp=True).error)
+        self.emu.run(0.002)
+        self.set("send", "Source_Capabilities")
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[mark:]
+        self.assertEqual(fusb.count("PD <- DR_Swap"), 2)
+        self.assertNotIn("Hard Reset", fusb)
+        self.assertIn("DR_Swap done: now UFP", fusb)
+        self.assertEqual(self.status()["partner_type"], "UFP")
+
     def test_wait_to_a_request_is_asked_again(self):
         # the source puts a renegotiation off with Wait: the contract stands
         # and the same Request goes out again after tSinkRequest
@@ -160,6 +198,99 @@ class UcsiTest(unittest.TestCase):
         st = self.status()
         self.assertEqual(st["power_op_mode"], "PD")
         self.assertEqual((st["rdo"] >> 10) & 0x3FF, 100)  # 1000 mA
+
+    def test_set_sink_path_is_not_supported_yet(self):
+        # the f2 firmware gives the core no input switch, so the command is
+        # Not Supported rather than an error, and the path stays reported on
+        self.plug("src")
+        r = self.opm.set_sink_path(1, enable=False)
+        self.assertTrue(r.not_supported)
+        self.assertFalse(r.error)
+        self.assertTrue(self.status()["sink_path"])
+
+    def test_set_pdos_as_a_source(self):
+        # the OPM replaces what we advertise; the sink hears the new list
+        # and Requests from it. A partner set to ask for PDO 2 follows the
+        # list: 9 V at the new current, then PDO 1 once 9 V is gone
+        self.plug("snk", req=2)
+        self.assertEqual((self.status()["rdo"] >> 28) & 7, 2)
+        fmark = len(self.fusb_log())
+        pdos = [fixed_pdo(5000, 3000), fixed_pdo(9000, 1500)]
+        self.assertFalse(self.opm.set_pdos(1, pdos, source=True).error)
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("Requests PDO 2: 9000 mV, 1500 mA", fusb)
+        self.assertNotIn("Hard Reset", fusb)
+        self.assertEqual([p for p in self.opm.pdos(1, partner=False, source=True) if p], pdos)
+        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 150)
+
+        fmark = len(self.fusb_log())
+        self.assertFalse(self.opm.set_pdos(1, pdos[:1], source=True).error)
+        self.emu.run(0.5)
+        self.assertIn("Requests PDO 1: 5000 mV, 3000 mA", self.fusb_log()[fmark:])
+        self.assertEqual((self.status()["rdo"] >> 28) & 7, 1)
+
+    def test_set_pdos_as_a_sink(self):
+        # the OPM replaces what we are willing to sink; with a contract in
+        # place we pick again from the source's list and Request if the
+        # choice moved
+        self.plug("src")  # 5 V and 9 V on offer, we take the 9 V
+        self.assertEqual((self.status()["rdo"] >> 28) & 7, 2)
+        fmark = len(self.fusb_log())
+        self.assertFalse(self.opm.set_pdos(1, [fixed_pdo(5000, 3000)], source=False).error)
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("Request for PDO 1 (5000 mV) at 3000 mA: Accept", fusb)
+        self.assertNotIn("Hard Reset", fusb)
+        st = self.status()
+        self.assertEqual((st["rdo"] >> 28) & 7, 1)
+        self.assertEqual(st["power_op_mode"], "PD")
+
+        fmark = len(self.fusb_log())
+        self.assertFalse(self.opm.set_pdos(1, [fixed_pdo(5000, 3000), fixed_pdo(9000, 2000)], source=False).error)
+        self.emu.run(0.5)
+        self.assertIn("Request for PDO 2 (9000 mV) at 2000 mA: Accept", self.fusb_log()[fmark:])
+        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 200)
+
+    def test_set_pdos_the_product_will_not_deliver(self):
+        # the firmware caps what a host may install: 12 V sourcing, 15 V
+        # sinking, 3 A either way. Over that it is a policy conflict and
+        # the list stays. Errors are read as Linux does (ucsi_run_command):
+        # ACK the failed command, then GET_ERROR_STATUS, which clears them
+        before = self.opm.pdos(1, partner=False, source=True)
+        r = self.opm.set_pdos(1, [fixed_pdo(5000, 3000), fixed_pdo(20000, 3000)], source=True)
+        self.assertTrue(r.error)
+        self.assertEqual(self.opm.error_status(1), 1 << 11)  # PPM Policy Conflict
+        self.assertEqual(self.opm.error_status(1), 0)
+        self.assertEqual(self.opm.pdos(1, partner=False, source=True), before)
+        r = self.opm.set_pdos(1, [fixed_pdo(5000, 5000)], source=False)
+        self.assertTrue(r.error)
+        self.assertEqual(self.opm.error_status(1), 1 << 11)
+        # and a list without vSafe5V first is malformed, whatever the product says
+        r = self.opm.set_pdos(1, [fixed_pdo(9000, 3000)], source=True)
+        self.assertTrue(r.error)
+        self.assertEqual(self.opm.error_status(1), 1 << 2)  # Invalid Command Specific Parameters
+        self.assertEqual(self.opm.error_status(1), 0)
+
+    def test_set_power_level_as_a_source(self):
+        # the OPM caps what we advertise: the sink hears the new
+        # Source_Capabilities and Requests within them; 0 lifts the cap
+        self.plug("snk")
+        fmark = len(self.fusb_log())
+        self.assertFalse(self.opm.set_power_level(1, source=True, source_ma=1500).error)
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("Requests PDO 1: 5000 mV, 1500 mA", fusb)
+        self.assertNotIn("Hard Reset", fusb)
+        st = self.status()
+        self.assertEqual(st["power_op_mode"], "PD")
+        self.assertEqual((st["rdo"] >> 10) & 0x3FF, 150)
+
+        fmark = len(self.fusb_log())
+        self.assertFalse(self.opm.set_power_level(1, source=True).error)
+        self.emu.run(0.5)
+        self.assertIn("Requests PDO 1: 5000 mV, 3000 mA", self.fusb_log()[fmark:])
+        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 300)
 
     def test_connector_reset(self):
         # Hard Reset type: Type-C ErrorRecovery, the partner sees a detach

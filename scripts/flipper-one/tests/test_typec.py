@@ -158,6 +158,20 @@ class TypeCTest(unittest.TestCase):
         self.assertIn("contract: 9000 mV 3000 mA, we are source/DFP", log)
         self.assertIn("PARTNER PD contract: 9000 mV", self.fusb_log()[fmark:])
 
+    def test_lost_source_capabilities_with_a_contract_mean_soft_reset(self):
+        # a source re-advertising from Ready that gets no GoodCRC (every try
+        # with a bad CRC) does not keep at it as before a contract: a
+        # transmission error is a Soft_Reset (PD R3.2 6.8.1, 8.3.3.2.3)
+        self.plug("src")
+        fmark = len(self.fusb_log())
+        self.set("fault", "tx:Source_Capabilities:bad_crc:3")
+        self.set("send", "Source_Capabilities")
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("transmission error: Soft_Reset", fusb)
+        self.assertNotIn("Hard Reset", fusb)
+        self.assertIn("PARTNER PD contract: 9000 mV", fusb[fusb.index("transmission error"):])
+
     def test_hard_reset_from_the_partner(self):
         # the receiver hangs after a Hard Reset until SW_RESET
         # (docs/fusb302-model.md, item 14): the firmware re-arms the chip
@@ -251,10 +265,9 @@ class TypeCTest(unittest.TestCase):
         log = self.plug("src", seconds=2.5, fault="rx:Request:ignore:1")
         self.assertRegex(log, re.compile(r"SnkWaitForAccept -> PendingHardResetSent.*contract: 9000 mV", re.S))
 
-    @unittest.expectedFailure
     def test_a_late_accept_means_hard_reset(self):
         # Accept 40 ms after the Request: past tSenderResponse (27..33 ms, PD
-        # R3.2), but the firmware waits UCSI_PPM_PE_SENDER_RESPONSE_MS, 500 ms
+        # R3.2)
         log = self.plug("src", seconds=2.5, fault="rx:Request:delay=40:1")
         self.assertRegex(log, re.compile(r"SnkWaitForAccept -> PendingHardResetSent.*contract: 9000 mV", re.S))
 

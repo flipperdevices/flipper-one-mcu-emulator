@@ -15,7 +15,8 @@ Status (`cpu/rp2350/rp2350_fusb302.c`, `rp2350_typec.c`, `rp2350_vbus.c`,
   reaches a contract as a source or a sink and sends what a test asks for;
 - stage 3: PR_Swap and DR_Swap with the partner either way, faults the partner
   makes on a test's request (`fault rx:Request:reject:1`, see
-  `rp2350_pd_partner.c`), items 5 and 15 as parameters;
+  `rp2350_pd_partner.c`) and messages it sends on request (`send`, listed
+  in the header of `rp2350_pd_partner.c`), items 5 and 15 as parameters;
 - stage 4, ahead of the firmware: the partner as a DisplayPort monitor (UFP_D:
   Discover Identity/SVIDs/Modes, Enter/Exit Mode, DP Status Update and
   Configure, Attention on HPD) and the cable's e-marker on SOP' (passive,

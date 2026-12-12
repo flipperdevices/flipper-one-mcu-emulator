@@ -37,6 +37,7 @@ COMMAND_COMPLETED = 1 << 31
 
 # commands (UCSI 3.0 appendix A.1)
 PPM_RESET = 0x01
+CANCEL = 0x02
 CONNECTOR_RESET = 0x03
 ACK_CC_CI = 0x04
 SET_NOTIFICATION_ENABLE = 0x05
@@ -45,9 +46,12 @@ GET_CONNECTOR_CAPABILITY = 0x07
 SET_UOR = 0x09
 SET_PDR = 0x0B
 GET_PDOS = 0x10
+GET_CABLE_PROPERTY = 0x11
 GET_CONNECTOR_STATUS = 0x12
 GET_ERROR_STATUS = 0x13
 SET_POWER_LEVEL = 0x14
+SET_SINK_PATH = 0x1C
+SET_PDOS = 0x1D
 
 POWER_OP_MODES = {1: "USB default", 2: "BC", 3: "PD", 4: "Type-C 1.5A", 5: "Type-C 3A", 6: "Type-C 5A"}
 PARTNER_TYPES = {1: "DFP", 2: "UFP", 3: "powered cable", 4: "powered cable + UFP", 5: "debug accessory",
@@ -56,6 +60,12 @@ PARTNER_TYPES = {1: "DFP", 2: "UFP", 3: "powered cable", 4: "powered cable + UFP
 
 class UcsiError(Exception):
     pass
+
+
+def fixed_pdo(mv, ma, dual_role_power=True, usb_comms=True, dual_role_data=True):
+    """A Fixed Supply PDO, source or sink (PD R3.0 Tables 6-9 and 6-14: the
+    same bits here; bit 28, USB Suspend or Higher Capability, stays 0)."""
+    return (int(dual_role_power) << 29) | (int(usb_comms) << 26) | (int(dual_role_data) << 25) | ((mv // 50) << 10) | (ma // 10)
 
 
 class Result:
@@ -70,6 +80,10 @@ class Result:
     @property
     def not_supported(self):
         return bool(self.cci & NOT_SUPPORTED)
+
+    @property
+    def cancelled(self):
+        return bool(self.cci & CANCEL_COMPLETED)
 
     @property
     def connector_change(self):
@@ -178,6 +192,10 @@ class Ucsi:
     def reset(self):
         return self.command(PPM_RESET)
 
+    def cancel(self):
+        """CANCEL: nothing is ever Busy here, so it only completes."""
+        return self.command(CANCEL)
+
     def set_notifications(self, mask=0xFFFF):
         return self.command(SET_NOTIFICATION_ENABLE, mask)
 
@@ -208,6 +226,20 @@ class Ucsi:
             "voltage_mv": field(129, 16) * scale_mv,
         }
 
+    def cable_property(self, connector=1):
+        """GET_CABLE_PROPERTY, decoded; raises on an error CCI."""
+        r = self.command(GET_CABLE_PROPERTY, connector)
+        if r.error or len(r.data) < 5:
+            raise UcsiError(f"GET_CABLE_PROPERTY: {r}")
+        speed = int.from_bytes(r.data[:2], "little")
+        return {
+            "speed": (speed >> 2) * (1000 ** (speed & 3)),  # bit/s
+            "current_ma": r.data[2] * 50,
+            "vbus": bool(r.data[3] & 1),
+            "active": bool(r.data[3] & 2),
+            "plug": ("Type-A", "Type-B", "Type-C", "other")[(r.data[3] >> 3) & 3],
+        }
+
     def pdos(self, connector=1, partner=True, source=True, offset=0, count=4):
         params = connector | (int(partner) << 7) | (offset << 8) | ((count - 1) << 16) | (int(source) << 18)
         r = self.command(GET_PDOS, params)
@@ -221,10 +253,34 @@ class Ucsi:
         role = int(to_dfp) | (int(to_ufp) << 1) | (int(accept) << 2)
         return self.command(SET_UOR, connector | (role << 7))
 
-    def set_power_level(self, connector=1, sink_ma=0, source=False):
+    def set_power_level(self, connector=1, sink_ma=0, source=False, max_w=0, source_ma=0, watt_lsb=False):
         """SET_POWER_LEVEL: as a sink, Request the contract's PDO again at
-        sink_ma (0: its maximum); a renegotiation started by the OPM."""
-        return self.command(SET_POWER_LEVEL, connector | (int(source) << 7) | ((sink_ma // 50) << 20))
+        sink_ma (0: its maximum); as a source (source=True), advertise the
+        PDOs under max_w watts with their current trimmed to source_ma
+        (0: no cap) and let the sink pick again. A renegotiation started by
+        the OPM. Max Power goes in 0.5 W units, or 1 W with watt_lsb (the
+        LSB bit); the Operating Current field is 7 bits of 50 mA."""
+        ma = source_ma if source else sink_ma
+        power = int(max_w) if watt_lsb else int(max_w * 2)
+        return self.command(SET_POWER_LEVEL, connector | (int(source) << 7) | ((power & 0xFF) << 8) |
+                            (int(watt_lsb) << 19) | (((ma // 50) & 0x7F) << 20))
+
+    def error_status(self, connector=1):
+        """GET_ERROR_STATUS: the Error Information bits, cleared by the read."""
+        r = self.command(GET_ERROR_STATUS, connector)
+        return int.from_bytes(r.data[:2], "little") if len(r.data) >= 2 else 0
+
+    def set_sink_path(self, connector=1, enable=True):
+        """SET_SINK_PATH: our draw from the partner's VBUS on or off. Not
+        Supported until the firmware wires the charger's input switch."""
+        return self.command(SET_SINK_PATH, connector | (int(enable) << 7))
+
+    def set_pdos(self, connector=1, pdos=(), source=True):
+        """SET_PDOS: replace our own source (or sink) PDO list in one chunk.
+        pdos are raw 32-bit objects, see fixed_pdo."""
+        data = b"".join(struct.pack("<I", p) for p in pdos)
+        params = connector | (int(source) << 10) | (len(pdos) << 11) | (1 << 22)  # Data Index 0, End of Message
+        return self.command(SET_PDOS, params, data)
 
     def connector_reset(self, connector=1, data_reset=False):
         """Hard Reset (Type-C ErrorRecovery) by default, Data Reset with data_reset."""
