@@ -82,6 +82,22 @@ Not taken:
 The USB Type-C CTS (DRP toggling, Try.SNK, attach and detach timing) is a
 separate specification and not covered here.
 
+Taken, but short of the CTS:
+
+- No slew rate checks (PS.SRC.2#4, #8, PS.SNK.2#7): VBUS is no electrical
+  model, a source steps at once.
+- COMMON.PROC.PD.18 Check 1 compares the offered PDP with the Source_Info
+  Port Guaranteed and Port Present PDP, without the Sink Maximum PDP of
+  Sink_Capabilities_Extended; Check 2 is the same check.
+- PS.SRC.2 and PS.SNK.2 run the Capability Mismatch exchange once, before
+  the first transition, not before each.
+
+Written but not yet run through on the firmware, which stops earlier: the
+VCONN_Swap after the Accept, the PPS paths (SRC3.7-3.10, SNK3.5, the PPS
+steps of PS.SRC.2), the Discover Identity answer, the transitions over the
+VIF's PDOs, the length of the BIST carrier. When the firmware gets the
+feature and such a test fails, suspect the test first.
+
 ## Running
 
 ```sh
@@ -108,7 +124,8 @@ SRC3.3-3.5, 3.7-3.10, 3.12, 3.14, 3.15, SNK3.1-3.3, 3.5, 3.6, 3.9 and
 ALL3.2-3.8, PORT3.1-3.6 in both roles (`FULL_SET`; ALL3.5 and 3.6 up to
 the first chunk's answer, as the VIF has no chunking); VDM.SRC.1-3 and
 VDM.SNK.1, 2, 5-8 at both revisions (without modal operation in the VIF,
-the Discover SVIDs NAK ends SNK.2 and SNK.5). The PPS
+the Discover SVIDs NAK ends SNK.2 and SNK.5); PS.SRC.2, 5 and PS.SNK.2 at
+both revisions, PHY.ALL.1, 7 and PHY.PORT.1 at revision 3. The PPS
 timer tests wait out tPPSRequest and tPPSTimeout (10-15 s each) when the
 port offers PPS; SNK3.5 stops, as the CTS says, if the sink does not ask
 for the PPS APDO within 5 s.
