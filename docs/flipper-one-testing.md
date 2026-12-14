@@ -13,7 +13,9 @@ Reference, one source each:
 - [gdb-monitor.md](gdb-monitor.md): the monitor commands f1emu sends;
 - [scripts/flipper-one/README.md](../scripts/flipper-one/README.md): the
   `f1emu` API and command line;
-- [fusb302-model.md](fusb302-model.md): what the USB-C PD model reproduces.
+- [fusb302-model.md](fusb302-model.md): what the USB-C PD model reproduces;
+- [pd-compliance.md](pd-compliance.md): the USB PD compliance tests and the
+  port's VIF.
 
 ## Set up
 
