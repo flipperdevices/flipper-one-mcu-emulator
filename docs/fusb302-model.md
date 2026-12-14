@@ -33,6 +33,12 @@ comes out of the wire model, where a transmission over a frame on the wire is
 a collision and overlapping frames reach nobody. Not modelled: cable plugs
 that retry or keep more state than MessageIDs, DisplayPort on our side.
 
+`M33MU_PD_TRACE=<file>` writes the wire as JSON lines: each frame (sender,
+SOP type, bytes, CRC, start and end, overlap), each change of the CC
+terminations or VCONN, VBUS in 50 mV steps. The partner model's settings are
+listed at the top of `rp2350_pd_partner.c`; `pdos 0x...` and `rdo 0x...` give
+whole data objects, as a compliance tester sends them.
+
 Parameters for what is not known (`M33MU_FUSB302_*`):
 
 | Variable | Default | Meaning |

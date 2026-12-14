@@ -94,7 +94,7 @@
     <vif:PD_Power_As_Source value="20000">20000 mW</vif:PD_Power_As_Source>
     <vif:PD_Power_As_Source_Guaranteed value="7500">7500 mW</vif:PD_Power_As_Source_Guaranteed>
     <vif:EPR_Supported_As_Src value="false" />
-    <vif:USB_Suspend_May_Be_Cleared value="false" />
+    <vif:USB_Suspend_May_Be_Cleared value="true" />
     <vif:Sends_Pings value="false" />
     <vif:FR_Swap_Type_C_Current_Capability_As_Initial_Sink value="0">FR_Swap not supported</vif:FR_Swap_Type_C_Current_Capability_As_Initial_Sink>
     <vif:Has_Invariant_PDOs value="false" />

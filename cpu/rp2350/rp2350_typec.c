@@ -86,6 +86,14 @@ static struct {
     mm_u64 p_until;
     struct mm_rp2350_ev ev_p_start;
     struct mm_rp2350_ev ev_p_end;
+    mm_u64 chip_start, p_start;
+    mm_bool chip_overlap, p_overlap; /* the other side was on the wire too */
+    /* the wire trace (M33MU_PD_TRACE) */
+    FILE *trace;
+    mm_bool tr_valid;
+    enum mm_typec_term tr_local[2], tr_remote[2];
+    int tr_vconn, tr_pvconn;
+    mm_u32 tr_mv;
 } g = {.rp = MM_TYPEC_RP_DEF, .src_mv = 5000u, .debounce_ms = 150u, .vbus_on_ms = 20u, .drp_ms = 35u};
 
 static mm_u64 to_us(mm_u64 cycles)
@@ -161,10 +169,71 @@ mm_u32 mm_typec_cc_mv(int cc)
 
 static void init_once(void);
 
+/* ---- the wire trace ----
+ * M33MU_PD_TRACE=<file>: what a tester on the cable sees, one JSON object a
+ * line, times in us: every frame and reset signal on the CC wire ("frame":
+ * from "uut" or "partner", start t, end, SOP*, the bytes as sent, header
+ * first, whether the receiver's CRC matches and whether the other side was
+ * on the wire too), the terminations of both ends on both pins with VCONN
+ * ("cc"), and VBUS in 50 mV steps ("vbus"). */
+
+static const char *const k_tr_sop[] = {"SOP", "SOP1", "SOP2", "SOP1_DBG", "SOP2_DBG", "HARD_RESET", "CABLE_RESET"};
+
+static mm_bool partner_vconn_on(void);
+
+static void trace_frame(mm_u64 t0, mm_u64 t1, const char *from, const struct mm_pd_frame *f, mm_bool overlap)
+{
+    mm_u32 i;
+    if (g.trace == 0) return;
+    fprintf(g.trace, "{\"t\":%llu,\"end\":%llu,\"ev\":\"frame\",\"from\":\"%s\",\"sop\":\"%s\",\"hex\":\"",
+            (unsigned long long)to_us(t0), (unsigned long long)to_us(t1), from, k_tr_sop[f->sop]);
+    if (f->sop != MM_PD_HARD_RESET && f->sop != MM_PD_CABLE_RESET)
+        for (i = 0; i < f->n; i++) fprintf(g.trace, "%02x", f->b[i]);
+    fprintf(g.trace, "\",\"crc_ok\":%s,\"overlap\":%s}\n", f->crc_ok ? "true" : "false", overlap ? "true" : "false");
+    fflush(g.trace);
+}
+
+static void trace_cc(mm_u64 t)
+{
+    enum mm_typec_term remote[2];
+    int pvconn;
+    if (g.trace == 0) return;
+    remote[0] = mm_typec_remote(1);
+    remote[1] = mm_typec_remote(2);
+    pvconn = partner_vconn_on() ? 1 : 0;
+    if (g.tr_valid && g.tr_local[0] == g.local[0] && g.tr_local[1] == g.local[1] && g.tr_remote[0] == remote[0] &&
+        g.tr_remote[1] == remote[1] && g.tr_vconn == g.vconn && g.tr_pvconn == pvconn)
+        return;
+    g.tr_valid = MM_TRUE;
+    g.tr_local[0] = g.local[0];
+    g.tr_local[1] = g.local[1];
+    g.tr_remote[0] = remote[0];
+    g.tr_remote[1] = remote[1];
+    g.tr_vconn = g.vconn;
+    g.tr_pvconn = pvconn;
+    fprintf(g.trace,
+            "{\"t\":%llu,\"ev\":\"cc\",\"ours\":[\"%s\",\"%s\"],\"theirs\":[\"%s\",\"%s\"],"
+            "\"vconn\":%d,\"partner_vconn\":%s}\n",
+            (unsigned long long)to_us(t), k_term[g.local[0]], k_term[g.local[1]], k_term[remote[0]], k_term[remote[1]],
+            g.vconn, pvconn ? "true" : "false");
+    fflush(g.trace);
+}
+
+static void trace_vbus(void *ctx, mm_u64 t, mm_u32 mv)
+{
+    mm_u32 d = mv > g.tr_mv ? mv - g.tr_mv : g.tr_mv - mv;
+    (void)ctx;
+    if (g.trace == 0 || (d < 50u && (mv == 0u) == (g.tr_mv == 0u))) return;
+    g.tr_mv = mv;
+    fprintf(g.trace, "{\"t\":%llu,\"ev\":\"vbus\",\"mv\":%lu}\n", (unsigned long long)to_us(t), (unsigned long)mv);
+    fflush(g.trace);
+}
+
 static void notify(mm_u64 t)
 {
     mm_u32 i;
     for (i = 0; i < g.n; i++) g.fn[i](g.ctx[i], t);
+    trace_cc(t);
 }
 
 /* tells the PD partner whether it is attached and as what */
@@ -176,6 +245,7 @@ static void pd_role_update(mm_u64 t)
     if (role == g.pd_role) return;
     g.pd_role = role;
     mm_pd_partner_role(t, role);
+    trace_cc(t);
 }
 
 static void vbus_off(mm_u64 t)
@@ -325,6 +395,7 @@ static void on_chip_end(void *ctx, mm_u64 at)
     struct mm_pd_frame f = g.chip_frame;
     (void)ctx;
     if (g.chip_corrupt) f.crc_ok = MM_FALSE;
+    trace_frame(g.chip_start, at, "uut", &f, g.chip_overlap);
     deliver(at, &f);
     p_try_start(at);
 }
@@ -350,10 +421,14 @@ mm_u64 mm_typec_pd_chip_send(mm_u64 t, int cc, const struct mm_pd_frame *f)
     g.chip_frame = *f;
     g.chip_cc = cc;
     g.chip_corrupt = MM_FALSE;
+    g.chip_start = t;
+    g.chip_overlap = MM_FALSE;
     g.chip_until = t + mm_rp2350_us_to_cycles(us);
     if (mm_typec_pd_busy(t)) { /* talking over the partner: both lost */
         g.chip_corrupt = MM_TRUE;
         g.p_corrupt = MM_TRUE;
+        g.chip_overlap = MM_TRUE;
+        g.p_overlap = MM_TRUE;
     }
     mm_rp2350_ev_arm(&g.ev_chip_end, g.chip_until);
     return g.chip_until;
@@ -364,7 +439,10 @@ static void on_p_start(void *ctx, mm_u64 at)
     (void)ctx;
     if (g.pq_n == 0u || g.p_on_wire) return;
     g.p_on_wire = MM_TRUE;
+    g.p_start = at;
     g.p_corrupt = (at < g.chip_until) ? MM_TRUE : MM_FALSE;
+    g.p_overlap = g.p_corrupt;
+    if (g.p_overlap) g.chip_overlap = MM_TRUE;
     g.p_until = at + mm_rp2350_us_to_cycles(mm_pd_frame_us(
         (g.pq[0].sop == MM_PD_HARD_RESET || g.pq[0].sop == MM_PD_CABLE_RESET) ? 0u : g.pq[0].n));
     if (g.chip_fn != 0 && wire_connected(partner_pin() + 1)) g.chip_fn(g.chip_ctx, at, &g.pq[0], MM_TRUE);
@@ -382,6 +460,7 @@ static void on_p_end(void *ctx, mm_u64 at)
     for (i = 1; i < g.pq_n; i++) g.pq[i - 1u] = g.pq[i];
     g.pq_n--;
     g.p_on_wire = MM_FALSE;
+    trace_frame(g.p_start, at, "partner", &f, g.p_overlap);
     mm_pd_partner_sent(at, &f);
     if (g.chip_fn != 0 && wire_connected(partner_pin() + 1)) g.chip_fn(g.chip_ctx, at, &f, MM_FALSE);
     p_try_start(at);
@@ -437,6 +516,12 @@ void mm_typec_local_vconn(mm_u64 t, int mask)
     if (g.vconn == mask) return;
     g.vconn = mask;
     logf_t(t, "our VCONN: %s%s", mask == 0 ? "off" : mask == 1 ? "on CC1" : mask == 2 ? "on CC2" : "on both pins", "");
+    trace_cc(t);
+}
+
+static mm_bool partner_vconn_on(void)
+{
+    return (g.kind != P_NONE && g.pd_role == MM_PD_ROLE_SRC && mm_pd_partner_vconn()) ? MM_TRUE : MM_FALSE;
 }
 
 mm_bool mm_typec_cable_powered(void)
@@ -444,7 +529,7 @@ mm_bool mm_typec_cable_powered(void)
     int vpin = 1 - partner_pin(); /* the plug's VCONN pin */
     if (g.kind == P_NONE || !(g.emarker || g.kind == P_RA)) return MM_FALSE;
     if (g.vconn & (1 << vpin)) return MM_TRUE;
-    return (g.pd_role == MM_PD_ROLE_SRC && mm_pd_partner_vconn()) ? MM_TRUE : MM_FALSE;
+    return partner_vconn_on();
 }
 
 void mm_typec_local(mm_u64 t, enum mm_typec_term cc1, enum mm_typec_term cc2)
@@ -454,6 +539,7 @@ void mm_typec_local(mm_u64 t, enum mm_typec_term cc1, enum mm_typec_term cc2)
     g.local[0] = cc1;
     g.local[1] = cc2;
     evaluate(t);
+    trace_cc(t);
 }
 
 void mm_typec_listen(mm_typec_fn fn, void *ctx)
@@ -466,8 +552,13 @@ void mm_typec_listen(mm_typec_fn fn, void *ctx)
 
 void mm_typec_set_log(FILE *log)
 {
+    const char *p = getenv("M33MU_PD_TRACE");
     g.log = log;
     mm_pd_partner_set_log(log);
+    if (g.trace == 0 && p != 0 && p[0] != '\0') {
+        g.trace = fopen(p, "w");
+        if (g.trace != 0) mm_rp2350_vbus_listen(trace_vbus, 0);
+    }
 }
 
 void mm_typec_hold(mm_u64 t, mm_bool on)

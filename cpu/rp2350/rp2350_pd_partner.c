@@ -80,8 +80,13 @@
  *   pd 0|1            speaks PD (1) or is a Type-C-only device
  *   rev 3|2           specification revision in its headers (3)
  *   pdos 5000:3000,9000:3000,...   its Source_Capabilities (fixed supplies,
- *                     mV:mA; default 5 V and 9 V at 3 A)
+ *                     mV:mA; default 5 V and 9 V at 3 A; the first gets the
+ *                     DRP, USB comms and DRD bits); an entry 0x<hex> is a
+ *                     whole PDO as given, any type (a Request for one that is
+ *                     not fixed gets Reject)
  *   req <n>           the PDO a sink partner Requests (1)
+ *   rdo 0x<hex>       the Request a sink partner sends, as given (0: built
+ *                     from `req`, at the PDO's full current, USB comms)
  *   t_receive_us <us> how long it waits for GoodCRC (1100)
  *   dp 0|1, dp_source 0|1, dp_pins <C|D|E...>, hpd 0|1, vconn 0|1,
  *   cable passive|active, cable_ma 3000|5000
@@ -160,8 +165,10 @@ static struct {
     mm_bool dfp;
     enum pstate st;
     mm_u32 pdo_mv[MAX_PDO], pdo_ma[MAX_PDO];
+    mm_u32 pdo_raw[MAX_PDO]; /* as given (`pdos 0x...`), 0: built from mV and mA */
     mm_u32 npdo;
     mm_u32 req;
+    mm_u32 rdo;     /* as given (`rdo 0x...`), 0: built from `req` */
     mm_u32 src_pdo[MAX_PDO]; /* the last Source_Capabilities it got, as a sink */
     mm_u32 src_npdo;
     mm_u32 t_receive_us;
@@ -417,8 +424,9 @@ static void send_caps(mm_u64 t)
 {
     mm_u32 obj[MAX_PDO], i;
     for (i = 0; i < g.npdo; i++)
-        obj[i] = ((g.pdo_mv[i] / 50u) << 10) | (g.pdo_ma[i] / 10u) |
-                 (i == 0u ? ((1u << 29) | (1u << 26) | (1u << 25)) : 0u); /* DRP, USB comms, DRD */
+        obj[i] = g.pdo_raw[i] != 0u ? g.pdo_raw[i]
+                                    : ((g.pdo_mv[i] / 50u) << 10) | (g.pdo_ma[i] / 10u) |
+                                          (i == 0u ? ((1u << 29) | (1u << 26) | (1u << 25)) : 0u); /* DRP, USB comms, DRD */
     send_msg(t, MM_PD_SOURCE_CAP, obj, g.npdo);
 }
 
@@ -657,9 +665,15 @@ static void src_request(mm_u64 t, mm_u32 rdo)
 static void snk_request(mm_u64 t)
 {
     mm_u32 pos = g.req <= g.src_npdo ? g.req : 1u;
-    mm_u32 pdo = g.src_pdo[pos - 1u];
-    mm_u32 ma = (pdo & 0x3ffu);
-    mm_u32 rdo = (pos << 28) | (ma << 10) | ma | (1u << 25); /* USB communications capable */
+    mm_u32 pdo, ma, rdo;
+    if (g.rdo != 0u) {
+        pos = (g.rdo >> 28) & 7u;
+        if (pos == 0u || pos > g.src_npdo) pos = 1u; /* the voltage it expects; the RDO goes as given */
+    }
+    pdo = g.src_pdo[pos - 1u];
+    ma = (pdo & 0x3ffu);
+    rdo = g.rdo != 0u ? g.rdo : (pos << 28) | (ma << 10) | ma | (1u << 25); /* USB communications capable */
+    if (g.rdo != 0u) ma = (g.rdo >> 10) & 0x3ffu;
     mm_rp2350_ev_cancel(&g.ev_policy);
     g.contract_mv = ((pdo >> 10) & 0x3ffu) * 50u;
     logf_pd(t, "Requests PDO %lu: %lu mV, %lu mA", (unsigned long)pos, (unsigned long)g.contract_mv,
@@ -1210,16 +1224,24 @@ void mm_pd_partner_set_log(FILE *log)
 
 static mm_bool parse_pdos(const char *v)
 {
-    mm_u32 mv[MAX_PDO], ma[MAX_PDO], n = 0u;
+    mm_u32 mv[MAX_PDO], ma[MAX_PDO], raw[MAX_PDO], n = 0u;
     const char *p = v;
     while (*p != '\0') {
         char *end = 0;
         if (n >= MAX_PDO) return MM_FALSE;
-        mv[n] = (mm_u32)strtoul(p, &end, 0);
-        if (end == p || *end != ':') return MM_FALSE;
-        p = end + 1;
-        ma[n] = (mm_u32)strtoul(p, &end, 0);
-        if (end == p) return MM_FALSE;
+        if (p[0] == '0' && (p[1] == 'x' || p[1] == 'X')) { /* a whole PDO */
+            raw[n] = (mm_u32)strtoul(p, &end, 16);
+            if (end == p + 2 || raw[n] == 0u) return MM_FALSE;
+            mv[n] = (raw[n] >> 30) == 0u ? ((raw[n] >> 10) & 0x3ffu) * 50u : 0u; /* fixed only */
+            ma[n] = (raw[n] >> 30) == 0u ? (raw[n] & 0x3ffu) * 10u : 0u;
+        } else {
+            raw[n] = 0u;
+            mv[n] = (mm_u32)strtoul(p, &end, 0);
+            if (end == p || *end != ':') return MM_FALSE;
+            p = end + 1;
+            ma[n] = (mm_u32)strtoul(p, &end, 0);
+            if (end == p) return MM_FALSE;
+        }
         n++;
         p = end;
         if (*p == ',') p++;
@@ -1228,6 +1250,7 @@ static mm_bool parse_pdos(const char *v)
     if (n == 0u || mv[0] != 5000u) return MM_FALSE;
     memcpy(g.pdo_mv, mv, sizeof(mv));
     memcpy(g.pdo_ma, ma, sizeof(ma));
+    memcpy(g.pdo_raw, raw, sizeof(raw));
     g.npdo = n;
     return MM_TRUE;
 }
@@ -1272,7 +1295,7 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
     init_once();
     if (strcmp(name, "pdos") == 0) {
         if (!parse_pdos(value)) {
-            snprintf(err, err_len, "pdos: mV:mA,... (fixed supplies, the first at 5000 mV)");
+            snprintf(err, err_len, "pdos: mV:mA or 0x<PDO>,... (the first a fixed 5000 mV)");
             return MM_FALSE;
         }
     } else if (strcmp(name, "cable") == 0) {
@@ -1340,10 +1363,11 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
         }
         else if (strcmp(name, "rev") == 0 && (v == 2 || v == 3)) g.rev = (int)v - 1;
         else if (strcmp(name, "req") == 0 && v >= 1 && v <= 7) g.req = (mm_u32)v;
+        else if (strcmp(name, "rdo") == 0 && v <= 0xffffffffL) g.rdo = (mm_u32)v;
         else if (strcmp(name, "t_receive_us") == 0 && v > 0) g.t_receive_us = (mm_u32)v;
         else {
             snprintf(err, err_len, "partner settings: partner, rp, flip, emarker, src_mv, debounce_ms, vbus_on_ms, "
-                                   "drp_ms, pd, rev, pdos, req, t_receive_us, dp, dp_source, dp_pins, hpd, vconn, cable, cable_ma, fault, "
+                                   "drp_ms, pd, rev, pdos, req, rdo, t_receive_us, dp, dp_source, dp_pins, hpd, vconn, cable, cable_ma, fault, "
                                    "send, inject");
             return MM_FALSE;
         }

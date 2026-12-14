@@ -72,6 +72,17 @@ if opm.set_sink_path(1, enable=False).error:  # our draw from VBUS off
 opm.cancel()                                  # CANCEL: completes, nothing is ever Busy
 ```
 
+The USB PD wire as a compliance tester sees it (`env={"M33MU_PD_TRACE":
+"pd.trace"}`), see [PD compliance](../../docs/pd-compliance.md):
+
+```python
+from f1emu import pd
+tester = pd.Tester(emu)                       # the partner model, the trace, tests/flipper-one.vif.xml
+failures, mark = tester.bring_up_source_uut() # COMMON.PROC.BU.1
+failures += pd.Checker(tester.vif, "source").run(tester.trace.events(mark))  # the common checks
+print(tester.trace.frames(mark))              # decoded frames
+```
+
 `Device(emu, port=USB)` talks to the firmware's USB console instead of
 UART1, through the USB host model (`env={"M33MU_USBHOST": "1"}`,
 `emu.usb("attach 1")` first). Each other model has its call on `Emulator`:

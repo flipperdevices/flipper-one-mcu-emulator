@@ -202,7 +202,9 @@ emu.run(0.6)
    shows the steps. To debug by hand, start m33mu with `--gdb --port N` and
    connect `arm-none-eabi-gdb` (in the firmware toolchain) with the ELF.
 4. Trace a block: `M33MU_USB_TRACE=1` (USB controller), `M33MU_I2C1_TRACE=1`
-   (I2C1 slave), `M33MU_PROT_TRACE=1` (memory protection faults).
+   (I2C1 slave), `M33MU_PROT_TRACE=1` (memory protection faults),
+   `M33MU_PD_TRACE=<file>` (the CC wire: every frame with its bytes and
+   times, both ends' terminations, VBUS; read by `f1emu.pd.Trace`).
 5. Profile a slow test with `perf record` on the m33mu process, in a container
    started with `--privileged` and Ubuntu's `linux-tools-generic`.
 

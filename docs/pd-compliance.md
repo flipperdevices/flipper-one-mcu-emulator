@@ -8,7 +8,7 @@ model (`rp2350_pd_partner.c`) as the tester.
 The VIF, [flipper-one.vif.xml](../scripts/flipper-one/tests/flipper-one.vif.xml),
 describes the Flipper One the product is to be, not what the firmware does
 today. A test that fails for a feature the firmware lacks is listed under
-[Gaps](#gaps) and marked as an expected failure, so the suite stays green;
+[gaps](pd-compliance-gaps.md) and marked as an expected failure, so the suite stays green;
 the list is the firmware's backlog. When a gap is closed its test passes
 unexpectedly, and the entry goes.
 
@@ -81,22 +81,21 @@ Not taken:
 The USB Type-C CTS (DRP toggling, Try.SNK, attach and detach timing) is a
 separate specification and not covered here.
 
-## Gaps
+## Running
 
-From the firmware's code (zlo/usb-controller, 2026-12-14), before the tests
-exist; the tests confirm or correct each entry.
+```sh
+F1EMU_BUILD=<fw build> python3 -m unittest discover -s scripts/flipper-one/tests -p 'test_*.py'
+F1EMU_CTS=full F1EMU_BUILD=<fw build> python3 -m unittest discover -s scripts/flipper-one/tests -p test_cts.py
+```
 
-| Gap | CTS it fails |
-|---|---|
-| Source PDOs 5/9/12 V 3 A (36 W): 12 V is not allowed and 36 W needs 15 V by the Power Rules | COMMON.CHECK.PD.7, PROT.SRC.* |
-| Sink PDOs 5-15 V at 3 A exceed Snk_SPR_Maximum_PDP; no 20 V, no PPS APDO | COMMON.CHECK.PD.7 (sink), PROT.SNK.1 |
-| PD R3.0 in headers, SCEDB of R3.0; no Get_Revision, no Source_Info | PROT.ALL3.8, PROT.SRC3.14, COMMON.CHECK.PD.11 |
-| SCEDB VID/PID are the MCU's (0xF101) | COMMON.CHECK.PD.11 |
-| Get_Sink_Cap_Extended, Get_Battery_Cap, Get_Battery_Status, Get_Manufacturer_Info answered Not_Supported | PROT.PORT3.1-3.4, PROT.ALL3.2-3.4 |
-| A multi-chunk message gets Not_Supported at once, not after tChunkingNotSupported (to check) | PROT.ALL3.5, 3.6 |
-| No PPS, as source or sink | PROT.SRC3.7-3.10, PROT.SNK3.5 |
-| No VCONN source: VCONN_Swap rejected, no SOP'/SOP'' | PROT.SRC.8, PROT.SNK.11, PHY.ALL.7, VDM.SRC.1 |
-| Structured VDMs NAKed: no identity, no DisplayPort discovery, entry or configuration | VDM.* |
-| No BIST | PHY.ALL.1, PHY.PORT.1 |
-| No Try.SNK: the role is what the chip's toggle settles on | (Type-C CTS) |
-| Alert not handled | PROT.SRC3.4, 3.5, 3.15, PROT.SNK3.2, 3.3, 3.9 |
+`test_cts.py` has a class per UUT role. Its scenarios (a bring-up and what
+follows) run once per class; the procedure's checks and the common checks
+(`f1emu.pd.Checker`, CTS 3.1) give the failures. A gap is a line of `GAPS`
+there: (scenario, check) and what the firmware does instead. The test lets
+that check pass; a `test_gap_*` test of its own fails as expected, and
+succeeds unexpectedly once the firmware is fixed: then the line goes, here
+and in [the gap list](pd-compliance-gaps.md).
+`test_pd_decode.py` checks the decoders and the checker on hand-made traces,
+without the emulator.
+
+Took about 9 s for BU.1 and BU.2 with both boots (2026-12-14).
