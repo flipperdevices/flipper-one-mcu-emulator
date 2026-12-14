@@ -23,7 +23,8 @@
  * VBUS is the shared net of rp2350_vbus.c: `vbus` sets the test's source on
  * it (and the level at once); EN_OTG (REG12 bit 6) sources it at VOTG
  * (REG0B), VBUS_PD_EN (REG16 bit 3) turns on its pull-down; a Type-C partner
- * model may source it as well.
+ * model may source it as well. They act at the STOP of the write, so VOTG
+ * changes as one value, not a byte at a time.
  * INT is open drain to P0_2 of the Main Expander (rp2350_pcal6416.c): a
  * pulse, pulled low and released at once; the expander's input latch keeps
  * it (the 256 us pulse width of the data sheet is not modelled).
@@ -110,6 +111,7 @@ static struct {
     /* transfer */
     mm_u8 ptr;
     mm_u8 addressed;
+    mm_bool drive; /* a register written: the VBUS outputs again at the stop */
     mm_u8 rw;
     mm_u32 nbytes;
     mm_u8 first;
@@ -315,7 +317,7 @@ static mm_bool dev_write(void *ctx, mm_u64 t, mm_u8 b)
                 power_on();
             }
             if (reg == 0x10u) g.r[0x10] &= (mm_u8)~0x08u; /* WD_RST reads back 0 */
-            drive_vbus();
+            g.drive = MM_TRUE; /* at the stop: VOTG is one value of two bytes */
             refresh(t);
         }
     }
@@ -342,6 +344,11 @@ static mm_u8 dev_read(void *ctx, mm_u64 t)
 static void dev_stop(void *ctx, mm_u64 t, mm_bool restart)
 {
     (void)ctx; (void)restart;
+    if (g.drive) {
+        g.drive = MM_FALSE;
+        drive_vbus();
+        refresh(t);
+    }
     if (!g.addressed) return;
     g.addressed = 0u;
     if (g.rw && g.nbytes != 0u) {

@@ -339,11 +339,15 @@ T = {
     "tVCONNSourceOff": 25 * MS, "tVCONNSourceOn": 50 * MS, "tVCONNSourceTimeout": (100 * MS, 200 * MS),
     "tVCONNSwapWait": 100 * MS, "tDRSwapWait": 100 * MS, "tCtsWait": 1000 * MS,
     "tChunkReceiverRequest": 15 * MS, "tPPSRequest": 10000 * MS, "tPPSTimeout": (12000 * MS, 15000 * MS),
+    "tBISTCarrierMode": 300 * MS, "tBISTContMode": (30 * MS, 60 * MS), "tCtsBIST": 15 * MS,
+    "tSafe5V": 275 * MS, "tSrcReady": 285 * MS, "tCapabilitiesMismatchResponse": 2000 * MS,
+    "tPRSwapWait": 100 * MS,
 }
 N = {"nRetryCount": 2, "nRetryCountRev2": 3, "nHardResetCount": 2, "nCapsCount": 50, "nBusyCount": 5,
      "nCtsWaitCount": 20}
 V_SAFE5V_MIN = 4750
 V_SAFE0V_MAX = 800
+V_SAFE5V_MAX = 5500
 
 
 # --- the VIF ----------------------------------------------------------------

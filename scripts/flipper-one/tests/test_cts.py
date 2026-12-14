@@ -157,13 +157,48 @@ GAPS = {
         "Attention gets a NAK, as VDM.SRC.1#4",
     ("VDM.SNK.7@rev2", "TEST.PD.VDM.SNK.7#1"):
         "an unstructured VDM gets Reject at revision 2.0, where it is ignored",
+    ("PS.SRC.5", "TEST.PD.PS.SRC.5#2"):
+        "a Hard Reset as the source keeps VBUS on (pe_restart_after_hard_reset sends capabilities again): no vSafe0V, no tSrcRecover",
+    ("PS.SRC.5", "TEST.PD.PS.SRC.5#8"):
+        "VBUS stays at the contract's voltage after a Hard Reset, as PS.SRC.5#2",
+    ("PS.SRC.5", "TEST.PD.PS.SRC.5#9"):
+        "no vSafe0V after a Hard Reset, as PS.SRC.5#2",
+    ("PS.SRC.5@rev2", "TEST.PD.PS.SRC.5#2"):
+        "no VBUS cycle on Hard Reset, as at revision 3",
+    ("PS.SRC.5@rev2", "TEST.PD.PS.SRC.5#8"):
+        "no VBUS cycle on Hard Reset, as at revision 3",
+    ("PS.SRC.5@rev2", "TEST.PD.PS.SRC.5#9"):
+        "no VBUS cycle on Hard Reset, as at revision 3",
+    ("PS.SRC.2", "TEST.PD.PS.SRC.2#20"):
+        "the PDOs are not the VIF's and Get_Source_Info gets Not_Supported: COMMON.PROC.PD.18 Check 1 fails",
+    ("PS.SNK.2", "TEST.PD.PS.SNK.2#14"):
+        "after PR_Swap as PS.SRC.2#20",
+    ("PS.SRC.2@rev2", "TEST.PD.PS.SRC.2#3"):
+        "pe_src_handle_request sets the supply with the Accept, not tSrcTransition after it: VBUS moves before "
+        "the Accept is on the wire",
+    ("PS.SRC.2@rev2", "TEST.PD.PS.SRC.2#6"):
+        "stepping down, VBUS is left to decay (VBUS_PD_EN off): 5.3-5.5 V at tSrcReady",
+    ("PS.SRC.2@rev2", "TEST.PD.PS.SRC.2#7"):
+        "PS_RDY ~2 ms after the Accept, stepping down long before VBUS is in vSrcNew",
+    ("PS.SNK.2@rev2", "TEST.PD.PS.SNK.2#6"):
+        "after PR_Swap: VBUS left to decay stepping down, as PS.SRC.2#6",
+    ("PS.SNK.2@rev2", "TEST.PD.PS.SNK.2#9"):
+        "after PR_Swap: as PS.SRC.2#6",
+    ("PS.SNK.2@rev2", "TEST.PD.PS.SNK.2#10"):
+        "after PR_Swap: PS_RDY before vSrcNew, as PS.SRC.2#7",
+    ("PHY.ALL.1", "TEST.PD.PHY.ALL.1#3"):
+        "no BIST: BIST Carrier Mode never starts (CONTROL1.BIST_MODE2 unused)",
+    ("PHY.PORT.1/src", "TEST.PD.PHY.PORT.1#2"):
+        "no BIST: after BIST Test Data the UUT still answers Get_Sink_Cap",
+    ("PHY.PORT.1/snk", "TEST.PD.PHY.PORT.1#2"):
+        "no BIST, as PHY.PORT.1/src",
     ("SNK.14", "TEST.PD.PROT.SNK.14#1"):
         "the first Source_Capabilities 1 ms after VBUS get a GoodCRC (AUTO_CRC on) long before the policy "
         "engine answers: the Request comes about 760 ms later",
 }
 
 
-T, F = pd.T, pd.Failure
+T, F, MS = pd.T, pd.Failure, pd.MS
 
 
 def ms(us):
@@ -279,6 +314,7 @@ class CtsCase(unittest.TestCase):
         common checks."""
         source = self.ROLE == "source"
         out, mark = (self.tester.bring_up_source_uut if source else self.tester.bring_up_sink_uut)(self.REV)
+        self.bring_up_mark = mark
         out += fn(self, source)
         self.emu.run(0.1)
         return out + self.checks(mark)
@@ -2373,6 +2409,416 @@ FULL_SET.update(PD3_SRC, PD3_SNK)
 
 
 
+# --- PHY: BIST (PD R3.2 6.4.3) ----------------------------------------------
+
+BIST_CARRIER, BIST_TEST_DATA = 0x5 << 28, 0xA << 28
+TEST_DATA = [0xA5A5A5A5 ^ (i * 0x01010101) for i in range(6)]  # BIST Test Data: the BDO and six objects
+
+
+def send_bist(case, source, mode, objs=()):
+    """The tester sends BIST on SOP; the frames from then on (after a few ms)."""
+    m = case.tester.trace.mark()
+    case.tester.send_msg("BIST", (mode, *objs), source=not source, dfp=not source)
+    case.emu.run(0.005)
+    return m
+
+
+def _phy_all7(case, source):
+    """TEST.PD.PHY.ALL.7: ten BIST Test Data on each SOP*; GoodCRC on SOP
+    only (SOP_Capable), none on SOP'/SOP'' from a port that is not the
+    VCONN source, none on the Debug ones."""
+    vif, out = case.vif, []
+    sop_got = 0
+    for _ in range(10):
+        m = send_bist(case, source, BIST_TEST_DATA, TEST_DATA)
+        fr = case.tester.trace.frames(m)
+        b = first(fr, "partner", "BIST")
+        sop_got += b is not None and goodcrc_to(fr, b) is not None
+    if vif.get("SOP_Capable") and sop_got < 10:
+        out.append(F("TEST.PD.PHY.ALL.7#2", 0, f"GoodCRC to {sop_got} of 10 BIST Test Data on SOP"))
+    if not vif.get("SOP_Capable") and sop_got:
+        out.append(F("TEST.PD.PHY.ALL.7#1", 0, f"GoodCRC to {sop_got} BIST on SOP, SOP_Capable is NO"))
+    for sop, field, port_check, cap_check in (("SOP1", "SOP_P_Capable", "#9", "#3"),
+                                             ("SOP2", "SOP_PP_Capable", "#10", "#5"),
+                                             ("SOP1_DBG", "SOP_P_Debug_Capable", None, "#7"),
+                                             ("SOP2_DBG", "SOP_PP_Debug_Capable", None, "#8")):
+        got = 0
+        for i in range(10):
+            h = pd.header("BIST", msg_id=i % 8, ndo=7)
+            m = case.tester.trace.mark()
+            case.tester.send(f"{sop}:" + ",".join(hex(w) for w in [h, BIST_TEST_DATA, *TEST_DATA]))
+            case.emu.run(0.005)
+            got += any(f.sender == "uut" and f.name == "GoodCRC" for f in case.tester.trace.frames(m, sop=sop))
+        if not got:
+            continue
+        if not vif.get(field):
+            out.append(F("TEST.PD.PHY.ALL.7" + cap_check, 0, f"GoodCRC to {got} BIST on {sop}, {field} is NO"))
+        elif port_check and not vconn_at(case, case.bring_up_mark, 1 << 62)[0]:
+            out.append(F("TEST.PD.PHY.ALL.7" + port_check, 0, f"GoodCRC to {got} BIST on {sop}: a port that is "
+                         "not the VCONN source"))
+    return out
+
+
+def bist_events(case, mark):
+    return [e for e in case.tester.trace.events(mark) if isinstance(e, dict) and e["ev"] == "bist"]
+
+
+def _phy_all1(case, source):
+    """TEST.PD.PHY.ALL.1, its BIST part: BIST Carrier Mode starts within
+    tBISTCarrierMode of the GoodCRC and lasts tBISTContMode (#3). The bit
+    rate (#1, #2) is the chip's."""
+    P = "TEST.PD.PHY.ALL.1#3"
+    m = send_bist(case, source, BIST_CARRIER)
+    case.emu.run((T["tBISTCarrierMode"] + T["tBISTContMode"][1]) / 1e6 + 0.05)
+    fr = case.tester.trace.frames(m)
+    b = first(fr, "partner", "BIST")
+    g = goodcrc_to(fr, b) if b else None
+    if g is None:
+        return [F(P, b.end if b else 0, "no GoodCRC to BIST Carrier Mode")]
+    ev = bist_events(case, m)
+    on = next((e["t"] for e in ev if e["on"]), None)
+    off = next((e["t"] for e in ev if not e["on"] and on is not None and e["t"] >= on), None)
+    if on is None or on - g.end > T["tBISTCarrierMode"]:
+        return [F(P, g.end, "no BIST carrier within tBISTCarrierMode of the GoodCRC"
+                  + (f" ({ms(on - g.end)})" if on else ""))]
+    if off is None or not T["tBISTContMode"][0] <= off - on <= T["tBISTContMode"][1]:
+        return [F(P, on, "the carrier lasts " + (ms(off - on) if off else "on") + ", not tBISTContMode")]
+    return []
+
+
+def uut_messages(case, mark):
+    return [f for f in case.frames_of(case.tester.trace.events(mark)) if f.sender == "uut" and f.name != "GoodCRC"]
+
+
+def vbus_removed(case, mark, source):
+    """As the source, the UUT took VBUS below vSafe5V (a drop of the
+    contract's 5 V) since mark."""
+    return source and any(e["mv"] < pd.V_SAFE5V_MIN for e in case.vbus_events(mark))
+
+
+def _phy_port1(case, source):
+    """TEST.PD.PHY.PORT.1, its BIST part: in BIST Test Data mode the UUT
+    ignores Cable Reset (#1) and Get_Sink_Cap (#2). The Hard Resets with
+    spoilt K-codes are the chip's receiver: not sent."""
+    out, P = [], "TEST.PD.PHY.PORT.1"
+    send_bist(case, source, BIST_TEST_DATA, TEST_DATA)
+    case.emu.run(T["tCtsBIST"] / 1e6)
+    m = case.tester.trace.mark()
+    case.tester.send("Cable_Reset")
+    case.emu.run(1.5)
+    msgs = uut_messages(case, m)
+    if msgs or vbus_removed(case, m, source):
+        out.append(F(P + "#1", msgs[0].t if msgs else 0, "after Cable Reset: "
+                     + (f"the UUT sent {msgs[0].name}" if msgs else "VBUS removed")))
+    m = case.tester.trace.mark()
+    case.tester.send("Get_Sink_Cap")
+    case.emu.run((T["tCtsSenderResponse"] + 5 * MS) / 1e6)
+    msgs = uut_messages(case, m)
+    if msgs:
+        out.append(F(P + "#2", msgs[0].t, f"{msgs[0].name} to Get_Sink_Cap in BIST Test Data mode"))
+    return out
+
+
+PHY_SRC = {"PHY.PORT.1/src": _phy_port1}
+PHY_SNK = {"PHY.ALL.1": _phy_all1, "PHY.ALL.7": _phy_all7, "PHY.PORT.1/snk": _phy_port1}
+
+
+# --- power supply: PS.SRC.2, PS.SRC.5, PS.SNK.2 (CTS chapter 6) -------------
+# VBUS is no electrical model here (a source steps at once): the slew rate
+# checks (PS.SRC.2#4, #8, PS.SNK.2#7) are not made.
+
+def vbus_at(vb, t):
+    """VBUS (mV) at t from vbus events."""
+    return next((e["mv"] for e in reversed(vb) if e["t"] <= t), 0)
+
+
+def v_new(mv):
+    return mv * 95 // 100, mv * 105 // 100
+
+
+def v_valid(mv):
+    lo, hi = v_new(mv)
+    return lo - 500, hi + 500
+
+
+def pdo_sequence(n):
+    """Table 14: the transitions among n PDOs, 1-based (from, to)."""
+    if n == 1:
+        return [(1, 1)]
+    out = []
+    for k in range(2, n + 1):
+        out.append((1, k))
+        for j in range(k - 1, 1, -1):
+            out += [(k, j), (j, k)]
+        out.append((k, 1))
+    return out
+
+
+def ps_request(case, rdo, acc, ps):
+    """The tester's Request (rdo): Wait again every tSinkRequest, then
+    Accept (acc) and PS_RDY within tSrcTransReq (ps). (failures, (the
+    tester's GoodCRC to the Accept, the PS_RDY) or None)."""
+    for _ in range(1 + pd.N["nCtsWaitCount"]):
+        case.tester.set("rdo", hex(rdo))
+        m = case.tester.trace.mark()
+        case.tester.send("Request")
+        fr = case.until(m, "uut", "PS_RDY", 0.6)
+        req = first(fr, "partner", "Request")
+        if req is None:
+            return [F(acc, 0, "the tester could not send its Request")], None
+        ans = case.answer(fr, req)
+        if is_(ans, "Wait"):
+            case.emu.run(T["tSinkRequest"] / 1e6)
+            continue
+        if not is_(ans, "Accept"):
+            return [F(acc, ans.t if ans else req.end, f"{named(ans)} to the Request")], None
+        g = goodcrc_to(fr, ans)
+        p = first(fr, "uut", "PS_RDY", ans.end)
+        if g is None or p is None or p.t - g.end > T["tSrcTransReq"]:
+            return [F(ps, ans.end, "no PS_RDY within tSrcTransReq of the Accept"
+                      + (f" ({ms(p.t - g.end)})" if p and g else ""))], None
+        return [], (g, p)
+    return [F(acc, 0, f"Wait {1 + pd.N['nCtsWaitCount']} times")], None
+
+
+def ps_vbus_checks(case, mark, g, p, old_mv, new_mv, ids, fixed=True):
+    """The VBUS checks of a transition (d): it holds tSrcTransition min
+    (ids["hold"], fixed only), reaches vNew by tSrcTransReq (ids["reach"]),
+    stays in vValid once in it until tSrcReady max (ids["valid"]), is in
+    vNew from then on for 100 ms (ids["new"]); no PS_RDY before vNew
+    (ids["early"])."""
+    case.emu.run((T["tSrcReady"] + 100 * MS) / 1e6 + 0.01)  # PS_RDY is after g
+    vb = case.vbus_events(mark)
+    out, lo, hi = [], *v_new(new_mv)
+    vlo, vhi = v_valid(new_mv)
+    olo, ohi = v_new(old_mv)
+    win = [e for e in vb if g.end <= e["t"]]
+    if "hold" in ids and fixed and old_mv != new_mv:
+        moved = [e for e in win if e["t"] < g.end + T["tSrcTransition"][0] and not olo <= e["mv"] <= ohi]
+        if moved or not olo <= vbus_at(vb, g.end) <= ohi:
+            out.append(F(ids["hold"], moved[0]["t"] if moved else g.end, "VBUS left the starting voltage "
+                         "before tSrcTransition min"))
+    if "reach" in ids and not lo <= vbus_at(vb, g.end + T["tSrcTransReq"]) <= hi:
+        out.append(F(ids["reach"], g.end, f"VBUS {vbus_at(vb, g.end + T['tSrcTransReq'])} mV tSrcTransReq after "
+                     f"the Accept, want {new_mv}"))
+    inside = next((e["t"] for e in win if vlo <= e["mv"] <= vhi), None)
+    if inside is not None:
+        out_v = [e for e in win if inside <= e["t"] <= g.end + T["tSrcReady"] and not vlo <= e["mv"] <= vhi]
+        if out_v:
+            out.append(F(ids["valid"], out_v[0]["t"], f"VBUS {out_v[0]['mv']} mV out of vValid of {new_mv} mV"))
+    ready = g.end + T["tSrcReady"]
+    bad = [e for e in win if ready < e["t"] <= ready + 100 * MS and not lo <= e["mv"] <= hi]
+    if bad or not lo <= vbus_at(vb, ready) <= hi:
+        out.append(F(ids["new"], ready, f"VBUS {vbus_at(vb, ready)} mV at tSrcReady max, want {new_mv} mV ±5 %"))
+    if not lo <= vbus_at(vb, p.t) <= hi:
+        out.append(F(ids["early"], p.t, f"PS_RDY at VBUS {vbus_at(vb, p.t)} mV, want {new_mv} mV ±5 %"))
+    return out
+
+
+def last_caps(case, mark):
+    caps = [f for f in case.tester.trace.frames(mark) if f.sender == "uut" and f.name == "Source_Capabilities"]
+    return caps[-1].objects if caps else []
+
+
+def matches_vif(case, words):
+    def key(w):
+        return w & 0xC03FFFFF if w >> 30 == 0 else w
+    return [key(w) for w in words] == [key(w) for w in case.vif.src_pdos]
+
+
+def pd18_check(case, source, words, check):
+    """COMMON.PROC.PD.18 Check 1/2 when the VIF's capabilities did not come:
+    at revision 2.0 the test goes on; at 3 the PDP of `words` against the
+    Source_Info Port Present PDP. Failures."""
+    if case.REV == 2:
+        return []
+    ans, _ = ask(case, source, "Get_Source_Info")
+    if not is_(ans, "Source_Info"):
+        return [F(check, ans.t if ans else 0, f"{named(ans)} to Get_Source_Info (COMMON.PROC.PD.18 Check 1)")]
+    pdp = max((d["mv"] * d["ma"] // 1_000_000 for d in map(pd.pdo, words) if d["kind"] == "fixed"), default=0)
+    present = ans.objects[0] >> 8 & 0xFF
+    if pdp < present:
+        return [F(check, ans.t, f"the offered PDP {pdp} W is below the Port Present PDP {present} W")]
+    return []
+
+
+def ps_transitions(case, source, mark, ids, max_current):
+    """PS.SRC.2 / PS.SNK.2 from a contract on PDO 1: the capability check
+    (b or c, once, before the first transition), then the Table 14
+    transitions with the checks of (d). ids: the check IDs."""
+    out, words = [], last_caps(case, mark)
+    if not words:
+        return [F(ids["acc"], 0, "no Source_Capabilities")]
+    vb = case.vbus_events(mark)
+    if not (case.vif.get("Has_Invariant_PDOs") or matches_vif(case, words)):
+        fails, done = ps_request(case, pd.rdo_fixed(1, 100, mismatch=True, no_suspend=True), ids["acc"], ids["ps"])
+        if not done:
+            return fails
+        case.tester.set("snk_pdos", ",".join(hex(w) for w in case.vif.src_pdos))
+        m = case.tester.trace.mark()
+        case.tester.wait(m, lambda ev: any(f.sender == "uut" and f.name == "Source_Capabilities"
+                                           and matches_vif(case, f.objects) for f in case.frames_of(ev)),
+                         T["tCapabilitiesMismatchResponse"] / 1e6)
+        new = last_caps(case, m)
+        if new and matches_vif(case, new):
+            words = new
+            case.tester.wait(m, lambda ev: contract_after(ev, 0), 0.5)
+        else:
+            fails = pd18_check(case, source, new or words, ids["pd18"])
+            if fails:
+                return fails
+            words = new or words
+    pdos = [pd.pdo(w) for w in words]
+    at_mv = 5000
+    for a, b in pdo_sequence(len(pdos)):
+        d = pdos[b - 1]
+        if d["kind"] == "fixed":
+            steps = [(pd.rdo_fixed(b, d["ma"] if max_current else 100, d["ma"] if max_current else 100,
+                                   no_suspend=True), d["mv"], True)]
+        elif d["kind"] == "pps":
+            vs = [5000, 6000, 10000] if d["max_mv"] <= 11000 else [5000, 6000, 10000,
+                                                                     20000 if d["max_mv"] >= 20000 else 15000]
+            steps = [(pd.rdo_pps(b, v, 1000, no_suspend=True), v, i == 0)
+                     for i, v in enumerate(v for v in vs if d["min_mv"] <= v <= d["max_mv"])]
+        else:
+            continue  # AVS: none in the VIF
+        for rdo, mv, new_pdo in steps:
+            m = case.tester.trace.mark()
+            fails, done = ps_request(case, rdo, ids["acc2"], ids["ps2"])
+            if not done:
+                return out + fails
+            out += ps_vbus_checks(case, mark, *done, at_mv, mv, ids, fixed=new_pdo)
+            at_mv = mv
+    return out
+
+
+PS_SRC2 = {"acc": "TEST.PD.PS.SRC.2#1", "ps": "TEST.PD.PS.SRC.2#2", "acc2": "TEST.PD.PS.SRC.2#1",
+           "ps2": "TEST.PD.PS.SRC.2#19", "hold": "TEST.PD.PS.SRC.2#3", "valid": "TEST.PD.PS.SRC.2#5",
+           "new": "TEST.PD.PS.SRC.2#6", "early": "TEST.PD.PS.SRC.2#7", "pd18": "TEST.PD.PS.SRC.2#20"}
+PS_SNK2 = {"acc": "TEST.PD.PS.SNK.2#11", "ps": "TEST.PD.PS.SNK.2#12", "acc2": "TEST.PD.PS.SNK.2#15",
+           "ps2": "TEST.PD.PS.SNK.2#12", "reach": "TEST.PD.PS.SNK.2#6", "valid": "TEST.PD.PS.SNK.2#8",
+           "new": "TEST.PD.PS.SNK.2#9", "early": "TEST.PD.PS.SNK.2#10", "pd18": "TEST.PD.PS.SNK.2#14"}
+
+
+def _ps_src2(case, source):
+    """TEST.PD.PS.SRC.2: the PDO transitions of the UUT as the source."""
+    return ps_transitions(case, source, case.bring_up_mark, PS_SRC2, max_current=False)
+
+
+def hard_reset_vbus(case, mv, ids):
+    """The tester's Hard Reset from a contract at mv: VBUS valid for
+    tPSHardReset min (ids[0]), [vSafe5V within tSafe5V (ids[1]) when mv is
+    above 5 V], vSafe0V within tSafe0V of tPSHardReset max, back above
+    vSafe0V after tSrcRecover, vSafe5V within tSrcTurnOn, Source_Capabilities
+    within tFirstSourceCap."""
+    ids = list(ids)
+    m = case.tester.trace.mark()
+    case.tester.send("Hard_Reset")
+    hr_max = T["tPSHardReset"][1]
+    case.until(m, "uut", "Source_Capabilities",
+               (hr_max + T["tSafe0V"] + T["tSrcRecover"][1] + T["tSrcTurnOn"] + T["tFirstSourceCap"]) / 1e6 + 0.2)
+    fr = case.tester.trace.frames(m)
+    hr = first(fr, "partner", "Hard_Reset")
+    if hr is None:
+        return [F(ids[0], 0, "the tester could not send Hard Reset")]
+    t0, vb, out = hr.end, case.vbus_events(m), []
+    vlo, vhi = v_valid(mv)
+    early = [e for e in vb if t0 <= e["t"] < t0 + T["tPSHardReset"][0] and not vlo <= e["mv"] <= vhi]
+    if early:
+        out.append(F(ids.pop(0), early[0]["t"], f"VBUS {early[0]['mv']} mV {ms(early[0]['t'] - t0)} after Hard "
+                     "Reset, before tPSHardReset min"))
+    else:
+        ids.pop(0)
+    if mv > 5000:
+        c = ids.pop(0)
+        t5 = next((e["t"] for e in vb if e["t"] >= t0 and e["mv"] <= pd.V_SAFE5V_MAX), None)
+        if t5 is None or t5 - t0 > hr_max + T["tSafe5V"]:
+            out.append(F(c, t5 or t0, "VBUS not at vSafe5V max within tSafe5V of tPSHardReset max"
+                         + (f" ({ms(t5 - t0)})" if t5 else "")))
+    c0, crec, con, ccaps = ids
+    low = next((e["t"] for e in vb if e["t"] >= t0 and e["mv"] <= pd.V_SAFE0V_MAX), None)
+    if low is None or low - t0 > hr_max + T["tSafe0V"]:
+        return out + [F(c0, low or t0, "VBUS not at vSafe0V within tSafe0V of tPSHardReset max"
+                        + (f" ({ms(low - t0)})" if low else ""))]
+    rise = next((e["t"] for e in vb if e["t"] > low and e["mv"] > pd.V_SAFE0V_MAX), None)
+    if rise is None or not T["tSrcRecover"][0] <= rise - low <= T["tSrcRecover"][1]:
+        return out + [F(crec, rise or low, "VBUS back above vSafe0V " + (ms(rise - low) if rise else "never")
+                        + " after vSafe0V, not within tSrcRecover")]
+    on = next((e["t"] for e in vb if e["t"] >= rise and e["mv"] >= pd.V_SAFE5V_MIN), None)
+    if on is None or on - rise > T["tSrcTurnOn"]:
+        return out + [F(con, on or rise, "VBUS not at vSafe5V within tSrcTurnOn")]
+    caps = first(fr, "uut", "Source_Capabilities", on)
+    if caps is None or caps.t - on > T["tFirstSourceCap"]:
+        out.append(F(ccaps, caps.t if caps else on, "no Source_Capabilities within tFirstSourceCap of vSafe5V"))
+    return out
+
+
+def ps_src5(self):
+    """TEST.PD.PS.SRC.5: Hard Reset at 5 V, then at the highest fixed PDO."""
+    P = "TEST.PD.PS.SRC.5"
+    out, mark = self.tester.bring_up_source_uut(self.REV)
+    words = last_caps(self, mark)
+    out += hard_reset_vbus(self, 5000, [f"{P}#{i}" for i in (1, 2, 3, 4, 5)])
+    out += self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+    fixed = [(i + 1, d) for i, d in enumerate(map(pd.pdo, words)) if d["kind"] == "fixed" and d["mv"] > 5000]
+    if not fixed:
+        return out
+    self.tester.reset(self.REV)
+    self.emu.run(0.5)
+    pos, d = max(fixed, key=lambda x: x[1]["mv"])
+    fails, mark = self.tester.bring_up_source_uut(self.REV, rdo=pd.rdo_fixed(pos, 100, no_suspend=True))
+    up = next((e["t"] for e in self.vbus_events(mark) if v_new(d["mv"])[0] <= e["mv"]), None)
+    if fails or up is None:
+        return out + fails + [F(f"{P}#6", 0, f"no contract at {d['mv']} mV")]
+    out += hard_reset_vbus(self, d["mv"], [f"{P}#{i}" for i in (7, 8, 9, 10, 11, 12)])
+    return out + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+
+
+def _ps_snk2(case, source):
+    """TEST.PD.PS.SNK.2: PR_Swap to the UUT as the sink, its PS_RDY after
+    vSafe5V and within tNewSrc; a contract; then the transitions."""
+    P, tst = "TEST.PD.PS.SNK.2", case.tester
+    tst.fault("rx:PR_Swap:reject")
+    tst.set("t_prs_vbus_off_us", T["tSrcTransition"][1])
+    tst.set("t_prs_ps_rdy_us", T["tPSSourceOff"][0])
+    ans = None
+    for _ in range(1 + pd.N["nCtsWaitCount"]):
+        m = tst.trace.mark()
+        tst.send("PR_Swap")
+        tst.wait(m, lambda ev: any(f.sender == "uut" and f.name != "GoodCRC" for f in case.frames_of(ev)), 0.1)
+        fr = tst.trace.frames(m)
+        req = first(fr, "partner", "PR_Swap")
+        ans = case.answer(fr, req) if req else None
+        if not is_(ans, "Wait"):
+            break
+        case.emu.run((T["tPRSwapWait"] + T["tCtsWait"]) / 1e6)
+    accepts = case.vif.get("Accepts_PR_Swap_As_Snk")
+    if not is_(ans, "Accept"):
+        return [F(P + "#1", ans.t if ans else 0, f"{named(ans)} to PR_Swap")] if accepts else []
+    if not accepts or case.vif.get("PD_Port_Type") not in (2, 4):
+        return [F(P + "#1", ans.t, "Accept to PR_Swap; the VIF does not allow it")]
+    fr = case.until(m, "uut", "Source_Capabilities", 2.0)
+    tps = first(fr, "partner", "PS_RDY", ans.end)
+    g = goodcrc_to(fr, tps) if tps else None
+    ups = first(fr, "uut", "PS_RDY", tps.end) if tps else None
+    on = next((e["t"] for e in case.vbus_events(m, tps.end if tps else 0) if e["mv"] >= pd.V_SAFE5V_MIN), None)
+    out = []
+    if ups is None or on is None or ups.t < on:
+        return [F(P + "#2", ups.t if ups else 0, "no PS_RDY after vSafe5V")]
+    if g is None or ups.t - g.end > T["tNewSrc"]:
+        out.append(F(P + "#3", ups.t, f"PS_RDY {ms(ups.t - g.end) if g else '?'} after the tester's PS_RDY, "
+                     "not within tNewSrc"))
+    caps = first(fr, "uut", "Source_Capabilities", ups.end)
+    if caps is None or not tst.wait(m, lambda ev: contract_after(ev, caps.end), 1.0):
+        return out + [F(P + "#11", caps.t if caps else 0, "no contract after the PR_Swap")]
+    case.emu.run(0.1)
+    return out + ps_transitions(case, True, m, PS_SNK2, max_current=False)
+
+
+PS_SRC = {"PS.SRC.2": _ps_src2, "PS.SRC.5": "ps_src5"}
+PS_SNK = {"PS.SNK.2": _ps_snk2}
+
+
 def _add_pd3(cls, more):
     """The PD3 tests of the full set join the class (a function: no test
     class left in a module variable for unittest to find twice)."""
@@ -2380,12 +2826,16 @@ def _add_pd3(cls, more):
     with_gaps(cls)
 
 
+UutSourceTest.ps_src5 = ps_src5
+PD3_SRC.update(PHY_SRC | PS_SRC)
+PD3_SNK.update(PHY_SNK | PS_SNK)
+FULL_SET.update(PD3_SRC, PD3_SNK)
 _add_pd3(UutSourceTest, PD3_SRC)
 _add_pd3(UutSinkTest, PD3_SNK)
 _add_scenario_tests(UutSourceTest)
 _add_scenario_tests(UutSinkTest)
 
-REV3_ONLY = ("SRC3.", "SNK3.", "ALL3.", "PORT3.")
+REV3_ONLY = ("SRC3.", "SNK3.", "ALL3.", "PORT3.", "PHY.")
 
 
 @full_only

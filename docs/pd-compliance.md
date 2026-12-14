@@ -65,8 +65,8 @@ and the rest:
 | PROT.SRC3.3-3.5, 3.7-3.10, 3.12, 3.14, 3.15; SNK3.1-3.3, 3.5, 3.6, 3.9 | SCEDB, Alert, PPS both ways, FR_Swap without signalling, Source_Info, revision |
 | PROT.ALL3.2-3.8, PORT3.1-3.6 | Manufacturer_Info, chunking, security, Get_Revision, battery, country |
 | VDM.SRC.1-3, VDM.SNK.1, 2, 5-8 | discovery, DisplayPort entry, DR_Swap in modal operation, SVDM versions |
-| PHY.ALL.7 (SOP' and SOP'' only), PHY.ALL.1 and PHY.PORT.1 (BIST only) | SOP* enables, BIST Carrier Mode 2 and Test Data |
-| PS.SRC.2, 5; PS.SNK.2 | order and timing of VBUS steps, not levels or slopes |
+| PHY.ALL.7, PHY.ALL.1 and PHY.PORT.1 (BIST only) | SOP* enables, BIST Carrier Mode 2 and Test Data |
+| PS.SRC.2, 5; PS.SNK.2 | order, timing and target of VBUS steps, not slopes (VBUS is no electrical model) |
 
 Not taken:
 

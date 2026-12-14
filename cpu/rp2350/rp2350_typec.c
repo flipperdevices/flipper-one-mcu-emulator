@@ -543,6 +543,14 @@ void mm_typec_partner_vconn(mm_u64 t)
     trace_cc(t);
 }
 
+void mm_typec_bist_carrier(mm_u64 t, mm_bool on)
+{
+    logf_t(t, "BIST Carrier Mode 2 %s%s", on ? "starts" : "stops", "");
+    if (g.trace == 0) return;
+    fprintf(g.trace, "{\"t\":%llu,\"ev\":\"bist\",\"on\":%s}\n", (unsigned long long)to_us(t), on ? "true" : "false");
+    fflush(g.trace);
+}
+
 mm_bool mm_typec_cable_powered(void)
 {
     int vpin = 1 - partner_pin(); /* the plug's VCONN pin */

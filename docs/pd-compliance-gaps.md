@@ -49,6 +49,9 @@ unexpectedly, the firmware is fixed and both lines go.
 | A chunk of a long extended message gets Not_Supported ~2 ms after it, not after tChunkingNotSupported (40-50 ms) | `ucsi_ppm_pe.c` / PRL | TEST.PD.PROT.ALL3.5#2, ALL3.6#2 | `test_gap_all3_5_src_all3_5_2`, `test_gap_all3_6_src_all3_6_2` |
 | Discover Identity gets a NAK (every structured VDM does), the VIF answers it as DFP and UFP | `ucsi_ppm_pe.c` `pe_reply_vdm_nak` | TEST.PD.VDM.SRC.1#2, SNK.1#1 | `test_gap_vdm_src_1_vdm_src_1_2`, `test_gap_vdm_snk_1_vdm_snk_1_1` |
 | Attention gets a NAK; nothing answers Attention | `ucsi_ppm_pe.c` `pe_reply_vdm_nak` | TEST.PD.VDM.SRC.1#4, SNK.1#7 | `test_gap_vdm_src_1_vdm_src_1_4`, `test_gap_vdm_snk_1_vdm_snk_1_7` |
+| A Hard Reset as the source keeps VBUS on: no vSafe0V, no tSrcRecover, capabilities again at once | `ucsi_ppm_pe.c` `pe_restart_after_hard_reset` | TEST.PD.PS.SRC.5#2, #8, #9 | `test_gap_ps_src_5_ps_src_5_2`, `_8`, `_9` |
+| Get_Source_Info gets Not_Supported, so with PDOs that are not the VIF's COMMON.PROC.PD.18 Check 1 fails and the PDO transitions are not reached | `ucsi_ppm_pe.c` | TEST.PD.PS.SRC.2#20, PS.SNK.2#14 | `test_gap_ps_src_2_ps_src_2_20`, `test_gap_ps_snk_2_ps_snk_2_14` |
+| No BIST: no Carrier Mode 2, and after BIST Test Data messages are still answered | `ucsi_ppm_pe.c` | TEST.PD.PHY.ALL.1#3, PHY.PORT.1#2 | `test_gap_phy_all_1_phy_all_1_3`, `test_gap_phy_port_1_src_phy_port_1_2`, `_snk_` |
 
 At revision 2.0 (`F1EMU_CTS=full`, scenario keys with `@rev2`):
 
@@ -57,6 +60,9 @@ At revision 2.0 (`F1EMU_CTS=full`, scenario keys with `@rev2`):
 | nRetryCount is 2 at any revision; 2.0 wants 3 | `lib/usb/src/ucsi_ppm_tc.c` `UCSI_PPM_TC_PD_RETRIES` | TEST.PD.PROT.ALL.2#5, #15, #18 | `test_gap_all_2_src_rev2_all_2_5`, `_15`, `_18` |
 | After a Hard Reset the first Source_Capabilities keep revision 2.0, not the port's highest | `ucsi_ppm_pe.c` `pe_restart_after_hard_reset` | COMMON.CHECK.PD.2#1 | `test_gap_all_4_src_rev2_pd_2_1` |
 | An unstructured VDM gets Reject, where revision 2.0 ignores it | `ucsi_ppm_pe.c` | TEST.PD.VDM.SNK.7#1 | `test_gap_vdm_snk_7_rev2_vdm_snk_7_1` |
+| The supply is set with the Accept, not tSrcTransition after it: VBUS moves before the Accept is on the wire | `ucsi_ppm_pe.c:805` `pe_src_handle_request` | TEST.PD.PS.SRC.2#3 | `test_gap_ps_src_2_rev2_ps_src_2_3` |
+| Stepping down, VBUS is left to decay (BQ25798 VBUS_PD_EN off) and PS_RDY goes ~2 ms after the Accept: 5.3-5.5 V at tSrcReady | `applications/services/power/power.c` | TEST.PD.PS.SRC.2#6, #7, PS.SNK.2#6, #9, #10 | `test_gap_ps_src_2_rev2_ps_src_2_6` and the like |
+| A Hard Reset as the source keeps VBUS on, as at revision 3 | `pe_restart_after_hard_reset` | TEST.PD.PS.SRC.5#2, #8, #9 | `test_gap_ps_src_5_rev2_ps_src_5_2` and the like |
 
 A gap shows in every test that meets it (the PDO gaps in all source tests);
 its own `test_gap_*` looks at the one scenario named.
@@ -74,8 +80,7 @@ From zlo/usb-controller, 2026-12-14; a test confirms or corrects each line.
 | Get_Sink_Cap_Extended, Get_Battery_Cap, Get_Battery_Status, Get_Manufacturer_Info answered Not_Supported | PROT.PORT3.1-3.4, PROT.ALL3.2-3.4 |
 | A multi-chunk message gets Not_Supported at once, not after tChunkingNotSupported (to check) | PROT.ALL3.5, 3.6 |
 | No PPS, as source or sink | PROT.SRC3.7-3.10, PROT.SNK3.5 |
-| No VCONN source: VCONN_Swap rejected, no SOP'/SOP'' | PROT.SRC.8, PROT.SNK.11, PHY.ALL.7, VDM.SRC.1 |
+| No VCONN source: VCONN_Swap rejected, no SOP'/SOP'' | PROT.SRC.8, PROT.SNK.11, VDM.SRC.1 |
 | Structured VDMs NAKed: no identity, no DisplayPort discovery, entry or configuration | VDM.* |
-| No BIST | PHY.ALL.1, PHY.PORT.1 |
 | No Try.SNK: the role is what the chip's toggle settles on | (Type-C CTS) |
 | Alert not handled | PROT.SRC3.4, 3.5, 3.15, PROT.SNK3.2, 3.3, 3.9 |

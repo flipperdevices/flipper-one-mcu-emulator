@@ -122,7 +122,9 @@
  *                     Discover_Identity (a structured VDM), PR_Swap, DR_Swap,
  *                     VCONN_Swap (from a contract), Sink_Capabilities, a raw message
  *                     `0x<header>[,0x<object>...]` (its own MessageID put
- *                     in); Request (as a sink with a
+ *                     in); the same after SOP1:, SOP2:, SOP1_DBG: or
+ *                     SOP2_DBG: goes out as given on that SOP*, once;
+ *                     Cable_Reset; Request (as a sink with a
  *                     contract: PDO `req` of the last Source_Capabilities
  *                     again, a renegotiation); Source_Capabilities (as a
  *                     source with a contract: its PDOs again, a Soft_Reset if
@@ -1526,8 +1528,45 @@ static mm_bool send_raw(mm_u64 t, const char *v)
     return MM_TRUE;
 }
 
+/* `send SOP1:0x<header>[,0x<object>...]`: once, as given, on SOP' and the
+ * like; no GoodCRC is waited for */
+static mm_bool send_sop(mm_u64 t, enum mm_pd_sop sop, const char *v)
+{
+    struct mm_pd_frame f;
+    const char *p = v;
+    char *end = 0;
+    mm_u32 w[1u + MAX_PDO], n = 0u;
+    while (*p != '\0') {
+        if (n >= 1u + MAX_PDO) return MM_FALSE;
+        w[n++] = (mm_u32)strtoul(p, &end, 16);
+        if (end == p) return MM_FALSE;
+        p = end;
+        if (*p == ',') p++;
+        else if (*p != '\0') return MM_FALSE;
+    }
+    if (n == 0u || w[0] > 0xffffu) return MM_FALSE;
+    build(&f, (mm_u16)w[0], w + 1, n - 1u);
+    f.sop = sop;
+    mm_typec_pd_partner_send(t, &f);
+    return MM_TRUE;
+}
+
 static mm_bool send_cmd(mm_u64 t, const char *value)
 {
+    static const struct { const char *name; enum mm_pd_sop sop; } sops[] = {
+        {"SOP1:", MM_PD_SOP1}, {"SOP2:", MM_PD_SOP2}, {"SOP1_DBG:", MM_PD_SOP1_DBG}, {"SOP2_DBG:", MM_PD_SOP2_DBG}};
+    mm_u32 k;
+    for (k = 0u; k < sizeof(sops) / sizeof(sops[0]); k++)
+        if (strncmp(value, sops[k].name, strlen(sops[k].name)) == 0)
+            return send_sop(t, sops[k].sop, value + strlen(sops[k].name));
+    if (strcmp(value, "Cable_Reset") == 0) {
+        struct mm_pd_frame f;
+        memset(&f, 0, sizeof(f));
+        f.sop = MM_PD_CABLE_RESET;
+        f.crc_ok = MM_TRUE;
+        mm_typec_pd_partner_send(t, &f);
+        return MM_TRUE;
+    }
     if (strcmp(value, "Get_Source_Cap") == 0) send_ctrl(t, MM_PD_GET_SOURCE_CAP);
     else if (strcmp(value, "Get_Sink_Cap") == 0) send_ctrl(t, MM_PD_GET_SINK_CAP);
     else if (strcmp(value, "Get_Source_Cap_Extended") == 0) send_ctrl(t, MM_PD_GET_SOURCE_CAP_EXT);

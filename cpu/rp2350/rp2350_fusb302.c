@@ -8,7 +8,8 @@
  * has to reproduce, including the chip's quirks, is listed in
  * docs/fusb302-model.md (with what is still missing): registers, interrupts,
  * terminations, CC and VBUS measurements, the TOGGLE state machine, the FIFOs
- * and PD.  Not modelled: VCONN, WAKE, OCP, over-temperature, BIST.
+ * and PD, BIST Carrier Mode 2 as an event in the trace.  Not modelled: VCONN,
+ * WAKE, OCP, over-temperature.
  *
  * Environment:
  *   M33MU_FUSB302=1            enable (default: off)
@@ -98,6 +99,7 @@
 #define R_MEASURE 0x04u
 #define R_CONTROL0 0x06u
 #define R_CONTROL1 0x07u
+#define BIST_MODE2 0x10u /* CONTROL1 */
 #define R_CONTROL2 0x08u
 #define R_CONTROL3 0x09u
 #define R_MASK 0x0au
@@ -189,6 +191,7 @@ static struct {
     struct mm_rp2350_ev ev_ack_start;
     struct mm_rp2350_ev ev_ack_end;
     struct mm_rp2350_ev ev_tx_start;
+    mm_bool bist; /* BIST Carrier Mode 2 on the wire */
     struct mm_rp2350_ev ev_tx_sent; /* I_TXSENT, M33MU_FUSB302_TXSENT_DELAY_US after the partner's GoodCRC */
     /* parameters for what is not known of the chip (docs/fusb302-model.md) */
     int q_gcrc_filter;  /* 0: none, 1: control type 0x11, Get_Source_Cap_Extended, never acked (default,
@@ -577,6 +580,11 @@ static void send_now(mm_u64 t, const struct mm_pd_frame *f)
 static void start_tx(mm_u64 t)
 {
     struct mm_pd_frame f;
+    if (g.r[R_CONTROL1] & BIST_MODE2) { /* the carrier, until BIST_MODE2 is cleared */
+        if (!g.bist) mm_typec_bist_carrier(t, MM_TRUE);
+        g.bist = MM_TRUE;
+        return;
+    }
     if (g.r[R_CONTROL2] & 1u) {
         logf_head(t, "PD ->");
         fprintf(g.log, " TXON with TOGGLE = 1: nothing goes out, %lu bytes stay in the TX FIFO\n",
@@ -854,6 +862,8 @@ static mm_bool reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
             logf_head(t, "RESET");
             fprintf(g.log, " SW_RESET: registers back to their reset values\n");
             por();
+            if (g.bist) mm_typec_bist_carrier(t, MM_FALSE);
+            g.bist = MM_FALSE;
         }
         if (b & 0x02u) {
             logf_head(t, "RESET");
@@ -878,6 +888,10 @@ static mm_bool reg_write(mm_u64 t, mm_u8 reg, mm_u8 b)
         break;
     case R_CONTROL1:
         g.r[R_CONTROL1] &= (mm_u8)~0x04u;
+        if (g.bist && !(b & BIST_MODE2)) {
+            g.bist = MM_FALSE;
+            mm_typec_bist_carrier(t, MM_FALSE);
+        }
         if (b & 0x04u) { /* RX_FLUSH */
             g.rxn = 0u;
             if (g.rx_on_wire) g.rx_flushed_mid = MM_TRUE; /* that frame lands without its token */

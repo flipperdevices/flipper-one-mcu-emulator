@@ -80,5 +80,7 @@ void mm_typec_hold(mm_u64 t, mm_bool on);
 void mm_typec_partner_become(mm_u64 t, int role);
 /* The PD partner's VCONN changed (a VCONN_Swap, a Hard Reset). */
 void mm_typec_partner_vconn(mm_u64 t);
+/* the chip's BIST Carrier Mode 2 starts or stops: an event in the trace */
+void mm_typec_bist_carrier(mm_u64 t, mm_bool on);
 
 #endif /* M33MU_CPU_RP2350_TYPEC_H */

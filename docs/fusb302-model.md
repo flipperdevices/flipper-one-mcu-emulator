@@ -35,13 +35,15 @@ that retry or keep more state than MessageIDs, DisplayPort on our side.
 
 `M33MU_PD_TRACE=<file>` writes the wire as JSON lines: each frame (sender,
 SOP type, bytes, CRC, start and end, overlap), each change of the CC
-terminations or VCONN, VBUS in 50 mV steps. The partner model's settings are
+terminations or VCONN, VBUS in 50 mV steps, BIST Carrier Mode 2 (`bist`: on
+with TX_START while CONTROL1.BIST_MODE2 is set, off when it is cleared). The partner model's settings are
 listed at the top of `rp2350_pd_partner.c`; `pdos 0x...` and `rdo 0x...` give
 whole data objects, and its fault rules and timers make it the compliance
 tester: answers withheld, late or replaced, raw messages, GoodCRC faults,
 swaps left hanging. It takes VCONN_Swap both ways, VCONN on the trace's
 `partner_vconn`. As a source it takes a Request for a PPS APDO and
-sends extended and raw messages as the tests build them. A port that opens both CC pins for 5 ms during a swap is
+sends extended and raw messages as the tests build them, raw ones on SOP',
+SOP'' and the Debug SOP* as well, and Cable Reset. A port that opens both CC pins for 5 ms during a swap is
 taken to be in Error Recovery and the swap hold ends.
 
 Parameters for what is not known (`M33MU_FUSB302_*`):
