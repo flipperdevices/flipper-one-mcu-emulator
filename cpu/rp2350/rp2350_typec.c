@@ -62,6 +62,7 @@ static struct {
     struct mm_rp2350_ev ev_debounce;
     struct mm_rp2350_ev ev_vbus;
     struct mm_rp2350_ev ev_toggle;
+    struct mm_rp2350_ev ev_hold_open; /* the port open during a swap: Error Recovery? */
     mm_bool init;
     mm_typec_fn fn[MAX_LISTEN];
     void *ctx[MAX_LISTEN];
@@ -168,6 +169,7 @@ mm_u32 mm_typec_cc_mv(int cc)
 }
 
 static void init_once(void);
+static void on_hold_open(void *ctx, mm_u64 at);
 
 /* ---- the wire trace ----
  * M33MU_PD_TRACE=<file>: what a tester on the cable sees, one JSON object a
@@ -277,7 +279,18 @@ static void evaluate(mm_u64 t)
     mm_bool sees_rp = is_rp(ours);
     enum mm_typec_term before = partner_cc();
 
-    if (g.hold) return;
+    if (g.hold) {
+        /* a port that drops its terminations in the middle of a swap is in
+         * Error Recovery (tErrorRecovery is 25 ms at least): the swap is
+         * over once that lasts 5 ms */
+        if (ours == MM_TYPEC_OPEN) {
+            if (!g.ev_hold_open.armed)
+                mm_rp2350_ev_arm(&g.ev_hold_open, t + mm_rp2350_us_to_cycles(5000u));
+        } else {
+            mm_rp2350_ev_cancel(&g.ev_hold_open);
+        }
+        return;
+    }
     switch (g.kind) {
     case P_SRC:
         if (g.st == S_IDLE && sees_rd) {
@@ -505,6 +518,7 @@ static void init_once(void)
     g.init = MM_TRUE;
     mm_rp2350_ev_init(&g.ev_debounce, on_debounce, 0);
     mm_rp2350_ev_init(&g.ev_vbus, on_vbus, 0);
+    mm_rp2350_ev_init(&g.ev_hold_open, on_hold_open, 0);
     mm_rp2350_ev_init(&g.ev_toggle, on_toggle, 0);
     mm_rp2350_ev_init(&g.ev_chip_end, on_chip_end, 0);
     mm_rp2350_ev_init(&g.ev_p_start, on_p_start, 0);
@@ -561,10 +575,20 @@ void mm_typec_set_log(FILE *log)
     }
 }
 
+static void on_hold_open(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    if (!g.hold || g.local[partner_pin()] != MM_TYPEC_OPEN) return;
+    logf_t(at, "%s%s", "the port is open mid-swap (Error Recovery): ", "swap over");
+    g.hold = MM_FALSE;
+    evaluate(at);
+}
+
 void mm_typec_hold(mm_u64 t, mm_bool on)
 {
     if (g.hold == on) return;
     g.hold = on;
+    mm_rp2350_ev_cancel(&g.ev_hold_open);
     logf_t(t, "%s%s", on ? "PD swap under way: no detach until it is over" : "PD swap over", "");
     if (!on) evaluate(t);
 }
@@ -589,6 +613,7 @@ void mm_typec_partner_become(mm_u64 t, int role)
 static void plug(mm_u64 t, enum kind kind)
 {
     g.hold = MM_FALSE;
+    mm_rp2350_ev_cancel(&g.ev_hold_open);
     mm_typec_pd_partner_flush(MM_FALSE);
     mm_rp2350_ev_cancel(&g.ev_debounce);
     mm_rp2350_ev_cancel(&g.ev_toggle);

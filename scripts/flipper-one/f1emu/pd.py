@@ -196,6 +196,11 @@ def pdo(word, source=True):
     return {"kind": "epr_avs" if sub == 1 else "spr_avs", "word": word}
 
 
+def fixed_snk_pdo(mv, ma, drp=False, higher_cap=False, unconstrained=False, usb_comms=False, drd=False):
+    return ((drp << 29) | (higher_cap << 28) | (unconstrained << 27) | (usb_comms << 26) | (drd << 25)
+            | ((mv // 50) << 10) | (ma // 10))
+
+
 def fixed_src_pdo(mv, ma, drp=False, usb_suspend=False, unconstrained=False, usb_comms=False, drd=False,
                   unchunked=False, epr=False, peak=0):
     return ((drp << 29) | (usb_suspend << 28) | (unconstrained << 27) | (usb_comms << 26) | (drd << 25)
@@ -303,7 +308,9 @@ T = {
     "tSrcRecover": (660 * MS, 1000 * MS), "tSrcTurnOn": 275 * MS, "tSinkTx": (16 * MS, 20 * MS),
     "tSinkRequest": 100 * MS, "tSrcHoldsBus": 50 * MS, "tSinkDelay": 5 * MS,
     "tChunkingNotSupported": (40 * MS, 50 * MS), "tHardResetComplete": (4 * MS, 5 * MS),
-    "tHardReset": 5 * MS, "tSoftReset": 15 * MS, "tSendHardReset": 15 * MS,
+    "tHardReset": 5 * MS, "tSoftReset": 15 * MS, "tSendHardReset": 15 * MS, "tProtErrSoftReset": 15 * MS,
+    "tSrcSwapStdby": 650 * MS, "tNewSrc": 275 * MS, "tSwapSourceStart": 20 * MS,
+    "tCtsErrorRecovery": 15 * MS, "tCtsSenderResponse": 50 * MS, "tCtsSnkRequest": 25260, "tCtsSrcAccept": 25760,
     "tCtsAfterLastPoint": 500 * MS, "tCtsGoodCRC": 10 * MS, "tCtsHardReset": 15 * MS,
 }
 N = {"nRetryCount": 2, "nRetryCountRev2": 3, "nHardResetCount": 2, "nCapsCount": 50, "nBusyCount": 5,
@@ -949,7 +956,10 @@ class Tester:
         """Nothing plugged, the partner's defaults, revision `rev`."""
         self.set("partner", "none")
         for name, value in (("flip", 0), ("emarker", 0), ("rp", "default"), ("pd", 1), ("rev", rev),
-                            ("pdos", "5000:3000,9000:3000"), ("req", 1), ("rdo", 0), ("fault", "clear")):
+                            ("pdos", "5000:3000,9000:3000"), ("snk_pdos", "default"), ("req", 1), ("rdo", 0),
+                            ("fault", "clear"), ("t_first_caps_us", 150000), ("t_caps_retry_us", 150000),
+                            ("t_src_transition_us", 30000), ("t_ps_rdy_us", 0), ("t_prs_vbus_off_us", 30000),
+                            ("t_prs_ps_rdy_us", 0)):
             self.set(name, value)
         self.emu.run(0.5)
 

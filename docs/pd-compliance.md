@@ -98,8 +98,5 @@ and in [the gap list](pd-compliance-gaps.md).
 `test_pd_decode.py` checks the decoders and the checker on hand-made traces,
 without the emulator.
 
-Taken so far (core): BU.1, BU.2; PROT.ALL.2 and ALL3.1 in both roles;
-SRC.2, 4, 5, SRC3.1, 3.2, 3.6; SNK.4, 6, 7, SNK3.4, at revision 3. About
-50 s with both boots (2026-12-14). The rest of the core waits for tester
-features (event-triggered and timed sends, raw messages, GoodCRC faults,
-PR_Swap stalls).
+The whole core runs at revision 3: BU.1, BU.2; PROT.ALL.1-5 and ALL3.1 in
+both roles; SRC.2-6, 9-11, 13, SRC3.1, 3.2, 3.6; SNK.3-9, 12-14, SNK3.4.

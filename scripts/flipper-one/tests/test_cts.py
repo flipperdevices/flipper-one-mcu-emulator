@@ -52,6 +52,36 @@ GAPS = {
         "not the VIF's six",
     ("ALL3.1/src", "COMMON.CHECK.PD.10#1"):
         "Status carries the 6-byte data block of PD R3.0 (SDB_LEN_R30), R3.1 has 7 (Power State Change)",
+    ("SRC.6", "TEST.PD.PROT.SRC.6#2"):
+        "Get_Sink_Cap in place of the Request is answered (Sink_Capabilities), no Soft_Reset",
+    ("SRC.10", "TEST.PD.PROT.SRC.10#3"):
+        "PSSourceOnTimer out in a PR_Swap: Hard Reset, not Error Recovery",
+    ("SRC.10", "COMMON.CHECK.PD.2#1"):
+        "a Hard Reset keeps the data role (pe_restart_after_hard_reset): a sink after PR_Swap stays DFP",
+    ("SRC.11", "TEST.PD.PROT.SRC.11#1"):
+        "an unexpected Accept in Ready is ignored, no Soft_Reset",
+    ("SRC.13", "TEST.PD.PROT.SRC.13#3"):
+        "PS_RDY of a PR_Swap not acknowledged: no Error Recovery, a Hard Reset after PSSourceOnTimer",
+    ("ALL.1/src", "TEST.PD.PROT.ALL.1#10"):
+        "a GoodCRC with the wrong MessageID counts as delivered: the FUSB302 model raises I_TXSENT for any "
+        "GoodCRC (the chip is not measured) and the firmware does not check it",
+    ("ALL.1/src", "TEST.PD.PROT.ALL.1#12"):
+        "a message that comes in while ours waits for its GoodCRC is answered; the AMS cut short brings no "
+        "Soft_Reset",
+    ("ALL.4/src", "TEST.PD.PROT.ALL.4#5"):
+        "a Hard Reset as the source sends capabilities at once (pe_restart_after_hard_reset): VBUS does not go "
+        "through vSafe0V",
+    ("SNK.8", "TEST.PD.PROT.SNK.8#2"):
+        "Get_Sink_Cap in place of the Accept is answered (Sink_Capabilities), no Soft_Reset",
+    ("SNK.9", "TEST.PD.PROT.SNK.9#2"):
+        "Get_Sink_Cap during the power transition is answered; the Hard Reset comes only with PSTransitionTimer",
+    ("SNK.12", "TEST.PD.PROT.SNK.12#2"):
+        "PSSourceOffTimer out in a PR_Swap: Hard Reset, not Error Recovery",
+    ("SNK.13", "TEST.PD.PROT.SNK.13#6"):
+        "as SRC.2: Source_Capabilities to Get_Source_Cap start no SenderResponseTimer",
+    ("SNK.14", "TEST.PD.PROT.SNK.14#1"):
+        "the first Source_Capabilities 1 ms after VBUS get a GoodCRC (AUTO_CRC on) long before the policy "
+        "engine answers: the Request comes about 760 ms later",
 }
 
 
@@ -170,6 +200,37 @@ class CtsCase(unittest.TestCase):
         self.until(mark, *until, timeout)
         return mark
 
+    def answer(self, fr, msg):
+        """The UUT's first message (not GoodCRC) after msg."""
+        return next((f for f in fr if f.sender == "uut" and f.name != "GoodCRC" and f.t > msg.end), None)
+
+    def error_recovery(self, mark, after):
+        """When the UUT opened both CC pins (Error Recovery) at or after
+        `after`, or None."""
+        return next((e["t"] for e in self.tester.trace.events(mark) if isinstance(e, dict) and e["ev"] == "cc"
+                     and e["t"] >= after and e["ours"] == ["open", "open"]), None)
+
+    def ours_at(self, mark, t):
+        """The UUT's CC terminations at t."""
+        cc = [e for e in self.tester.trace.events(mark) if isinstance(e, dict) and e["ev"] == "cc" and e["t"] <= t]
+        return cc[-1]["ours"] if cc else None
+
+    def vbus_events(self, mark, after=0):
+        return [e for e in self.tester.trace.events(mark) if isinstance(e, dict) and e["ev"] == "vbus"
+                and e["t"] >= after]
+
+    def _hard_reset_after(self, fr, msg, check, extra):
+        """The UUT's Hard Reset ends within [tSenderResponse min, max + extra]
+        of the end of the tester's GoodCRC to msg."""
+        g = goodcrc_to(fr, msg)
+        hr = first(fr, "uut", "Hard_Reset", msg.end)
+        if g is None or hr is None:
+            return [F(check, msg.end, "no Hard Reset")]
+        dt = hr.end - g.end
+        if not T["tSenderResponse"][0] <= dt <= T["tSenderResponse"][1] + extra:
+            return [F(check, hr.t, f"Hard Reset {ms(dt)} after the GoodCRC to {msg.name}")]
+        return []
+
     def checks(self, mark, rev=3, allow=()):
         return pd.Checker(self.vif, self.ROLE, rev, allow).run(self.tester.trace.events(mark))
 
@@ -205,8 +266,11 @@ class UutSourceTest(CtsCase):
     """The UUT as the source."""
 
     ROLE = "source"
-    SCENARIOS = {"BU.1": "bu1", "SRC.2": "src2", "SRC.4": "src4", "SRC.5": "src5", "SRC3.1": "src3_1",
-                 "SRC3.2": "src3_2", "SRC3.6": "src3_6", "ALL.2/src": "all2", "ALL3.1/src": "all3_1"}
+    SCENARIOS = {"BU.1": "bu1", "SRC.2": "src2", "SRC.3": "src3", "SRC.4": "src4", "SRC.5": "src5",
+                 "SRC.6": "src6", "SRC.9": "src9", "SRC.10": "src10", "SRC.11": "src11", "SRC.13": "src13",
+                 "SRC3.1": "src3_1", "SRC3.2": "src3_2", "SRC3.6": "src3_6",
+                 "ALL.1/src": "all1", "ALL.2/src": "all2", "ALL.3/src": "all3", "ALL.4/src": "all4",
+                 "ALL.5/src": "all5", "ALL3.1/src": "all3_1"}
 
     def bu1(self):
         out, mark = self.tester.bring_up_source_uut()
@@ -229,18 +293,6 @@ class UutSourceTest(CtsCase):
             return out + [F("TEST.PD.PROT.SRC.2#1", 0, "no Source_Capabilities to Get_Source_Cap")]
         out += self._hard_reset_after(fr, caps, "TEST.PD.PROT.SRC.2#2", T["tHardResetComplete"][1])
         return out + self.checks(mark, allow=("COMMON.CHECK.PD.5#2",))
-
-    def _hard_reset_after(self, fr, msg, check, extra):
-        """The UUT's Hard Reset ends within [tSenderResponse min, max + extra]
-        of the end of the tester's GoodCRC to msg."""
-        g = goodcrc_to(fr, msg)
-        hr = first(fr, "uut", "Hard_Reset", msg.end)
-        if g is None or hr is None:
-            return [F(check, msg.end, "no Hard Reset")]
-        dt = hr.end - g.end
-        if not T["tSenderResponse"][0] <= dt <= T["tSenderResponse"][1] + extra:
-            return [F(check, hr.t, f"Hard Reset {ms(dt)} after the GoodCRC to {msg.name}")]
-        return []
 
     def src3_2(self):
         """No Request after attach: the UUT's Hard Reset."""
@@ -352,6 +404,185 @@ class UutSourceTest(CtsCase):
                          f"{ans.name if ans else 'no answer'} to an invalid object position, not Reject"))
         return out + self.checks(mark)
 
+    def src3(self):
+        """The Request tCtsSnkRequest after its GoodCRC to the capabilities:
+        Accept, Reject or Wait, no Hard Reset."""
+        self.tester.fault(f"rx:Source_Capabilities:send=answer@{T['tCtsSnkRequest']}:1")
+        mark = self.attach_sink(("partner", "Request"), 1.0)
+        out, caps = self.first_caps(mark, "TEST.PD.PROT.SRC.3#1")
+        self.emu.run(0.1)
+        fr = self.tester.trace.frames(mark)
+        req = first(fr, "partner", "Request")
+        ans = self.answer(fr, req) if req else None
+        if ans is None or ans.name not in ("Accept", "Reject", "Wait"):
+            out.append(F("TEST.PD.PROT.SRC.3#2", ans.t if ans else 0,
+                         f"{ans.name if ans else 'no answer'} to a Request at tCtsSnkRequest"))
+        return out + self.checks(mark)
+
+    def src6(self):
+        """Get_Sink_Cap instead of the Request: Soft_Reset, then the
+        capabilities with MessageID 1."""
+        self.tester.fault("rx:Source_Capabilities:send=Get_Sink_Cap@1000:1")
+        mark = self.attach_sink(("uut", "Soft_Reset"), 1.0)
+        out, _ = self.first_caps(mark, "TEST.PD.PROT.SRC.6#1")
+        self.until(mark, "uut", "Source_Capabilities", 0.7, after=self.tester.trace.frames(mark)[-1].t)
+        fr = self.tester.trace.frames(mark)
+        gsc = first(fr, "partner", "Get_Sink_Cap")
+        g = goodcrc_to(fr, gsc) if gsc else None
+        soft = first(fr, "uut", "Soft_Reset")
+        if g is None or soft is None or soft.end - g.end > T["tProtErrSoftReset"]:
+            return out + [F("TEST.PD.PROT.SRC.6#2", soft.t if soft else 0, "no Soft_Reset within "
+                            "tProtErrSoftReset of Get_Sink_Cap" + (f" ({ms(soft.end - g.end)})" if soft and g else ""))]
+        acc = first(fr, "partner", "Accept", soft.end)
+        ga = goodcrc_to(fr, acc) if acc else None
+        caps = first(fr, "uut", "Source_Capabilities", soft.end)
+        if ga is None or caps is None or caps.msg_id != 1 or caps.t - ga.end > T["tTypeCSinkWaitCap"][1]:
+            out.append(F("TEST.PD.PROT.SRC.6#3", caps.t if caps else soft.end,
+                         "no Source_Capabilities with MessageID 1 within tTypeCSinkWaitCap of the Accept"
+                         + (f" (MessageID {caps.msg_id})" if caps else "")))
+        return out + self.checks(mark, allow=("COMMON.CHECK.PD.5#1",))
+
+    def _swap_to_sink(self, *rules):
+        """BU.1, then the tester (a DRP sink, Sink_Capabilities with
+        Unconstrained Power) sends PR_Swap. Returns (failures, mark, m)."""
+        out, mark = self.tester.bring_up_source_uut()
+        self.tester.set("snk_pdos", hex(pd.fixed_snk_pdo(5000, 3000, drp=True, unconstrained=True)))
+        self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500, drp=True)))
+        for r in rules:
+            self.tester.fault(r)
+        m = self.tester.trace.mark()
+        self.tester.send("PR_Swap")
+        return out, mark, m
+
+    def _uut_ps_rdy_off(self, m, fr, prefix):
+        """The UUT's answer to PR_Swap (#1) and its PS_RDY once VBUS is at
+        vSafe0V (#2, and for SRC.9 #3 within tPSSourceOff)."""
+        out = []
+        prs = first(fr, "partner", "PR_Swap")
+        ans = self.answer(fr, prs) if prs else None
+        if ans is None or ans.name != "Accept":
+            return [F(prefix + "#1", ans.t if ans else 0, f"{ans.name if ans else 'no answer'} to PR_Swap, "
+                      "Accepts_PR_Swap_As_Src is YES")], None, None
+        ga = goodcrc_to(fr, ans)
+        ps = first(fr, "uut", "PS_RDY", ans.end)
+        off = next((e["t"] for e in self.vbus_events(m, ans.end) if e["mv"] <= pd.V_SAFE0V_MAX), None)
+        if ps is None or off is None or ps.t < off or ga is None \
+                or ps.t - ga.end > T["tSrcTransition"][1] + T["tSrcSwapStdby"]:
+            out.append(F(prefix + "#2", ps.t if ps else ans.end, "no PS_RDY after vSafe0V within tSrcTransition "
+                         "+ tSrcSwapStdby of the Accept" + (f" (VBUS 0 at {off}, PS_RDY at {ps.t})" if ps else "")))
+        elif self.ours_at(m, ps.t) not in (["Rd", "open"], ["open", "Rd"], ["Rd", "Rd"]):
+            out.append(F(prefix + "#2", ps.t, f"PS_RDY while the UUT presents {self.ours_at(m, ps.t)}, not Rd"))
+        return out, ga, ps
+
+    def src9(self):
+        """PR_Swap both ways: the UUT a source, then a sink, timing of each
+        step."""
+        out, mark, m = self._swap_to_sink()
+        fr = self.until(m, "uut", "Request", 1.5)
+        fails, ga, ps = self._uut_ps_rdy_off(m, fr, "TEST.PD.PROT.SRC.9")
+        out += fails
+        if ps is None:
+            return out + self.checks(mark)
+        if ps.t - ga.end > T["tPSSourceOff"][0]:
+            out.append(F("TEST.PD.PROT.SRC.9#3", ps.t, f"PS_RDY {ms(ps.t - ga.end)} after the Accept"))
+        if first(fr, "uut", "Request", ps.end) is None:
+            return out + [F("TEST.PD.PROT.SRC.9#4", ps.end, "no Request to the new source")] + self.checks(mark)
+        self.tester.wait(m, lambda ev: contract_after(ev, ps.end), 1.0)
+        # the tester, now the source, swaps back
+        self.tester.set("t_prs_vbus_off_us", T["tSrcTransition"][1])
+        self.tester.set("t_prs_ps_rdy_us", T["tPSSourceOff"][0])
+        m2 = self.tester.trace.mark()
+        self.tester.send("PR_Swap")
+        fr = self.until(m2, "uut", "Source_Capabilities", 2.0)
+        prs = first(fr, "partner", "PR_Swap")
+        ans = self.answer(fr, prs) if prs else None
+        if ans is None or ans.name != "Accept":
+            return out + [F("TEST.PD.PROT.SRC.9#5", ans.t if ans else 0,
+                            f"{ans.name if ans else 'no answer'} to PR_Swap as a sink")] + self.checks(mark)
+        tps = first(fr, "partner", "PS_RDY", ans.end)
+        g = goodcrc_to(fr, tps) if tps else None
+        ups = first(fr, "uut", "PS_RDY", tps.end) if tps else None
+        on = next((e["t"] for e in self.vbus_events(m2, tps.end if tps else 0) if e["mv"] >= pd.V_SAFE5V_MIN), None)
+        rp = next((e["t"] for e in self.tester.trace.events(m2) if isinstance(e, dict) and e["ev"] == "cc"
+                   and tps and e["t"] >= tps.t and any(x.startswith("Rp") for x in e["ours"])), None)
+        if rp is None or on is None or rp > on:
+            out.append(F("TEST.PD.PROT.SRC.9#6", on or 0, f"Rp at {rp}, vSafe5V at {on}"))
+        if ups is None or on is None or ups.t < on:
+            out.append(F("TEST.PD.PROT.SRC.9#7", ups.t if ups else 0, "no PS_RDY after vSafe5V"))
+        elif g is None or ups.t - g.end > T["tPSSourceOn"][0]:
+            out.append(F("TEST.PD.PROT.SRC.9#8", ups.t, f"PS_RDY {ms(ups.t - g.end) if g else '?'} after the "
+                         "tester's PS_RDY"))
+        caps = first(fr, "uut", "Source_Capabilities", ups.end) if ups else None
+        gu = goodcrc_to(fr, ups) if ups else None
+        if caps is None or gu is None or not T["tSwapSourceStart"] <= caps.t - gu.end <= T["tFirstSourceCap"]:
+            out.append(F("TEST.PD.PROT.SRC.9#9", caps.t if caps else 0, "no Source_Capabilities between "
+                         "tSwapSourceStart and tFirstSourceCap" + (f" ({ms(caps.t - gu.end)})" if caps and gu else "")))
+        self.tester.wait(m2, lambda ev: contract_after(ev, ups.end if ups else 0), 1.0)
+        return out + self.checks(mark)
+
+    def src10(self):
+        """PR_Swap, the tester puts VBUS up but sends no PS_RDY: Error
+        Recovery within tPSSourceOn."""
+        out, mark, m = self._swap_to_sink("tx:PS_RDY:skip:1")
+        self.tester.wait(m, lambda ev: False, 1.5)
+        fr = self.tester.trace.frames(m)
+        fails, ga, ps = self._uut_ps_rdy_off(m, fr, "TEST.PD.PROT.SRC.10")
+        out += fails
+        if ps is not None:
+            g = goodcrc_to(fr, ps)
+            er = self.error_recovery(m, ps.end)
+            if g is None or er is None or not T["tPSSourceOn"][0] <= er - g.end <= T["tPSSourceOn"][1]:
+                out.append(F("TEST.PD.PROT.SRC.10#3", er or ps.end, "no Error Recovery within tPSSourceOn of "
+                             "the UUT's PS_RDY" + (f" ({ms(er - g.end)})" if er and g else "")))
+        return out + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+
+    def src11(self):
+        """An Accept out of the blue in Ready: Soft_Reset."""
+        out, mark = self.tester.bring_up_source_uut()
+        m = self.tester.trace.mark()
+        self.tester.send("Accept")
+        fr = self.until(m, "uut", "Soft_Reset", 0.1)
+        acc = first(fr, "partner", "Accept")
+        g = goodcrc_to(fr, acc) if acc else None
+        soft = first(fr, "uut", "Soft_Reset")
+        if g is None or soft is None or soft.end - g.end > T["tProtErrSoftReset"]:
+            out.append(F("TEST.PD.PROT.SRC.11#1", soft.t if soft else 0, "no Soft_Reset within tProtErrSoftReset "
+                         "of an unexpected Accept" + (f" ({ms(soft.end - g.end)})" if soft and g else "")))
+        self.emu.run(0.2)
+        return out + self.checks(mark, allow=("COMMON.CHECK.PD.5#1",))
+
+    def src13(self):
+        """PR_Swap, no GoodCRC to the UUT's PS_RDY, Rp on: Error Recovery
+        within tCtsErrorRecovery of the last PS_RDY."""
+        out, mark, m = self._swap_to_sink(f"rx:PS_RDY:silent:{1 + pd.N['nRetryCount']}", "tx:PS_RDY:skip:1")
+        self.tester.wait(m, lambda ev: False, 1.2)
+        fr = self.tester.trace.frames(m)
+        fails, ga, ps = self._uut_ps_rdy_off(m, fr, "TEST.PD.PROT.SRC.13")
+        out += fails
+        if ps is not None:
+            last = sends_of(fr, ps)[-1]
+            er = self.error_recovery(m, ps.t)
+            if er is None or er - last.end > T["tCtsErrorRecovery"]:
+                out.append(F("TEST.PD.PROT.SRC.13#3", er or last.end, "no Error Recovery within "
+                             "tCtsErrorRecovery of the last PS_RDY" + (f" ({ms(er - last.end)})" if er else "")))
+        return out + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+
+    def all1(self):
+        out, mark = self.tester.bring_up_source_uut()
+        return out + all1_after_bring_up(self, mark, source=True)
+
+    def all3(self):
+        out, mark = self.tester.bring_up_source_uut()
+        return out + all34_after_bring_up(self, mark, source=True, reset="Soft_Reset")
+
+    def all4(self):
+        out, mark = self.tester.bring_up_source_uut()
+        return out + all34_after_bring_up(self, mark, source=True, reset="Hard_Reset")
+
+    def all5(self):
+        out, mark = self.tester.bring_up_source_uut()
+        return out + all5_after_bring_up(self, mark, source=True)
+
     def all2(self):
         out, mark = self.tester.bring_up_source_uut()
         return out + all2_after_bring_up(self, mark, source=True)
@@ -414,6 +645,168 @@ def all2_after_bring_up(case, mark, source):
     return out + case.checks(mark, allow=("COMMON.CHECK.PD.5",))
 
 
+def answers_to_get_sink_cap(source):
+    return ("Sink_Capabilities", "Not_Supported", "Reject") if source else ("Sink_Capabilities",)
+
+
+def ask_sink_caps(case, m=None, timeout=0.05):
+    """Get_Sink_Cap from the tester; the UUT's answer (or None) and the frames."""
+    m = case.tester.trace.mark() if m is None else m
+    case.tester.send("Get_Sink_Cap")
+    case.tester.wait(m, lambda ev: any(f.sender == "uut" and f.name not in ("GoodCRC",)
+                                       for f in case.frames_of(ev)), timeout)
+    fr = case.tester.trace.frames(m)
+    req = first(fr, "partner", "Get_Sink_Cap")
+    return (case.answer(fr, req) if req else None), fr
+
+
+def all1_after_bring_up(case, mark, source):
+    """TEST.PD.PROT.ALL.1 from a contract: GoodCRC with a bad CRC, then
+    with a wrong MessageID, then a new AMS 35 us after a bad GoodCRC."""
+    tst, out = case.tester, []
+    answers = answers_to_get_sink_cap(source)
+    retries = 1 + pd.N["nRetryCount"]
+    c1, c2 = ("#3", "#8") if source else ("#2", "#7")
+    # a GoodCRC with a bad CRC: one retry, then a good GoodCRC
+    for a in answers:
+        tst.fault(f"rx:{a}:goodcrc_bad_crc:1")
+    m = tst.trace.mark()
+    ans, fr = ask_sink_caps(case, m)
+    case.emu.run(0.02)
+    fr = tst.trace.frames(m)
+    if ans is None or ans.name not in answers:
+        return out + [F("TEST.PD.PROT.ALL.1" + c1, ans.t if ans else 0,
+                        f"{ans.name if ans else 'no answer'} to Get_Sink_Cap")]
+    out += retry_problems(sends_of(fr, ans), "TEST.PD.PROT.ALL.1#5", 2)
+    # GoodCRCs with the next MessageID: nRetryCount retries
+    tst.fault("clear")
+    for a in answers:
+        tst.fault(f"rx:{a}:goodcrc_bad_id:{retries}")
+    m = tst.trace.mark()
+    ans, fr = ask_sink_caps(case, m)
+    case.until(m, "uut", "Soft_Reset", 0.05)
+    fr = tst.trace.frames(m)
+    if ans is None or ans.name not in answers:
+        return out + [F("TEST.PD.PROT.ALL.1" + c2, ans.t if ans else 0,
+                        f"{ans.name if ans else 'no answer'} to Get_Sink_Cap")]
+    out += retry_problems(sends_of(fr, ans), "TEST.PD.PROT.ALL.1#10", retries)
+    tst.fault("clear")
+    tst.wait(m, lambda ev: contract_after(ev, ans.end), 1.0)
+    case.emu.run(0.05)
+    # Get_Source_Cap 35 us after a bad GoodCRC: no retry, Soft_Reset
+    for a in answers:
+        tst.fault(f"rx:{a}:goodcrc_bad_crc:1")
+        tst.fault(f"rx:{a}:send=Get_Source_Cap@35:1")
+    m = tst.trace.mark()
+    ans, fr = ask_sink_caps(case, m)
+    case.until(m, "uut", "Soft_Reset", 0.05)
+    case.emu.run(0.025)
+    fr = tst.trace.frames(m)
+    gsc = first(fr, "partner", "Get_Source_Cap")
+    if ans is not None and gsc is not None and any(f.t > gsc.end for f in sends_of(fr, ans)):
+        out.append(F("TEST.PD.PROT.ALL.1#11", gsc.end, f"{ans.name} retried after Get_Source_Cap"))
+    if first(fr, "uut", "Soft_Reset") is None:
+        out.append(F("TEST.PD.PROT.ALL.1#12", gsc.end if gsc else 0, "no Soft_Reset after the AMS was interrupted"))
+    tst.fault("clear")
+    tst.wait(m, lambda ev: contract_after(ev, gsc.end if gsc else 0), 1.0)
+    return out + case.checks(mark, allow=("COMMON.CHECK.PD.5#1",))
+
+
+def all34_after_bring_up(case, mark, source, reset):
+    """TEST.PD.PROT.ALL.3 (reset Soft_Reset) and ALL.4 (Hard_Reset) from a
+    contract: Get_Sink_Cap until the UUT's answer has MessageID 0, the reset
+    tInterFrameGap after its GoodCRC, then the contract again and the
+    MessageIDs (ALL.4: a repeated one is ignored)."""
+    tst, out = case.tester, []
+    answers = answers_to_get_sink_cap(source)
+    test = "TEST.PD.PROT.ALL.3" if reset == "Soft_Reset" else "TEST.PD.PROT.ALL.4"
+    c_ans = ("#3" if source else "#2")
+    for _ in range(9):
+        ans, fr = ask_sink_caps(case)
+        if ans is None or ans.name not in answers:
+            return out + [F(test + c_ans, ans.t if ans else 0, f"{ans.name if ans else 'no answer'} to Get_Sink_Cap")]
+        if ans.msg_id == 7:
+            break
+        case.emu.run(0.005)
+    for a in answers:
+        tst.fault(f"rx:{a}:send={reset}@{T['tInterFrameGap']}:1")
+    m = tst.trace.mark()
+    ans, _ = ask_sink_caps(case, m)
+    if reset == "Soft_Reset":
+        fr = case.until(m, "uut", "Accept", 0.05)
+        acc = first(fr, "uut", "Accept")
+        if ans is None or ans.msg_id != 0 or acc is None or acc.msg_id != 0:
+            out.append(F(test + "#4", acc.t if acc else 0, f"answer MessageID {ans.msg_id if ans else None}, "
+                         f"Accept to Soft_Reset {acc.msg_id if acc else 'none'}"))
+        after = acc.end if acc else 0
+    else:
+        hr = case.until(m, "partner", "Hard_Reset", 0.05)
+        after = first(hr, "partner", "Hard_Reset").end if first(hr, "partner", "Hard_Reset") else 0
+    tst.fault("clear")
+    if source:
+        fr = case.until(m, "uut", "Source_Capabilities", 1.5, after=after)
+        caps = first(fr, "uut", "Source_Capabilities", after)
+        if reset == "Soft_Reset":
+            g = goodcrc_to(fr, acc) if acc else None
+            if caps is None or g is None or caps.t - g.end > T["tFirstSourceCap"]:
+                out.append(F(test + "#6", caps.t if caps else after, "no Source_Capabilities within tFirstSourceCap "
+                             "of the Accept"))
+        else:
+            vb = case.vbus_events(m, after)
+            low = next((e["t"] for e in vb if e["mv"] <= pd.V_SAFE0V_MAX), None)
+            up = next((e["t"] for e in vb if low is not None and e["t"] > low and e["mv"] >= pd.V_SAFE5V_MIN), None)
+            if low is None or up is None:
+                out.append(F(test + "#5", after, f"VBUS to vSafe0V at {low}, back to vSafe5V at {up}"))
+            elif caps is None or caps.t - up > T["tFirstSourceCap"]:
+                out.append(F(test + "#6", caps.t if caps else up, "no Source_Capabilities within tFirstSourceCap"))
+    else:
+        fr = case.until(m, "uut", "Request", 1.5, after=after)
+        if first(fr, "uut", "Request", after) is None:
+            out.append(F(test + ("#5" if reset == "Soft_Reset" else "#4"), after, "no Request after the reset"))
+    tst.wait(m, lambda ev: contract_after(ev, after), 1.0)
+    case.emu.run(0.05)
+    if reset == "Soft_Reset":
+        ans, _ = ask_sink_caps(case)
+        if ans is None or ans.name not in answers:
+            out.append(F(test + ("#9" if source else "#8"), ans.t if ans else 0,
+                         f"{ans.name if ans else 'no answer'} to Get_Sink_Cap after the reset"))
+        return out + case.checks(mark, allow=("COMMON.CHECK.PD.5#1",))
+    ans, _ = ask_sink_caps(case)
+    if ans is None or ans.name not in answers:
+        out.append(F(test + ("#10" if source else "#9"), ans.t if ans else 0,
+                     f"{ans.name if ans else 'no answer'} to Get_Sink_Cap after the Hard Reset"))
+    case.emu.run(0.005)
+    tst.fault("tx:Get_Sink_Cap:bad_id:1")
+    m = tst.trace.mark()
+    tst.send("Get_Sink_Cap")
+    case.emu.run(0.03)
+    rep = [f for f in tst.trace.frames(m) if f.sender == "uut" and f.name != "GoodCRC"]
+    if rep:
+        out.append(F(test + "#11", rep[0].t, f"{rep[0].name} to a repeated MessageID"))
+    ans, _ = ask_sink_caps(case)
+    if ans is None or ans.name not in answers:
+        out.append(F(test + ("#14" if source else "#13"), ans.t if ans else 0,
+                     f"{ans.name if ans else 'no answer'} to Get_Sink_Cap with the next MessageID"))
+    return out + case.checks(mark)
+
+
+def all5_after_bring_up(case, mark, source):
+    """TEST.PD.PROT.ALL.5: a control message of reserved type 0x1F gets
+    Not_Supported (Reject at revision 2.0)."""
+    tst = case.tester
+    m = tst.trace.mark()
+    hdr = 0x1F | (pd.REV3 << 6) | ((0 if source else 1) << 5) | ((0 if source else 1) << 8)
+    tst.send(hex(hdr))
+    case.emu.run(0.03)
+    fr = tst.trace.frames(m)
+    ans = next((f for f in fr if f.sender == "uut" and f.name != "GoodCRC"), None)
+    out = []
+    if ans is None or ans.name != "Not_Supported":
+        out.append(F("TEST.PD.PROT.ALL.5#2", ans.t if ans else 0,
+                     f"{ans.name if ans else 'no answer'} to a reserved control message"))
+    return out + case.checks(mark)
+
+
 def contract_after(events, t):
     return pd.Tester._contract([e for e in events if isinstance(e, pd.Frame) and e.t >= t])
 
@@ -442,8 +835,11 @@ class UutSinkTest(CtsCase):
     """The UUT as the sink."""
 
     ROLE = "sink"
-    SCENARIOS = {"BU.2": "bu2", "SNK.4": "snk4", "SNK.6": "snk6", "SNK.7": "snk7", "SNK3.4": "snk3_4",
-                 "ALL.2/snk": "all2", "ALL3.1/snk": "all3_1"}
+    SCENARIOS = {"BU.2": "bu2", "SNK.3": "snk3", "SNK.4": "snk4", "SNK.5": "snk5", "SNK.6": "snk6",
+                 "SNK.7": "snk7", "SNK.8": "snk8", "SNK.9": "snk9", "SNK.12": "snk12", "SNK.13": "snk13",
+                 "SNK.14": "snk14", "SNK3.4": "snk3_4",
+                 "ALL.1/snk": "all1", "ALL.2/snk": "all2", "ALL.3/snk": "all3", "ALL.4/snk": "all4",
+                 "ALL.5/snk": "all5", "ALL3.1/snk": "all3_1"}
 
     def bu2(self):
         out, mark = self.tester.bring_up_sink_uut()
@@ -534,6 +930,201 @@ class UutSinkTest(CtsCase):
                          "Sink_Capabilities"))
         self.emu.run(0.3)
         return out + self.checks(mark, allow=("COMMON.CHECK.PD.5#1",))
+
+    def _hard_reset_late_caps(self, *rules, **settings):
+        """BU.2, then a Hard Reset; Rp default, one PDO 5 V 500 mA source
+        only, the capabilities just before tTypeCSinkWaitCap min after
+        vSafe5V. Returns (failures, mark, m)."""
+        out, mark = self.tester.bring_up_sink_uut()
+        self.tester.set("rp", "default")
+        self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500)))
+        self.tester.set("t_first_caps_us", T["tTypeCSinkWaitCap"][0] - 10 * pd.MS)
+        for name, value in settings.items():
+            self.tester.set(name, value)
+        for r in rules:
+            self.tester.fault(r)
+        m = self.tester.trace.mark()
+        self.tester.send("Hard_Reset")
+        return out, mark, m
+
+    def snk3(self):
+        """Capabilities just before tTypeCSinkWaitCap min after a Hard
+        Reset: no Hard Reset from the UUT, a Request."""
+        out, mark, m = self._hard_reset_late_caps(t_caps_retry_us=T["tTypeCSendSourceCap"][0])
+        fr = self.until(m, "uut", "Request", 2.0)
+        hr = first(fr, "uut", "Hard_Reset")
+        if hr is not None:
+            out.append(F("TEST.PD.PROT.SNK.3#1", hr.t, "the UUT sent Hard Reset"))
+        if first(fr, "uut", "Request") is None:
+            out.append(F("TEST.PD.PROT.SNK.3#2", 0, "no Request"))
+        self.tester.wait(m, lambda ev: pd.Tester._contract(self.frames_of(ev)), 1.0)
+        return out + self.checks(mark)
+
+    def snk5(self):
+        """Accept at tCtsSrcAccept after the GoodCRC to the Request: no Hard
+        Reset within tCtsSenderResponse."""
+        out, mark, m = self._new_caps(f"rx:Request:send=answer@{T['tCtsSrcAccept'] - 1100}:1")
+        fr = self.until(m, "uut", "Hard_Reset", 0.2)
+        req = first(fr, "uut", "Request")
+        if req is None:
+            return out + [F("TEST.PD.PROT.SNK.5#1", 0, "no Request")]
+        g = goodcrc_to(fr, req)
+        hr = first(fr, "uut", "Hard_Reset", req.end)
+        if hr is not None and g is not None and hr.t - g.end <= T["tCtsSenderResponse"]:
+            out.append(F("TEST.PD.PROT.SNK.5#1", hr.t, f"Hard Reset {ms(hr.t - g.end)} after the GoodCRC to "
+                         "the Request"))
+        self.tester.wait(m, lambda ev: contract_after(ev, req.end), 1.0)
+        return out + self.checks(mark)
+
+    def snk8(self):
+        """Get_Sink_Cap at tReceiverResponse instead of Accept: Soft_Reset,
+        then a Request again."""
+        out, mark, m = self._hard_reset_late_caps(f"rx:Request:send=Get_Sink_Cap@{T['tReceiverResponse']}:1")
+        fr = self.until(m, "uut", "Soft_Reset", 2.0)
+        req = first(fr, "uut", "Request")
+        if req is None:
+            return out + [F("TEST.PD.PROT.SNK.8#1", 0, "no Request")] + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+        gsc = first(fr, "partner", "Get_Sink_Cap", req.end)
+        g = goodcrc_to(fr, gsc) if gsc else None
+        soft = first(fr, "uut", "Soft_Reset", req.end)
+        if g is None or soft is None or soft.end - g.end > T["tProtErrSoftReset"]:
+            out.append(F("TEST.PD.PROT.SNK.8#2", soft.t if soft else req.end, "no Soft_Reset within "
+                         "tProtErrSoftReset of Get_Sink_Cap" + (f" ({ms(soft.end - g.end)})" if soft and g else "")))
+            return out + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+        fr = self.until(m, "uut", "Request", 1.0, after=soft.end)
+        if first(fr, "uut", "Request", soft.end) is None:
+            out.append(F("TEST.PD.PROT.SNK.8#3", soft.end, "no Request after the Soft_Reset"))
+        self.tester.wait(m, lambda ev: contract_after(ev, soft.end), 1.0)
+        return out + self.checks(mark, allow=("COMMON.CHECK.PD.5#1",))
+
+    def snk9(self):
+        """Get_Sink_Cap at tSrcTransReq after the Accept instead of PS_RDY:
+        Hard Reset within tCtsHardReset."""
+        out, mark, m = self._hard_reset_late_caps("tx:PS_RDY:replace=Get_Sink_Cap:1", t_ps_rdy_us=T["tSrcTransReq"])
+        fr = self.until(m, "uut", "Hard_Reset", 2.5, after=self.tester.trace.frames(m)[0].end
+                        if self.tester.trace.frames(m) else 0)
+        req = first(fr, "uut", "Request")
+        if req is None:
+            return out + [F("TEST.PD.PROT.SNK.9#1", 0, "no Request")] + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+        gsc = first(fr, "partner", "Get_Sink_Cap", req.end)
+        g = goodcrc_to(fr, gsc) if gsc else None
+        hr = first(fr, "uut", "Hard_Reset", req.end)
+        if g is None or hr is None or hr.end - g.end > T["tCtsHardReset"]:
+            out.append(F("TEST.PD.PROT.SNK.9#2", hr.t if hr else req.end, "no Hard Reset within tCtsHardReset of "
+                         "Get_Sink_Cap in the transition" + (f" ({ms(hr.end - g.end)})" if hr and g else "")))
+        self.emu.run(1.0)
+        return out + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+
+    def _uut_accepts_pr_swap(self, fr, prefix):
+        prs = first(fr, "partner", "PR_Swap")
+        ans = self.answer(fr, prs) if prs else None
+        if ans is None or ans.name != "Accept":
+            return [F(prefix + "#1", ans.t if ans else 0, f"{ans.name if ans else 'no answer'} to PR_Swap, "
+                      "Accepts_PR_Swap_As_Snk is YES")], None
+        return [], ans
+
+    def snk12(self):
+        """PR_Swap, VBUS off, the tester keeps Rp and sends no PS_RDY:
+        Error Recovery between tPSSourceOff min and max."""
+        out, mark = self.tester.bring_up_sink_uut()
+        self.tester.set("rp", "1.5")  # SinkTxNG
+        self.tester.set("t_prs_vbus_off_us", T["tSrcTransition"][1])
+        self.tester.fault("tx:PS_RDY:skip:1")
+        m = self.tester.trace.mark()
+        self.tester.send("PR_Swap")
+        self.tester.wait(m, lambda ev: False, 1.2)
+        fr = self.tester.trace.frames(m)
+        fails, acc = self._uut_accepts_pr_swap(fr, "TEST.PD.PROT.SNK.12")
+        out += fails
+        if acc is not None:
+            g = goodcrc_to(fr, acc)
+            er = self.error_recovery(m, acc.end)
+            if g is None or er is None or not T["tPSSourceOff"][0] <= er - g.end <= T["tPSSourceOff"][1]:
+                out.append(F("TEST.PD.PROT.SNK.12#2", er or acc.end, "no Error Recovery within tPSSourceOff of "
+                             "the Accept" + (f" ({ms(er - g.end)})" if er and g else "")))
+        return out + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
+
+    def snk13(self):
+        """PR_Swap with the tester's PS_RDY at tPSSourceOff min: the UUT a
+        source in time; then no Request to its capabilities: Hard Reset."""
+        out, mark = self.tester.bring_up_sink_uut()
+        self.tester.set("rp", "1.5")  # SinkTxNG
+        self.tester.set("t_prs_vbus_off_us", T["tSrcTransition"][1])
+        self.tester.set("t_prs_ps_rdy_us", T["tPSSourceOff"][0])
+        m = self.tester.trace.mark()
+        self.tester.send("PR_Swap")
+        fr = self.until(m, "partner", "Request", 2.0)
+        fails, acc = self._uut_accepts_pr_swap(fr, "TEST.PD.PROT.SNK.13")
+        out += fails
+        if acc is None:
+            return out + self.checks(mark)
+        tps = first(fr, "partner", "PS_RDY", acc.end)
+        g = goodcrc_to(fr, tps) if tps else None
+        ups = first(fr, "uut", "PS_RDY", tps.end) if tps else None
+        on = next((e["t"] for e in self.vbus_events(m, tps.end if tps else 0) if e["mv"] >= pd.V_SAFE5V_MIN), None)
+        if ups is None or on is None or ups.t < on:
+            out.append(F("TEST.PD.PROT.SNK.13#2", ups.t if ups else 0, "no PS_RDY after vSafe5V"))
+        elif g is None or ups.t - g.end > T["tPSSourceOn"][0]:
+            out.append(F("TEST.PD.PROT.SNK.13#3", ups.t, f"PS_RDY {ms(ups.t - g.end) if g else '?'} after the "
+                         "tester's PS_RDY"))
+        caps = first(fr, "uut", "Source_Capabilities", ups.end) if ups else None
+        gu = goodcrc_to(fr, ups) if ups else None
+        if caps is None or gu is None or caps.t - gu.end < T["tSwapSourceStart"]:
+            out.append(F("TEST.PD.PROT.SNK.13#4", caps.t if caps else 0, "no Source_Capabilities after "
+                         "tSwapSourceStart"))
+            return out + self.checks(mark)
+        self.tester.wait(m, lambda ev: contract_after(ev, caps.end), 1.0)
+        self.emu.run(0.2)
+        self.tester.fault("rx:Source_Capabilities:ignore:1")
+        m2 = self.tester.trace.mark()
+        self.tester.send("Get_Source_Cap")
+        fr = self.until(m2, "uut", "Hard_Reset", 0.3)
+        caps = first(fr, "uut", "Source_Capabilities")
+        if caps is None:
+            out.append(F("TEST.PD.PROT.SNK.13#5", 0, "no Source_Capabilities to Get_Source_Cap"))
+        else:
+            out += self._hard_reset_after(fr, caps, "TEST.PD.PROT.SNK.13#6", T["tSendHardReset"])
+        self.tester.fault("clear")
+        self.emu.run(1.0)
+        return out + self.checks(mark, allow=("COMMON.CHECK.PD.5#2",))
+
+    def snk14(self):
+        """Attach, VBUS, capabilities 1 ms later and every 150 ms: the UUT
+        answers its first GoodCRC with a Request within tReceiverResponse."""
+        self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500, unconstrained=True)))
+        self.tester.set("t_first_caps_us", 1000)
+        self.tester.set("t_ps_rdy_us", T["tSrcTransReq"])
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "src")
+        self.tester.wait(mark, lambda ev: pd.Tester._contract(self.frames_of(ev)), 2.0)
+        fr = self.tester.trace.frames(mark)
+        out = []
+        caps = next((f for f in fr if f.sender == "partner" and f.name == "Source_Capabilities"
+                     and goodcrc_to(fr, f) is not None and goodcrc_to(fr, f).t - f.end < T["tCtsGoodCRC"]), None)
+        g = goodcrc_to(fr, caps) if caps else None
+        req = first(fr, "uut", "Request")
+        if g is None or req is None or req.t - g.end > T["tReceiverResponse"]:
+            out.append(F("TEST.PD.PROT.SNK.14#1", req.t if req else 0, "no Request within tReceiverResponse of "
+                         "the UUT's first GoodCRC" + (f" ({ms(req.t - g.end)})" if req and g else "")))
+        return out + self.checks(mark)
+
+    def all1(self):
+        out, mark = self.tester.bring_up_sink_uut()
+        return out + all1_after_bring_up(self, mark, source=False)
+
+    def all3(self):
+        out, mark = self.tester.bring_up_sink_uut()
+        self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500)))
+        return out + all34_after_bring_up(self, mark, source=False, reset="Soft_Reset")
+
+    def all4(self):
+        out, mark = self.tester.bring_up_sink_uut()
+        self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500)))
+        return out + all34_after_bring_up(self, mark, source=False, reset="Hard_Reset")
+
+    def all5(self):
+        out, mark = self.tester.bring_up_sink_uut()
+        return out + all5_after_bring_up(self, mark, source=False)
 
     def all2(self):
         out, mark = self.tester.bring_up_sink_uut()

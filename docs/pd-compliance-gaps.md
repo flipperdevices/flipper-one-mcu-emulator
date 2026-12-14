@@ -22,6 +22,19 @@ unexpectedly, the firmware is fixed and both lines go.
 | After acknowledged Source_Capabilities with no Request the port advertises again every 150 ms instead of a Hard Reset after tSenderResponse | `ucsi_ppm_pe.c` ~2069, SrcSendCapabilities | TEST.PD.PROT.SRC3.2#2 | `test_gap_src3_2_src3_2_2` |
 | Sink PDOs 5, 9, 12, 15 V at 3 A: flags in every PDO, above Snk_SPR_Maximum_PDP, not the VIF's six (20 V and PPS missing) | `pd.c:452-455` | COMMON.CHECK.PD.12#1 | `test_gap_all_2_src_pd_12_1` |
 | Status carries the 6-byte data block of PD R3.0, R3.1 has 7 (Power State Change) | `ucsi_ppm_pe.c` `SDB_LEN_R30` | COMMON.CHECK.PD.10#1 | `test_gap_all3_1_src_pd_10_1` |
+| Get_Sink_Cap in place of the Request is answered, no Soft_Reset | `ucsi_ppm_pe.c`, SrcSendCapabilities | TEST.PD.PROT.SRC.6#2 | `test_gap_src_6_src_6_2` |
+| Get_Sink_Cap in place of the Accept is answered, no Soft_Reset | `ucsi_ppm_pe.c`, SnkWaitForAccept | TEST.PD.PROT.SNK.8#2 | `test_gap_snk_8_snk_8_2` |
+| Get_Sink_Cap during the power transition is answered; Hard Reset only with PSTransitionTimer | `ucsi_ppm_pe.c`, SnkWaitForPsRdy | TEST.PD.PROT.SNK.9#2 | `test_gap_snk_9_snk_9_2` |
+| An unexpected Accept in Ready is ignored, no Soft_Reset | `ucsi_ppm_pe.c` | TEST.PD.PROT.SRC.11#1 | `test_gap_src_11_src_11_1` |
+| A message coming in while ours waits for GoodCRC is answered; the AMS cut short brings no Soft_Reset | `ucsi_ppm_pe.c`, PRL | TEST.PD.PROT.ALL.1#12 | `test_gap_all_1_src_all_1_12` |
+| A GoodCRC with the wrong MessageID counts as delivered (the model's I_TXSENT takes any GoodCRC; the chip is not measured; the firmware does not check) | FUSB302 model / PRL | TEST.PD.PROT.ALL.1#10 | `test_gap_all_1_src_all_1_10` |
+| PR_Swap: PSSourceOnTimer out gives Hard Reset, not Error Recovery | `ucsi_ppm_pe.c`, PrSwapSrcWaitSourceOn | TEST.PD.PROT.SRC.10#3 | `test_gap_src_10_src_10_3` |
+| PR_Swap: PSSourceOffTimer out gives Hard Reset, not Error Recovery | `ucsi_ppm_pe.c`, PrSwapSnkWaitSourceOff | TEST.PD.PROT.SNK.12#2 | `test_gap_snk_12_snk_12_2` |
+| PR_Swap: our PS_RDY not acknowledged: no Error Recovery, Hard Reset after PSSourceOnTimer | `ucsi_ppm_pe.c` | TEST.PD.PROT.SRC.13#3 | `test_gap_src_13_src_13_3` |
+| A Hard Reset as the source sends capabilities at once: VBUS does not go through vSafe0V | `ucsi_ppm_pe.c` `pe_restart_after_hard_reset` | TEST.PD.PROT.ALL.4#5 | `test_gap_all_4_src_all_4_5` |
+| A Hard Reset keeps the data role: a sink after PR_Swap stays DFP | `ucsi_ppm_pe.c` `pe_restart_after_hard_reset` | COMMON.CHECK.PD.2#1 | `test_gap_src_10_pd_2_1` |
+| Source_Capabilities to Get_Source_Cap after a PR_Swap: no SenderResponseTimer, as SRC.2 | `ucsi_ppm_pe.c` | TEST.PD.PROT.SNK.13#6 | `test_gap_snk_13_snk_13_6` |
+| The first Source_Capabilities 1 ms after VBUS get a GoodCRC long before the policy engine answers (Request ~760 ms later) | AUTO_CRC set before the PE is ready | TEST.PD.PROT.SNK.14#1 | `test_gap_snk_14_snk_14_1` |
 
 A gap shows in every test that meets it (the PDO gaps in all source tests);
 its own `test_gap_*` looks at the one scenario named.

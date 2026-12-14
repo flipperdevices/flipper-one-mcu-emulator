@@ -26,7 +26,8 @@
  * (1) at its full current, expects Accept within 30 ms and PS_RDY within
  * 550 ms (else Hard Reset); answers Get_Sink_Cap with one 5 V/3 A PDO.
  * Either role: Soft_Reset gets Accept (and, as a source, the capabilities);
- * anything else Not_Supported (Reject at revision 2.0).
+ * an answer to a request of its own (Sink_Capabilities, Status, ...) is
+ * taken silently; anything else Not_Supported (Reject at revision 2.0).
  *
  * Swaps, from a ready contract, ours (`send PR_Swap`, `send DR_Swap`) or the
  * firmware's (Accept):
@@ -35,7 +36,8 @@
  *   (else Hard Reset) makes it a sink waiting for capabilities.
  *   PR_Swap as the sink: waits for the firmware's PS_RDY (750 ms), then
  *   presents Rp, VBUS on 30 ms later, PS_RDY, capabilities 50 ms after that.
- *   The Type-C side does not detach while a swap is under way.
+ *   The Type-C side does not detach while a swap is under way, unless the
+ *   port opens its CC pins for 5 ms (Error Recovery).
  *   DR_Swap: the data roles flip once Accept is through.
  *   VCONN_Swap and the rest: Not_Supported.
  *
@@ -68,13 +70,21 @@
  * with message a name as in the log (Request, PS_RDY, Get_Source_Cap_Extended,
  * ...) and n the times it applies (default: always):
  *   rx:<msg>:no_goodcrc   no GoodCRC (and nothing else) for it
+ *   rx:<msg>:silent       no GoodCRC, but taken as received (acts on it)
+ *   rx:<msg>:goodcrc_bad_crc   its GoodCRC with a CRC that does not match
+ *   rx:<msg>:goodcrc_bad_id    its GoodCRC with the next MessageID
  *   rx:<msg>:ignore       GoodCRC, then nothing
  *   rx:<msg>:reject | not_supported | wait   that answer instead
  *   rx:<msg>:delay=<ms>   the usual answer, that much later
  *   rx:<msg>:hard_reset   a Hard Reset instead of an answer
+ *   rx:<msg>:send=<what>[@us]  instead of the answer, `send <what>` that long
+ *                         after the end of its GoodCRC (default 0); `answer`
+ *                         is the usual answer, late
  *   tx:<msg>:bad_crc      sent with a CRC that does not match
  *   tx:<msg>:bad_id       sent with the MessageID of its last message
- *   tx:<msg>:skip         not sent at all (as if it never decided to)
+ *   tx:<msg>:skip         not sent at all (as if it never decided to); a
+ *                         skipped PS_RDY of a PR_Swap as the source keeps Rp
+ *   tx:<msg>:replace=<what>    `send <what>` instead
  *
  * Settings (`monitor dev pio 0x22 set ...`):
  *   pd 0|1            speaks PD (1) or is a Type-C-only device
@@ -87,13 +97,25 @@
  *   req <n>           the PDO a sink partner Requests (1)
  *   rdo 0x<hex>       the Request a sink partner sends, as given (0: built
  *                     from `req`, at the PDO's full current, USB comms)
+ *   snk_pdos 0x<hex>,...|default   its Sink_Capabilities (default one 5 V
+ *                     3 A PDO with DRP, USB comms and DRD)
+ *   its own timing, us: t_first_caps_us (150000, attach or VBUS back after a
+ *                     Hard Reset to Source_Capabilities), t_caps_retry_us
+ *                     (150000), t_src_transition_us (30000, Accept through
+ *                     to the VBUS step), t_ps_rdy_us (0: VBUS step + 20 ms;
+ *                     else Accept through to PS_RDY), t_prs_vbus_off_us
+ *                     (30000, PR_Swap as the source: Accept through to VBUS
+ *                     off), t_prs_ps_rdy_us (0; else its PS_RDY no earlier
+ *                     than this after that Accept)
  *   t_receive_us <us> how long it waits for GoodCRC (1100)
  *   dp 0|1, dp_source 0|1, dp_pins <C|D|E...>, hpd 0|1, vconn 0|1,
  *   cable passive|active, cable_ma 3000|5000
- *   send <message>    sends now: Get_Source_Cap, Get_Sink_Cap,
- *                     Get_Source_Cap_Extended, Soft_Reset, Get_Status,
- *                     Discover_Identity (a structured VDM), PR_Swap, DR_Swap,
- *                     VCONN_Swap, Hard_Reset; Request (as a sink with a
+ *   send <message>    sends now: any control message by name (Accept,
+ *                     PS_RDY, Get_Status, ...), Soft_Reset, Hard_Reset,
+ *                     Discover_Identity (a structured VDM), PR_Swap, DR_Swap
+ *                     (from a contract), Sink_Capabilities, a raw message
+ *                     `0x<header>[,0x<object>...]` (its own MessageID put
+ *                     in); Request (as a sink with a
  *                     contract: PDO `req` of the last Source_Capabilities
  *                     again, a renegotiation); Source_Capabilities (as a
  *                     source with a contract: its PDOs again, a Soft_Reset if
@@ -141,13 +163,14 @@ static const char *const k_state[] = {"off", "send caps", "wait request", "trans
 enum { DPS_NONE = 0, DPS_START, DPS_ID, DPS_SVIDS, DPS_MODES, DPS_ENTER, DPS_STATUS, DPS_CONFIG, DPS_DONE };
 
 enum { A_NO_GOODCRC = 1, A_IGNORE, A_REJECT, A_NOT_SUPPORTED, A_WAIT, A_DELAY, A_HARD_RESET, A_BAD_CRC, A_BAD_ID,
-       A_SKIP };
+       A_SKIP, A_SEND, A_REPLACE, A_GCRC_BAD_CRC, A_GCRC_BAD_ID, A_SILENT };
 
 struct rule {
     int rx;           /* 1: on receiving it, 0: on sending it */
     char msg[40];
     int action;
     mm_u32 arg;
+    char send[64];    /* send=, replace=: what goes instead */
     int left;         /* times still to apply, -1: always */
 };
 
@@ -172,6 +195,22 @@ static struct {
     mm_u32 src_pdo[MAX_PDO]; /* the last Source_Capabilities it got, as a sink */
     mm_u32 src_npdo;
     mm_u32 t_receive_us;
+    /* its own timing (us) */
+    mm_u32 t_first_caps_us;     /* attach or VBUS back after a Hard Reset -> Source_Capabilities */
+    mm_u32 t_caps_retry_us;     /* Source_Capabilities with no GoodCRC -> again */
+    mm_u32 t_src_transition_us; /* its Accept through -> VBUS to the new level */
+    mm_u32 t_ps_rdy_us;         /* its Accept through -> PS_RDY (0: VBUS step + 20 ms) */
+    mm_u32 t_prs_vbus_off_us;   /* PR_Swap as the source: Accept through -> VBUS off */
+    mm_u32 t_prs_ps_rdy_us;     /* PR_Swap as the source: Accept through -> PS_RDY at the earliest */
+    mm_u64 accept_t;            /* when that Accept went through */
+    mm_u32 snk_pdo[MAX_PDO];    /* its Sink_Capabilities (`snk_pdos`), none: one 5 V 3 A PDO */
+    mm_u32 snk_npdo;
+    /* a send after its GoodCRC (rx:<msg>:send=) */
+    char after_send[64];
+    mm_u32 after_us;
+    mm_bool after_pending;      /* waiting for the GoodCRC to leave the wire */
+    struct mm_rp2350_ev ev_after;
+    mm_bool tx_repeat;          /* the frame out reuses the last MessageID (bad_id) */
     /* protocol */
     mm_u32 tx_id;
     int rx_id;      /* -1: none yet */
@@ -208,6 +247,8 @@ static struct {
     struct mm_rp2350_ev ev_delayed;
     mm_bool init;
 } g = {.pd = 1, .rev = 2, .rx_id = -1, .req = 1, .t_receive_us = 1100u, .dp_pins = 0x1cu, .vconn = 1,
+       .t_first_caps_us = 150000u, .t_caps_retry_us = 150000u, .t_src_transition_us = 30000u,
+       .t_prs_vbus_off_us = 30000u,
        .cable_ma = 3000u, .cable_rx_id = {-1, -1},
        .pdo_mv = {5000u, 9000u}, .pdo_ma = {3000u, 3000u}, .npdo = 2u};
 
@@ -244,9 +285,14 @@ static void set_st(mm_u64 t, enum pstate st)
     logf_pd(t, "state: %s %s", g.role == MM_PD_ROLE_SNK ? "sink" : "source", k_state[st]);
 }
 
+static void arm_us(mm_u64 t, mm_u64 us)
+{
+    mm_rp2350_ev_arm(&g.ev_policy, t + mm_rp2350_us_to_cycles(us));
+}
+
 static void arm_ms(mm_u64 t, mm_u32 ms)
 {
-    mm_rp2350_ev_arm(&g.ev_policy, t + mm_rp2350_us_to_cycles((mm_u64)ms * 1000u));
+    arm_us(t, (mm_u64)ms * 1000u);
 }
 
 /* ---- faults ---- */
@@ -270,7 +316,7 @@ static struct rule *find_rule(int rx, mm_u16 h, mm_u32 actions)
 static mm_bool parse_rule(const char *v)
 {
     struct rule r;
-    char buf[96], *f[4], *p;
+    char buf[128], *f[4], *p;
     int n = 0;
     char *dir, *msg, *act, *cnt;
     if (g.nrules >= MAX_RULES || strlen(v) >= sizeof(buf)) return MM_FALSE;
@@ -302,6 +348,22 @@ static mm_bool parse_rule(const char *v)
         r.action = A_DELAY;
         r.arg = (mm_u32)strtoul(act + 6, 0, 0);
     } else if (r.rx && strcmp(act, "hard_reset") == 0) r.action = A_HARD_RESET;
+    else if (r.rx && strncmp(act, "send=", 5) == 0) {
+        char *at = strchr(act, '@');
+        r.action = A_SEND;
+        if (at != 0) {
+            *at = '\0';
+            r.arg = (mm_u32)strtoul(at + 1, 0, 0);
+        }
+        if (strlen(act + 5) == 0u || strlen(act + 5) >= sizeof(r.send)) return MM_FALSE;
+        strcpy(r.send, act + 5);
+    } else if (!r.rx && strncmp(act, "replace=", 8) == 0) {
+        r.action = A_REPLACE;
+        if (strlen(act + 8) == 0u || strlen(act + 8) >= sizeof(r.send)) return MM_FALSE;
+        strcpy(r.send, act + 8);
+    } else if (r.rx && strcmp(act, "goodcrc_bad_crc") == 0) r.action = A_GCRC_BAD_CRC;
+    else if (r.rx && strcmp(act, "goodcrc_bad_id") == 0) r.action = A_GCRC_BAD_ID;
+    else if (r.rx && strcmp(act, "silent") == 0) r.action = A_SILENT;
     else if (!r.rx && strcmp(act, "bad_crc") == 0) r.action = A_BAD_CRC;
     else if (!r.rx && strcmp(act, "bad_id") == 0) r.action = A_BAD_ID;
     else if (!r.rx && strcmp(act, "skip") == 0) r.action = A_SKIP;
@@ -347,6 +409,7 @@ static void protocol_reset(void)
     g.tx_id = 0u;
     g.rx_id = -1;
     g.waiting = MM_FALSE;
+    g.tx_repeat = MM_FALSE;
     g.outq_n = 0u;
     g.soft_reset_sent = MM_FALSE;
     g.readvertise = MM_FALSE;
@@ -357,6 +420,15 @@ static void protocol_reset(void)
 
 static void tx_done(mm_u64 t, mm_u32 type, mm_u32 ndo, mm_bool ok);
 static void dps_maybe_start(mm_u64 t);
+static mm_bool send_cmd(mm_u64 t, const char *value);
+
+/* MessageID after a message of its own is through or given up: a repeat
+ * (bad_id) reused the last one, so the counter stays */
+static void tx_id_next(void)
+{
+    if (!g.tx_repeat) g.tx_id = (g.tx_id + 1u) & 7u;
+    g.tx_repeat = MM_FALSE;
+}
 
 /* one attempt on the wire, faults applied */
 static void put_on_wire(mm_u64 t, mm_bool retry)
@@ -381,14 +453,22 @@ static void transmit_next(mm_u64 t)
     m = g.outq[0];
     for (i = 1; i < g.outq_n; i++) g.outq[i - 1u] = g.outq[i];
     g.outq_n--;
-    r = find_rule(0, m.header, (1u << A_SKIP) | (1u << A_BAD_ID));
+    r = find_rule(0, m.header, (1u << A_SKIP) | (1u << A_BAD_ID) | (1u << A_REPLACE));
     if (r != 0 && r->action == A_SKIP) {
         logf_pd(t, "fault: %s not sent", mm_pd_msg_name(m.header));
         transmit_next(t);
         return;
     }
+    if (r != 0 && r->action == A_REPLACE) {
+        logf_pd(t, "fault: %s instead of %s", r->send, mm_pd_msg_name(m.header));
+        if (!send_cmd(t, r->send)) logf_pd(t, "fault: cannot send %s now", r->send);
+        transmit_next(t);
+        return;
+    }
     id = g.tx_id;
+    g.tx_repeat = MM_FALSE;
     if (r != 0 && r->action == A_BAD_ID) {
+        g.tx_repeat = MM_TRUE;
         id = (g.tx_id - 1u) & 7u;
         logf_pd(t, "fault: %s with MessageID %lu again", mm_pd_msg_name(m.header), (unsigned long)id);
     }
@@ -430,6 +510,13 @@ static void send_caps(mm_u64 t)
     send_msg(t, MM_PD_SOURCE_CAP, obj, g.npdo);
 }
 
+static void send_snk_caps(mm_u64 t)
+{
+    mm_u32 pdo = ((5000u / 50u) << 10) | (3000u / 10u) | (1u << 29) | (1u << 26) | (1u << 25);
+    if (g.snk_npdo != 0u) send_msg(t, MM_PD_SINK_CAP, g.snk_pdo, g.snk_npdo);
+    else send_msg(t, MM_PD_SINK_CAP, &pdo, 1u);
+}
+
 static void src_vbus(mm_u64 t, mm_u32 mv)
 {
     mm_rp2350_vbus_set_source(MM_RP2350_VBUS_PARTNER, mv);
@@ -456,13 +543,18 @@ static void on_receive_timeout(void *ctx, mm_u64 at)
     logf_pd(at, "no GoodCRC to %s id=%lu after %lu retries", mm_pd_msg_name(h), (unsigned long)MM_PD_HDR_ID(h),
             (unsigned long)g.retries);
     g.waiting = MM_FALSE;
-    g.tx_id = (g.tx_id + 1u) & 7u;
+    tx_id_next();
     tx_done(at, MM_PD_HDR_TYPE(h), MM_PD_HDR_NDO(h), MM_FALSE);
     transmit_next(at);
 }
 
 void mm_pd_partner_sent(mm_u64 t, const struct mm_pd_frame *f)
 {
+    mm_u16 h = mm_pd_header(f);
+    if (g.after_pending && f->sop == MM_PD_SOP && MM_PD_HDR_TYPE(h) == MM_PD_GOODCRC && MM_PD_HDR_NDO(h) == 0u) {
+        g.after_pending = MM_FALSE;
+        mm_rp2350_ev_arm(&g.ev_after, t + mm_rp2350_us_to_cycles(g.after_us));
+    }
     if (!g.waiting || f->sop != MM_PD_SOP || mm_pd_header(f) != mm_pd_header(&g.tx)) return;
     mm_rp2350_ev_arm(&g.ev_receive, t + mm_rp2350_us_to_cycles(g.t_receive_us));
 }
@@ -497,6 +589,8 @@ static void hard_reset(mm_u64 t, const char *why)
     if (g.role == MM_PD_ROLE_SRC) {
         set_st(t, ST_SRC_HARD_RESET);
         arm_ms(t, 30u); /* tPSHardReset: VBUS off */
+        g.after_pending = MM_FALSE;
+        mm_rp2350_ev_cancel(&g.ev_after);
     } else if (g.role == MM_PD_ROLE_SNK) {
         set_st(t, ST_SNK_WAIT_CAPS);
         arm_ms(t, 3000u);
@@ -527,7 +621,7 @@ static void tx_done(mm_u64 t, mm_u32 type, mm_u32 ndo, mm_bool ok)
         /* nCapsCount applies before a contract; with one, a lost message is
          * a transmission error like any other (PD R3.2 6.8.1, 8.3.3.2.3) */
         if (g.st == ST_SRC_SEND_CAPS && type == MM_PD_SOURCE_CAP && !ctrl && !g.readvertise) {
-            if (++g.caps_count < 50u) arm_ms(t, 150u);
+            if (++g.caps_count < 50u) arm_us(t, g.t_caps_retry_us);
             else logf_pd(t, "no GoodCRC to %u Source_Capabilities: the sink does not speak PD", 50u);
             return;
         }
@@ -541,7 +635,8 @@ static void tx_done(mm_u64 t, mm_u32 type, mm_u32 ndo, mm_bool ok)
         set_st(t, ST_SRC_WAIT_REQUEST);
         arm_ms(t, 30u); /* tSenderResponse */
     } else if (ctrl && type == MM_PD_ACCEPT && g.st == ST_SRC_TRANSITION) {
-        arm_ms(t, 30u); /* tSrcTransition */
+        g.accept_t = t;
+        arm_us(t, g.t_src_transition_us); /* tSrcTransition */
     } else if (ctrl && type == MM_PD_PS_RDY && g.st == ST_SRC_TRANSITION) {
         set_st(t, ST_SRC_READY);
         logf_pd(t, "contract: %lu mV", (unsigned long)g.contract_mv);
@@ -551,7 +646,8 @@ static void tx_done(mm_u64 t, mm_u32 type, mm_u32 ndo, mm_bool ok)
     } else if (ctrl && (type == T_PR_SWAP || type == T_DR_SWAP) && (g.st == ST_PRS_SEND || g.st == ST_DRS_SEND)) {
         arm_ms(t, 30u); /* tSenderResponse */
     } else if (ctrl && type == MM_PD_ACCEPT && g.st == ST_PRS_SRC_OFF) {
-        arm_ms(t, 30u); /* tSrcTransition, then VBUS off */
+        g.accept_t = t;
+        arm_us(t, g.t_prs_vbus_off_us); /* tSrcTransition, then VBUS off */
     } else if (ctrl && type == MM_PD_ACCEPT && g.st == ST_PRS_SNK_WAIT_OFF) {
         arm_ms(t, 750u); /* tPSSourceOff */
     } else if (ctrl && type == MM_PD_ACCEPT && g.st == ST_DRS_SEND) {
@@ -578,14 +674,19 @@ static void on_policy(void *ctx, mm_u64 at)
         logf_pd(at, "no Request within tSenderResponse%s", "");
         send_hard_reset(at);
         break;
-    case ST_SRC_TRANSITION:
+    case ST_SRC_TRANSITION: {
+        mm_u64 due = g.accept_t + mm_rp2350_us_to_cycles(g.t_ps_rdy_us);
         if (mm_rp2350_vbus_source(MM_RP2350_VBUS_PARTNER) != g.contract_mv) {
             src_vbus(at, g.contract_mv);
-            arm_ms(at, 20u);
+            if (g.t_ps_rdy_us == 0u) arm_ms(at, 20u);
+            else mm_rp2350_ev_arm(&g.ev_policy, due > at ? due : at);
+        } else if (g.t_ps_rdy_us != 0u && due > at) {
+            mm_rp2350_ev_arm(&g.ev_policy, due);
         } else {
             send_ctrl(at, MM_PD_PS_RDY);
         }
         break;
+    }
     case ST_SRC_HARD_RESET:
         if (mm_rp2350_vbus_source(MM_RP2350_VBUS_PARTNER) != 0u) {
             src_vbus(at, 0u);
@@ -594,7 +695,7 @@ static void on_policy(void *ctx, mm_u64 at)
             src_vbus(at, 5000u);
             g.contract_mv = 5000u;
             set_st(at, ST_SRC_SEND_CAPS);
-            arm_ms(at, 150u);
+            arm_us(at, g.t_first_caps_us);
         }
         break;
     case ST_PRS_SRC_OFF:
@@ -603,6 +704,12 @@ static void on_policy(void *ctx, mm_u64 at)
             arm_ms(at, 5u);
         } else if (mm_rp2350_vbus_mv() > 800u) {
             arm_ms(at, 5u); /* down to vSafe0V */
+        } else if (g.t_prs_ps_rdy_us != 0u && g.accept_t + mm_rp2350_us_to_cycles(g.t_prs_ps_rdy_us) > at) {
+            mm_rp2350_ev_arm(&g.ev_policy, g.accept_t + mm_rp2350_us_to_cycles(g.t_prs_ps_rdy_us));
+        } else if (find_rule(0, header(MM_PD_PS_RDY, 0u, 0u), 1u << A_SKIP) != 0) {
+            /* a stalled swap: Rp stays, no PS_RDY (the swap hold ends with
+             * the port's Error Recovery or a Hard Reset) */
+            logf_pd(at, "fault: %s not sent, Rp kept", "PS_RDY");
         } else {
             become(at, MM_PD_ROLE_SNK);
             set_st(at, ST_PRS_WAIT_NEW_SRC);
@@ -947,7 +1054,9 @@ void mm_pd_cable_rx(mm_u64 t, const struct mm_pd_frame *f)
     const char *who = far ? "cable far plug" : "cable plug";
     if (f->sop == MM_PD_CABLE_RESET) {
         logf_pd(t, "cable: Cable_Reset%s", "");
-        g.cable_tx_id[0] = g.cable_tx_id[1] = 0u;
+        g.after_pending = MM_FALSE;
+    mm_rp2350_ev_cancel(&g.ev_after);
+    g.cable_tx_id[0] = g.cable_tx_id[1] = 0u;
         g.cable_rx_id[0] = g.cable_rx_id[1] = -1;
         return;
     }
@@ -986,6 +1095,22 @@ void mm_pd_cable_rx(mm_u64 t, const struct mm_pd_frame *f)
 mm_bool mm_pd_partner_vconn(void)
 {
     return g.vconn ? MM_TRUE : MM_FALSE;
+}
+
+/* messages that only ever answer a request (its own Get_* and the like) */
+static mm_bool is_answer(mm_u16 h)
+{
+    static const char *const names[] = {"Sink_Capabilities", "Status", "Source_Capabilities_Extended",
+                                        "Sink_Capabilities_Extended", "Manufacturer_Info", "Battery_Capabilities",
+                                        "Battery_Status", "PPS_Status", "Country_Codes", "Country_Info", "Revision",
+                                        "Source_Info"};
+    const char *name = mm_pd_msg_name(h);
+    mm_u32 i;
+    if (MM_PD_HDR_NDO(h) == 0u && !MM_PD_HDR_EXT(h)) return MM_FALSE;
+    for (i = 0; i < sizeof(names) / sizeof(names[0]); i++)
+        if (strcmp(name, names[i]) == 0) return MM_TRUE;
+    /* Source_Capabilities to a source: the answer to its Get_Source_Cap */
+    return (g.role == MM_PD_ROLE_SRC && strcmp(name, "Source_Capabilities") == 0) ? MM_TRUE : MM_FALSE;
 }
 
 static void policy_rx(mm_u64 t, const struct mm_pd_frame *f)
@@ -1056,6 +1181,10 @@ static void policy_rx(mm_u64 t, const struct mm_pd_frame *f)
         vdm_rx(t, f);
         return;
     }
+    if (is_answer(h)) {
+        /* an answer to one of its own requests: taken, nothing to say */
+        return;
+    }
     if (g.role == MM_PD_ROLE_SRC) {
         if (!ctrl && !MM_PD_HDR_EXT(h) && type == MM_PD_REQUEST) src_request(t, mm_pd_object(f, 0u));
         else if (ctrl && type == MM_PD_GET_SOURCE_CAP) {
@@ -1082,13 +1211,19 @@ static void policy_rx(mm_u64 t, const struct mm_pd_frame *f)
         logf_pd(t, "contract: %lu mV", (unsigned long)g.contract_mv);
         dps_maybe_start(t);
     } else if (ctrl && type == MM_PD_GET_SINK_CAP) {
-        mm_u32 pdo = ((5000u / 50u) << 10) | (3000u / 10u) | (1u << 29) | (1u << 26) | (1u << 25);
-        send_msg(t, MM_PD_SINK_CAP, &pdo, 1u);
+        send_snk_caps(t);
     } else if (ctrl && (type == MM_PD_NOT_SUPPORTED || type == MM_PD_REJECT || type == MM_PD_ACCEPT)) {
         /* an answer to something it sent */
     } else {
         not_supported(t);
     }
+}
+
+static void on_after(void *ctx, mm_u64 at)
+{
+    (void)ctx;
+    if (strcmp(g.after_send, "answer") == 0) policy_rx(at, &g.delayed); /* the usual answer, late */
+    else if (!send_cmd(at, g.after_send)) logf_pd(at, "fault: cannot send %s now", g.after_send);
 }
 
 static void on_delayed(void *ctx, mm_u64 at)
@@ -1125,20 +1260,30 @@ void mm_pd_partner_rx(mm_u64 t, const struct mm_pd_frame *f)
         }
         mm_rp2350_ev_cancel(&g.ev_receive);
         g.waiting = MM_FALSE;
-        g.tx_id = (g.tx_id + 1u) & 7u;
+        tx_id_next();
         logf_pd(t, "<- GoodCRC id=%lu", (unsigned long)MM_PD_HDR_ID(h));
         tx_done(t, MM_PD_HDR_TYPE(th), MM_PD_HDR_NDO(th), MM_TRUE);
         transmit_next(t);
         return;
     }
-    r = find_rule(1, h, 1u << A_NO_GOODCRC);
-    if (r != 0) {
+    r = find_rule(1, h, (1u << A_NO_GOODCRC) | (1u << A_SILENT));
+    if (r != 0 && r->action == A_NO_GOODCRC) {
         logf_pd(t, "<- %s id=%lu, fault: no GoodCRC", mm_pd_msg_name(h), (unsigned long)MM_PD_HDR_ID(h));
         return;
     }
-    /* GoodCRC first, built from its own roles */
-    build(&ack, header(MM_PD_GOODCRC, 0u, MM_PD_HDR_ID(h)), 0, 0u);
-    mm_typec_pd_partner_send(t, &ack);
+    if (r != 0) {
+        logf_pd(t, "<- %s id=%lu, fault: no GoodCRC, taken all the same", mm_pd_msg_name(h),
+                (unsigned long)MM_PD_HDR_ID(h));
+    } else {
+        /* GoodCRC first, built from its own roles */
+        r = find_rule(1, h, (1u << A_GCRC_BAD_CRC) | (1u << A_GCRC_BAD_ID));
+        build(&ack, header(MM_PD_GOODCRC, 0u, MM_PD_HDR_ID(h) + (r != 0 && r->action == A_GCRC_BAD_ID ? 1u : 0u)),
+              0, 0u);
+        if (r != 0 && r->action == A_GCRC_BAD_CRC) ack.crc_ok = MM_FALSE;
+        if (r != 0) logf_pd(t, "fault: GoodCRC to %s %s", mm_pd_msg_name(h),
+                            r->action == A_GCRC_BAD_CRC ? "with a bad CRC" : "with the next MessageID");
+        mm_typec_pd_partner_send(t, &ack);
+    }
     if ((int)MM_PD_HDR_ID(h) == g.rx_id && !(MM_PD_HDR_TYPE(h) == MM_PD_SOFT_RESET && MM_PD_HDR_NDO(h) == 0u)) {
         logf_pd(t, "<- %s id=%lu again, dropped", mm_pd_msg_name(h), (unsigned long)MM_PD_HDR_ID(h));
         return;
@@ -1147,7 +1292,7 @@ void mm_pd_partner_rx(mm_u64 t, const struct mm_pd_frame *f)
     logf_pd(t, "<- %s id=%lu rev=%lu", mm_pd_msg_name(h), (unsigned long)MM_PD_HDR_ID(h),
             (unsigned long)MM_PD_HDR_REV(h) + 1u);
     r = find_rule(1, h, (1u << A_IGNORE) | (1u << A_REJECT) | (1u << A_NOT_SUPPORTED) | (1u << A_WAIT) |
-                            (1u << A_DELAY) | (1u << A_HARD_RESET));
+                            (1u << A_DELAY) | (1u << A_HARD_RESET) | (1u << A_SEND));
     if (r != 0) {
         switch (r->action) {
         case A_IGNORE:
@@ -1172,6 +1317,15 @@ void mm_pd_partner_rx(mm_u64 t, const struct mm_pd_frame *f)
             logf_pd(t, "fault: Hard Reset instead of an answer to %s", mm_pd_msg_name(h));
             send_hard_reset(t);
             return;
+        case A_SEND:
+            logf_pd(t, "fault: %s %lu us after the GoodCRC to %s, nothing else", r->send, (unsigned long)r->arg,
+                    mm_pd_msg_name(h));
+            mm_rp2350_ev_cancel(&g.ev_policy); /* it has the message: its own wait is over */
+            strcpy(g.after_send, r->send);
+            g.after_us = r->arg;
+            g.after_pending = MM_TRUE;
+            g.delayed = *f; /* for send=answer */
+            return;
         default:
             break;
         }
@@ -1186,6 +1340,7 @@ static void init_once(void)
     mm_rp2350_ev_init(&g.ev_receive, on_receive_timeout, 0);
     mm_rp2350_ev_init(&g.ev_policy, on_policy, 0);
     mm_rp2350_ev_init(&g.ev_delayed, on_delayed, 0);
+    mm_rp2350_ev_init(&g.ev_after, on_after, 0);
     mm_rp2350_ev_init(&g.ev_vdm, on_vdm_timer, 0);
 }
 
@@ -1210,7 +1365,7 @@ void mm_pd_partner_role(mm_u64 t, int role)
     }
     if (role == MM_PD_ROLE_SRC) {
         set_st(t, ST_SRC_SEND_CAPS);
-        arm_ms(t, 150u); /* tFirstSourceCap */
+        arm_us(t, g.t_first_caps_us); /* tFirstSourceCap */
     } else {
         set_st(t, ST_SNK_WAIT_CAPS);
         arm_ms(t, 3000u);
@@ -1255,6 +1410,32 @@ static mm_bool parse_pdos(const char *v)
     return MM_TRUE;
 }
 
+/* `send 0x<header>[,0x<object>...]`: a message as given; only the
+ * MessageID is its own */
+static mm_bool send_raw(mm_u64 t, const char *v)
+{
+    struct outmsg m;
+    const char *p = v;
+    char *end = 0;
+    mm_u32 w[1u + MAX_PDO], n = 0u;
+    while (*p != '\0') {
+        if (n >= 1u + MAX_PDO) return MM_FALSE;
+        w[n++] = (mm_u32)strtoul(p, &end, 16);
+        if (end == p) return MM_FALSE;
+        p = end;
+        if (*p == ',') p++;
+        else if (*p != '\0') return MM_FALSE;
+    }
+    if (n == 0u || w[0] > 0xffffu || g.outq_n >= OUTQ) return MM_FALSE;
+    memset(&m, 0, sizeof(m));
+    m.header = (mm_u16)(w[0] & ~(7u << 9));
+    m.ndo = n - 1u;
+    if (m.ndo) memcpy(m.obj, w + 1, m.ndo * sizeof(mm_u32));
+    g.outq[g.outq_n++] = m;
+    transmit_next(t);
+    return MM_TRUE;
+}
+
 static mm_bool send_cmd(mm_u64 t, const char *value)
 {
     if (strcmp(value, "Get_Source_Cap") == 0) send_ctrl(t, MM_PD_GET_SOURCE_CAP);
@@ -1285,7 +1466,18 @@ static mm_bool send_cmd(mm_u64 t, const char *value)
     } else if (strcmp(value, "Request") == 0) {
         if (g.st != ST_SNK_READY || g.src_npdo == 0u) return MM_FALSE;
         snk_request(t);
-    } else return MM_FALSE;
+    } else if (strcmp(value, "Sink_Capabilities") == 0) send_snk_caps(t);
+    else if (value[0] == '0' && (value[1] == 'x' || value[1] == 'X')) return send_raw(t, value);
+    else {
+        mm_u32 type;
+        for (type = 1u; type < 0x20u; type++) {
+            if (type != MM_PD_GOODCRC && strcmp(mm_pd_msg_name(header(type, 0u, 0u)), value) == 0) {
+                send_ctrl(t, type); /* any other control message, as it is */
+                return MM_TRUE;
+            }
+        }
+        return MM_FALSE;
+    }
     return MM_TRUE;
 }
 
@@ -1298,6 +1490,25 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
             snprintf(err, err_len, "pdos: mV:mA or 0x<PDO>,... (the first a fixed 5000 mV)");
             return MM_FALSE;
         }
+    } else if (strcmp(name, "snk_pdos") == 0) {
+        mm_u32 w[MAX_PDO], n = 0u;
+        const char *p = value;
+        char *end = 0;
+        while (*p != '\0' && n < MAX_PDO) {
+            w[n] = (mm_u32)strtoul(p, &end, 16);
+            if (end == p || w[n] == 0u) break;
+            n++;
+            p = end;
+            if (*p == ',') p++;
+            else if (*p != '\0') break;
+        }
+        if (*p != '\0' && strcmp(value, "default") != 0) {
+            snprintf(err, err_len, "snk_pdos: default, or 0x<PDO>,... (at most %u)", (unsigned)MAX_PDO);
+            return MM_FALSE;
+        }
+        if (strcmp(value, "default") == 0) n = 0u;
+        memcpy(g.snk_pdo, w, n * sizeof(mm_u32));
+        g.snk_npdo = n;
     } else if (strcmp(name, "cable") == 0) {
         if (strcmp(value, "passive") == 0) g.cable_active = 0;
         else if (strcmp(value, "active") == 0) g.cable_active = 1;
@@ -1323,8 +1534,9 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
     } else if (strcmp(name, "fault") == 0) {
         if (strcmp(value, "clear") == 0) g.nrules = 0u;
         else if (!parse_rule(value)) {
-            snprintf(err, err_len, "fault: clear, or rx:<message>:no_goodcrc|ignore|reject|not_supported|wait|"
-                                   "delay=<ms>|hard_reset[:n], tx:<message>:bad_crc|bad_id|skip[:n] (at most %u)",
+            snprintf(err, err_len, "fault: clear, or rx:<message>:no_goodcrc|silent|goodcrc_bad_crc|goodcrc_bad_id|"
+                                   "ignore|reject|not_supported|wait|delay=<ms>|hard_reset|send=<message>[@us][:n], "
+                                   "tx:<message>:bad_crc|bad_id|skip|replace=<message>[:n] (at most %u)",
                      (unsigned)MAX_RULES);
             return MM_FALSE;
         }
@@ -1335,9 +1547,10 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
         }
         logf_pd(t, "send %s (test)", value);
         if (!send_cmd(t, value)) {
-            snprintf(err, err_len, "send: Get_Source_Cap, Get_Sink_Cap, Get_Source_Cap_Extended, Get_Status, "
-                                   "Soft_Reset, Discover_Identity, PR_Swap, DR_Swap, Request (from a ready contract), "
-                                   "Source_Capabilities (from a ready source), VCONN_Swap, Hard_Reset");
+            snprintf(err, err_len, "send: a control message by name, Soft_Reset, Hard_Reset, Discover_Identity, "
+                                   "PR_Swap, DR_Swap (from a contract), Request (from a ready contract), "
+                                   "Source_Capabilities (from a ready source), Sink_Capabilities, "
+                                   "0x<header>[,0x<object>...]");
             return MM_FALSE;
         }
         return MM_TRUE;
@@ -1365,9 +1578,16 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
         else if (strcmp(name, "req") == 0 && v >= 1 && v <= 7) g.req = (mm_u32)v;
         else if (strcmp(name, "rdo") == 0 && v <= 0xffffffffL) g.rdo = (mm_u32)v;
         else if (strcmp(name, "t_receive_us") == 0 && v > 0) g.t_receive_us = (mm_u32)v;
+        else if (strcmp(name, "t_first_caps_us") == 0 && v > 0) g.t_first_caps_us = (mm_u32)v;
+        else if (strcmp(name, "t_caps_retry_us") == 0 && v > 0) g.t_caps_retry_us = (mm_u32)v;
+        else if (strcmp(name, "t_src_transition_us") == 0 && v > 0) g.t_src_transition_us = (mm_u32)v;
+        else if (strcmp(name, "t_ps_rdy_us") == 0) g.t_ps_rdy_us = (mm_u32)v;
+        else if (strcmp(name, "t_prs_vbus_off_us") == 0 && v > 0) g.t_prs_vbus_off_us = (mm_u32)v;
+        else if (strcmp(name, "t_prs_ps_rdy_us") == 0) g.t_prs_ps_rdy_us = (mm_u32)v;
         else {
             snprintf(err, err_len, "partner settings: partner, rp, flip, emarker, src_mv, debounce_ms, vbus_on_ms, "
-                                   "drp_ms, pd, rev, pdos, req, rdo, t_receive_us, dp, dp_source, dp_pins, hpd, vconn, cable, cable_ma, fault, "
+                                   "drp_ms, pd, rev, pdos, snk_pdos, req, rdo, t_receive_us, t_first_caps_us, t_caps_retry_us, "
+                                   "t_src_transition_us, t_ps_rdy_us, t_prs_vbus_off_us, t_prs_ps_rdy_us, dp, dp_source, dp_pins, hpd, vconn, cable, cable_ma, fault, "
                                    "send, inject");
             return MM_FALSE;
         }
