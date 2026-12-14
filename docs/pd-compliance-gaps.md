@@ -36,6 +36,13 @@ unexpectedly, the firmware is fixed and both lines go.
 | Source_Capabilities to Get_Source_Cap after a PR_Swap: no SenderResponseTimer, as SRC.2 | `ucsi_ppm_pe.c` | TEST.PD.PROT.SNK.13#6 | `test_gap_snk_13_snk_13_6` |
 | The first Source_Capabilities 1 ms after VBUS get a GoodCRC long before the policy engine answers (Request ~760 ms later) | AUTO_CRC set before the PE is ready | TEST.PD.PROT.SNK.14#1 | `test_gap_snk_14_snk_14_1` |
 
+At revision 2.0 (`F1EMU_CTS=full`, scenario keys with `@rev2`):
+
+| Gap | Firmware | Check | Test |
+|---|---|---|---|
+| nRetryCount is 2 at any revision; 2.0 wants 3 | `lib/usb/src/ucsi_ppm_tc.c` `UCSI_PPM_TC_PD_RETRIES` | TEST.PD.PROT.ALL.2#5, #15, #18 | `test_gap_all_2_src_rev2_all_2_5`, `_15`, `_18` |
+| After a Hard Reset the first Source_Capabilities keep revision 2.0, not the port's highest | `ucsi_ppm_pe.c` `pe_restart_after_hard_reset` | COMMON.CHECK.PD.2#1 | `test_gap_all_4_src_rev2_pd_2_1` |
+
 A gap shows in every test that meets it (the PDO gaps in all source tests);
 its own `test_gap_*` looks at the one scenario named.
 

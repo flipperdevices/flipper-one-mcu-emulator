@@ -55,8 +55,9 @@ Core, run on every change (R3, straight cable):
 | PROT.SNK.3-9, 12-14; SNK3.4 | sink PE: SinkWaitCap and SenderResponse limits, PSTransition, AMS out of order, PR_Swap timers, GoodCRC at power-up |
 | PROT.ALL3.1 | Get_Status |
 
-Full, run before a pull request is merged (`F1EMU_CTS=full`): the core under
-every CTS condition (Rev3, Rev2, flipped cable) and the rest:
+Full, run before a pull request is merged (`F1EMU_CTS=full`): the core again
+under Rev2 (flipped cable, CabFlipped, is a condition of the eye diagram only)
+and the rest:
 
 | CTS | What |
 |---|---|
@@ -100,3 +101,5 @@ without the emulator.
 
 The whole core runs at revision 3: BU.1, BU.2; PROT.ALL.1-5 and ALL3.1 in
 both roles; SRC.2-6, 9-11, 13, SRC3.1, 3.2, 3.6; SNK.3-9, 12-14, SNK3.4.
+The full set runs it again with the tester at revision 2.0 (Rev2Src,
+Rev2Snk; all but the `*3.x` tests), classes `Uut*Rev2Test`.

@@ -26,7 +26,8 @@ BUILD = os.environ.get("F1EMU_BUILD")
 FULL = os.environ.get("F1EMU_CTS") == "full"
 
 # (scenario, check) -> what the firmware does instead; each entry is a line of
-# docs/pd-compliance-gaps.md, kept in step
+# docs/pd-compliance-gaps.md, kept in step. A scenario with @rev2 is a gap of
+# the revision 2.0 condition only.
 GAPS = {
     ("BU.1", "COMMON.CHECK.PD.7#5"):
         "pd.c sets Dual-Role Power, USB Communications and Dual-Role Data in every source PDO, "
@@ -79,6 +80,14 @@ GAPS = {
         "PSSourceOffTimer out in a PR_Swap: Hard Reset, not Error Recovery",
     ("SNK.13", "TEST.PD.PROT.SNK.13#6"):
         "as SRC.2: Source_Capabilities to Get_Source_Cap start no SenderResponseTimer",
+    ("ALL.2/src@rev2", "TEST.PD.PROT.ALL.2#5"):
+        "nRetryCount is 2 at any revision (UCSI_PPM_TC_PD_RETRIES, N_RETRIES in CONTROL3): revision 2.0 wants 3",
+    ("ALL.2/src@rev2", "TEST.PD.PROT.ALL.2#15"):
+        "nRetryCount is 2 at any revision, as ALL.2#5",
+    ("ALL.2/src@rev2", "TEST.PD.PROT.ALL.2#18"):
+        "nRetryCount is 2 at any revision, as ALL.2#5 (the Soft_Reset)",
+    ("ALL.4/src@rev2", "COMMON.CHECK.PD.2#1"):
+        "after a Hard Reset the first Source_Capabilities keep revision 2.0, not the port's own highest",
     ("SNK.14", "TEST.PD.PROT.SNK.14#1"):
         "the first Source_Capabilities 1 ms after VBUS get a GoodCRC (AUTO_CRC on) long before the policy "
         "engine answers: the Request comes about 760 ms later",
@@ -144,6 +153,31 @@ class CtsCase(unittest.TestCase):
 
     ROLE = None
     SCENARIOS = {}
+    REV = 3     # the test condition: Rev3Chkd or Rev2
+    TAG = ""    # GAPS keys of this condition: scenario + TAG
+
+    @property
+    def n_retry(self):
+        """Transmissions of a message in all: 1 + nRetryCount."""
+        return 1 + pd.N["nRetryCount" if self.REV == 3 else "nRetryCountRev2"]
+
+    @property
+    def t_cts_snk_request(self):
+        return T["tCtsSnkRequest"] if self.REV == 3 else 22260
+
+    @property
+    def t_cts_src_accept(self):
+        return T["tCtsSrcAccept"] if self.REV == 3 else 22760
+
+    @property
+    def not_supported(self):
+        """The answer to a message the UUT does not support at this revision."""
+        return "Not_Supported" if self.REV == 3 else "Reject"
+
+    def sink_tx_ng(self):
+        """The tester as a source presents SinkTxNG (Rp 1.5 A) at revision 3."""
+        if self.REV == 3:
+            self.tester.set("rp", "1.5")
 
     @classmethod
     def setUpClass(cls):
@@ -161,8 +195,10 @@ class CtsCase(unittest.TestCase):
 
     def scenario(self, name):
         """The failures of scenario `name`, run once per class."""
+        if name not in self.SCENARIOS:
+            raise unittest.SkipTest(f"{name} is not run at revision {self.REV}")
         if name not in self.results:
-            self.tester.reset()
+            self.tester.reset(self.REV)
             self.results[name] = getattr(self, self.SCENARIOS[name])()
         return self.results[name]
 
@@ -231,14 +267,16 @@ class CtsCase(unittest.TestCase):
             return [F(check, hr.t, f"Hard Reset {ms(dt)} after the GoodCRC to {msg.name}")]
         return []
 
-    def checks(self, mark, rev=3, allow=()):
-        return pd.Checker(self.vif, self.ROLE, rev, allow).run(self.tester.trace.events(mark))
+    def checks(self, mark, allow=()):
+        return pd.Checker(self.vif, self.ROLE, self.REV, allow).run(self.tester.trace.events(mark))
 
     def verify(self, name):
         """Scenario `name` passes but for the known gaps (any of them: a
         gap shows wherever the firmware does that; its own test_gap_* looks
-        at the scenario GAPS names)."""
-        gaps = [check for (_, check) in GAPS]
+        at the scenario GAPS names). A gap keyed with a condition tag
+        (@rev2) is one of that condition only."""
+        gaps = [check for (key, check) in GAPS
+                if "@" not in key or (self.TAG and key.endswith(self.TAG))]
         bad = [f for f in self.scenario(name) if not _matches(f.check, gaps)]
         self.assertFalse(bad, "\n".join(map(repr, bad)))
 
@@ -252,11 +290,16 @@ def _gap_test(name, check, reason):
 
 
 def with_gaps(cls):
-    """Adds a test_gap_* per GAPS entry of the class's scenarios."""
-    for (name, check), reason in GAPS.items():
+    """Adds a test_gap_* per GAPS entry of the class's scenarios (keyed
+    scenario + the class's TAG); gap tests of a parent class do not apply."""
+    for attr in dir(cls):
+        if attr.startswith("test_gap_") and attr not in cls.__dict__:
+            setattr(cls, attr, unittest.skip("a gap of another test condition")(lambda self: None))
+    for (key, check), reason in GAPS.items():
+        name = key[:len(key) - len(cls.TAG)] if cls.TAG and key.endswith(cls.TAG) else (None if cls.TAG else key)
         if name in cls.SCENARIOS:
-            slug = (name + "_" + check.replace("COMMON.CHECK.", "").replace("TEST.PD.PROT.", "")
-                    .replace("COMMON.PROC.", "proc_")).replace(".", "_").replace("#", "_").replace("/", "_")
+            slug = (key + "_" + check.replace("COMMON.CHECK.", "").replace("TEST.PD.PROT.", "")
+                    .replace("COMMON.PROC.", "proc_")).replace(".", "_").replace("#", "_").replace("/", "_").replace("@", "_")
             setattr(cls, "test_gap_" + slug.lower(), _gap_test(name, check, reason))
     return cls
 
@@ -273,7 +316,7 @@ class UutSourceTest(CtsCase):
                  "ALL.5/src": "all5", "ALL3.1/src": "all3_1"}
 
     def bu1(self):
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         out += self.checks(mark)
         caps = self.tester.trace.frames(mark, "uut", "Source_Capabilities")
         if caps and caps[0].objects != self.vif.src_caps:
@@ -283,7 +326,7 @@ class UutSourceTest(CtsCase):
 
     def src2(self):
         """Get_Source_Cap, then no Request: the UUT's Hard Reset."""
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         m = self.tester.trace.mark()
         self.tester.fault("rx:Source_Capabilities:ignore:1")
         self.tester.send("Get_Source_Cap")
@@ -330,9 +373,9 @@ class UutSourceTest(CtsCase):
 
     def src3_6(self):
         """Get_Source_Cap, no GoodCRC to the caps: Soft_Reset."""
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         m = self.tester.trace.mark()
-        self.tester.fault(f"rx:Source_Capabilities:no_goodcrc:{1 + pd.N['nRetryCount']}")
+        self.tester.fault(f"rx:Source_Capabilities:no_goodcrc:{self.n_retry}")
         self.tester.send("Get_Source_Cap")
         fr = self.until(m, "uut", "Soft_Reset", 0.3)
         caps = first(fr, "uut", "Source_Capabilities")
@@ -359,7 +402,7 @@ class UutSourceTest(CtsCase):
         out, caps = [], None
         pos, n = 1, 1
         while pos <= n:
-            self.tester.reset()
+            self.tester.reset(self.REV)
             probe = self.attach_sink(rdo=0)
             fr = self.tester.trace.frames(probe)
             caps = first(fr, "uut", "Source_Capabilities")
@@ -377,7 +420,7 @@ class UutSourceTest(CtsCase):
                 out.append(F("TEST.PD.PROT.SRC.4#2", caps.t, f"PDO {pos} is {p['kind']}, not covered yet"))
                 pos += 1
                 continue
-            self.tester.reset()
+            self.tester.reset(self.REV)
             mark = self.attach_sink(("uut", "Reject"), 1.0, rdo=hex(rdo))
             fails, _ = self.first_caps(mark, "TEST.PD.PROT.SRC.4#1")
             out += fails
@@ -407,7 +450,7 @@ class UutSourceTest(CtsCase):
     def src3(self):
         """The Request tCtsSnkRequest after its GoodCRC to the capabilities:
         Accept, Reject or Wait, no Hard Reset."""
-        self.tester.fault(f"rx:Source_Capabilities:send=answer@{T['tCtsSnkRequest']}:1")
+        self.tester.fault(f"rx:Source_Capabilities:send=answer@{self.t_cts_snk_request}:1")
         mark = self.attach_sink(("partner", "Request"), 1.0)
         out, caps = self.first_caps(mark, "TEST.PD.PROT.SRC.3#1")
         self.emu.run(0.1)
@@ -445,7 +488,7 @@ class UutSourceTest(CtsCase):
     def _swap_to_sink(self, *rules):
         """BU.1, then the tester (a DRP sink, Sink_Capabilities with
         Unconstrained Power) sends PR_Swap. Returns (failures, mark, m)."""
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         self.tester.set("snk_pdos", hex(pd.fixed_snk_pdo(5000, 3000, drp=True, unconstrained=True)))
         self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500, drp=True)))
         for r in rules:
@@ -538,7 +581,7 @@ class UutSourceTest(CtsCase):
 
     def src11(self):
         """An Accept out of the blue in Ready: Soft_Reset."""
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         m = self.tester.trace.mark()
         self.tester.send("Accept")
         fr = self.until(m, "uut", "Soft_Reset", 0.1)
@@ -554,7 +597,7 @@ class UutSourceTest(CtsCase):
     def src13(self):
         """PR_Swap, no GoodCRC to the UUT's PS_RDY, Rp on: Error Recovery
         within tCtsErrorRecovery of the last PS_RDY."""
-        out, mark, m = self._swap_to_sink(f"rx:PS_RDY:silent:{1 + pd.N['nRetryCount']}", "tx:PS_RDY:skip:1")
+        out, mark, m = self._swap_to_sink(f"rx:PS_RDY:silent:{self.n_retry}", "tx:PS_RDY:skip:1")
         self.tester.wait(m, lambda ev: False, 1.2)
         fr = self.tester.trace.frames(m)
         fails, ga, ps = self._uut_ps_rdy_off(m, fr, "TEST.PD.PROT.SRC.13")
@@ -568,27 +611,27 @@ class UutSourceTest(CtsCase):
         return out + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
 
     def all1(self):
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         return out + all1_after_bring_up(self, mark, source=True)
 
     def all3(self):
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         return out + all34_after_bring_up(self, mark, source=True, reset="Soft_Reset")
 
     def all4(self):
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         return out + all34_after_bring_up(self, mark, source=True, reset="Hard_Reset")
 
     def all5(self):
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         return out + all5_after_bring_up(self, mark, source=True)
 
     def all2(self):
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         return out + all2_after_bring_up(self, mark, source=True)
 
     def all3_1(self):
-        out, mark = self.tester.bring_up_source_uut()
+        out, mark = self.tester.bring_up_source_uut(self.REV)
         return out + all3_1_after_bring_up(self, mark, source=True)
 
 
@@ -597,7 +640,7 @@ def all2_after_bring_up(case, mark, source):
     Get_Sink_Cap, Soft_Reset; again, and no GoodCRC to the Soft_Reset
     either: Hard Reset."""
     tst, out = case.tester, []
-    retries = 1 + pd.N["nRetryCount"]
+    retries = case.n_retry
     answers = ("Sink_Capabilities",) if not source else ("Sink_Capabilities", "Not_Supported", "Reject")
     for half in (1, 2):
         tst.fault("clear")
@@ -665,7 +708,7 @@ def all1_after_bring_up(case, mark, source):
     with a wrong MessageID, then a new AMS 35 us after a bad GoodCRC."""
     tst, out = case.tester, []
     answers = answers_to_get_sink_cap(source)
-    retries = 1 + pd.N["nRetryCount"]
+    retries = case.n_retry
     c1, c2 = ("#3", "#8") if source else ("#2", "#7")
     # a GoodCRC with a bad CRC: one retry, then a good GoodCRC
     for a in answers:
@@ -795,13 +838,14 @@ def all5_after_bring_up(case, mark, source):
     Not_Supported (Reject at revision 2.0)."""
     tst = case.tester
     m = tst.trace.mark()
-    hdr = 0x1F | (pd.REV3 << 6) | ((0 if source else 1) << 5) | ((0 if source else 1) << 8)
+    rev = pd.REV3 if case.REV == 3 else pd.REV2
+    hdr = (0x1F if case.REV == 3 else 0x0E) | (rev << 6) | ((0 if source else 1) << 5) | ((0 if source else 1) << 8)
     tst.send(hex(hdr))
     case.emu.run(0.03)
     fr = tst.trace.frames(m)
     ans = next((f for f in fr if f.sender == "uut" and f.name != "GoodCRC"), None)
     out = []
-    if ans is None or ans.name != "Not_Supported":
+    if ans is None or ans.name != case.not_supported:
         out.append(F("TEST.PD.PROT.ALL.5#2", ans.t if ans else 0,
                      f"{ans.name if ans else 'no answer'} to a reserved control message"))
     return out + case.checks(mark)
@@ -842,13 +886,13 @@ class UutSinkTest(CtsCase):
                  "ALL.5/snk": "all5", "ALL3.1/snk": "all3_1"}
 
     def bu2(self):
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         return out + self.checks(mark)
 
     def snk4(self):
         """Hard Reset, VBUS cycled, no capabilities: the UUT's Hard Reset
         within tTypeCSinkWaitCap of vSafe5V (a warning in the CTS)."""
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         m = self.tester.trace.mark()
         self.tester.fault("tx:Source_Capabilities:skip")
         self.tester.send("Hard_Reset")
@@ -869,8 +913,8 @@ class UutSinkTest(CtsCase):
     def _new_caps(self, *rules):
         """From a contract: SinkTxNG, one PDO 5 V 500 mA source only, the
         rules; the partner sends its capabilities again."""
-        out, mark = self.tester.bring_up_sink_uut()
-        self.tester.set("rp", "1.5")  # SinkTxNG
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
+        self.sink_tx_ng()
         self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500)))
         for r in rules:
             self.tester.fault(r)
@@ -914,9 +958,9 @@ class UutSinkTest(CtsCase):
     def snk3_4(self):
         """SinkTxNG, Get_Sink_Cap, no GoodCRC to the Sink_Capabilities:
         Soft_Reset all the same."""
-        out, mark = self.tester.bring_up_sink_uut()
-        self.tester.set("rp", "1.5")  # SinkTxNG
-        self.tester.fault(f"rx:Sink_Capabilities:no_goodcrc:{1 + pd.N['nRetryCount']}")
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
+        self.sink_tx_ng()
+        self.tester.fault(f"rx:Sink_Capabilities:no_goodcrc:{self.n_retry}")
         m = self.tester.trace.mark()
         self.tester.send("Get_Sink_Cap")
         fr = self.until(m, "uut", "Soft_Reset", 0.3)
@@ -935,7 +979,7 @@ class UutSinkTest(CtsCase):
         """BU.2, then a Hard Reset; Rp default, one PDO 5 V 500 mA source
         only, the capabilities just before tTypeCSinkWaitCap min after
         vSafe5V. Returns (failures, mark, m)."""
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         self.tester.set("rp", "default")
         self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500)))
         self.tester.set("t_first_caps_us", T["tTypeCSinkWaitCap"][0] - 10 * pd.MS)
@@ -963,7 +1007,7 @@ class UutSinkTest(CtsCase):
     def snk5(self):
         """Accept at tCtsSrcAccept after the GoodCRC to the Request: no Hard
         Reset within tCtsSenderResponse."""
-        out, mark, m = self._new_caps(f"rx:Request:send=answer@{T['tCtsSrcAccept'] - 1100}:1")
+        out, mark, m = self._new_caps(f"rx:Request:send=answer@{self.t_cts_src_accept - 1100}:1")
         fr = self.until(m, "uut", "Hard_Reset", 0.2)
         req = first(fr, "uut", "Request")
         if req is None:
@@ -1026,8 +1070,8 @@ class UutSinkTest(CtsCase):
     def snk12(self):
         """PR_Swap, VBUS off, the tester keeps Rp and sends no PS_RDY:
         Error Recovery between tPSSourceOff min and max."""
-        out, mark = self.tester.bring_up_sink_uut()
-        self.tester.set("rp", "1.5")  # SinkTxNG
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
+        self.sink_tx_ng()
         self.tester.set("t_prs_vbus_off_us", T["tSrcTransition"][1])
         self.tester.fault("tx:PS_RDY:skip:1")
         m = self.tester.trace.mark()
@@ -1047,8 +1091,8 @@ class UutSinkTest(CtsCase):
     def snk13(self):
         """PR_Swap with the tester's PS_RDY at tPSSourceOff min: the UUT a
         source in time; then no Request to its capabilities: Hard Reset."""
-        out, mark = self.tester.bring_up_sink_uut()
-        self.tester.set("rp", "1.5")  # SinkTxNG
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
+        self.sink_tx_ng()
         self.tester.set("t_prs_vbus_off_us", T["tSrcTransition"][1])
         self.tester.set("t_prs_ps_rdy_us", T["tPSSourceOff"][0])
         m = self.tester.trace.mark()
@@ -1109,30 +1153,30 @@ class UutSinkTest(CtsCase):
         return out + self.checks(mark)
 
     def all1(self):
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         return out + all1_after_bring_up(self, mark, source=False)
 
     def all3(self):
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500)))
         return out + all34_after_bring_up(self, mark, source=False, reset="Soft_Reset")
 
     def all4(self):
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500)))
         return out + all34_after_bring_up(self, mark, source=False, reset="Hard_Reset")
 
     def all5(self):
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         return out + all5_after_bring_up(self, mark, source=False)
 
     def all2(self):
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500)))  # source only, for the caps after Soft_Reset
         return out + all2_after_bring_up(self, mark, source=False)
 
     def all3_1(self):
-        out, mark = self.tester.bring_up_sink_uut()
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
         return out + all3_1_after_bring_up(self, mark, source=False)
 
 
@@ -1149,6 +1193,28 @@ def _add_scenario_tests(cls):
 
 _add_scenario_tests(UutSourceTest)
 _add_scenario_tests(UutSinkTest)
+
+REV3_ONLY = ("SRC3.", "SNK3.", "ALL3.")
+
+
+@full_only
+@with_gaps
+class UutSourceRev2Test(UutSourceTest):
+    """The UUT as the source, the tester at PD revision 2.0 (Rev2Src)."""
+
+    REV = 2
+    TAG = "@rev2"
+    SCENARIOS = {k: v for k, v in UutSourceTest.SCENARIOS.items() if not k.startswith(REV3_ONLY)}
+
+
+@full_only
+@with_gaps
+class UutSinkRev2Test(UutSinkTest):
+    """The UUT as the sink, the tester at PD revision 2.0 (Rev2Snk)."""
+
+    REV = 2
+    TAG = "@rev2"
+    SCENARIOS = {k: v for k, v in UutSinkTest.SCENARIOS.items() if not k.startswith(REV3_ONLY)}
 
 
 if __name__ == "__main__":
