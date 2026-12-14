@@ -93,12 +93,14 @@
  *
  * Settings (`monitor dev pio 0x22 set ...`):
  *   pd 0|1            speaks PD (1) or is a Type-C-only device
- *   rev 3|2           specification revision in its headers (3)
+ *   rev 3|2|4         specification revision in its headers (3; 4 is 11b,
+ *                     reserved, as CTS SNK3.6 sends it)
  *   pdos 5000:3000,9000:3000,...   its Source_Capabilities (fixed supplies,
  *                     mV:mA; default 5 V and 9 V at 3 A; the first gets the
  *                     DRP, USB comms and DRD bits); an entry 0x<hex> is a
- *                     whole PDO as given, any type (a Request for one that is
- *                     not fixed gets Reject)
+ *                     whole PDO as given, any type (a Request for a PPS
+ *                     APDO within its range is taken, VBUS to the asked
+ *                     voltage; for any other not fixed one, Reject)
  *   req <n>           the PDO a sink partner Requests (1)
  *   rdo 0x<hex>       the Request a sink partner sends, as given (0: built
  *                     from `req`, at the PDO's full current, USB comms)
@@ -810,6 +812,22 @@ static void src_request(mm_u64 t, mm_u32 rdo)
     mm_u32 pos = (rdo >> 28) & 7u;
     mm_u32 op_ma = ((rdo >> 10) & 0x3ffu) * 10u;
     mm_rp2350_ev_cancel(&g.ev_policy);
+    if (pos != 0u && pos <= g.npdo && (g.pdo_raw[pos - 1u] >> 28) == 0xcu) { /* a PPS APDO */
+        mm_u32 apdo = g.pdo_raw[pos - 1u];
+        mm_u32 out_mv = ((rdo >> 9) & 0xfffu) * 20u, ma = (rdo & 0x7fu) * 50u;
+        if (out_mv < ((apdo >> 8) & 0xffu) * 100u || out_mv > ((apdo >> 17) & 0xffu) * 100u ||
+            ma > (apdo & 0x7fu) * 50u) {
+            logf_pd(t, "Request for PPS %lu mV at %lu mA: Reject", (unsigned long)out_mv, (unsigned long)ma);
+            send_ctrl(t, MM_PD_REJECT);
+            set_st(t, ST_SRC_READY);
+            return;
+        }
+        g.contract_mv = out_mv;
+        logf_pd(t, "Request for PPS %lu mV at %lu mA: Accept", (unsigned long)out_mv, (unsigned long)ma);
+        set_st(t, ST_SRC_TRANSITION);
+        send_ctrl(t, MM_PD_ACCEPT);
+        return;
+    }
     if (pos == 0u || pos > g.npdo || op_ma > g.pdo_ma[pos - 1u]) {
         logf_pd(t, "Request for PDO %lu at %lu mA: Reject", (unsigned long)pos, (unsigned long)op_ma);
         send_ctrl(t, MM_PD_REJECT);
@@ -1650,7 +1668,7 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
                 vdm_send(t, SVID_DP, 1u, VDM_REQ, 6u, &st, 1u); /* Attention */
             }
         }
-        else if (strcmp(name, "rev") == 0 && (v == 2 || v == 3)) g.rev = (int)v - 1;
+        else if (strcmp(name, "rev") == 0 && v >= 2 && v <= 4) g.rev = (int)v - 1;
         else if (strcmp(name, "req") == 0 && v >= 1 && v <= 7) g.req = (mm_u32)v;
         else if (strcmp(name, "rdo") == 0 && v <= 0xffffffffL) g.rdo = (mm_u32)v;
         else if (strcmp(name, "t_receive_us") == 0 && v > 0) g.t_receive_us = (mm_u32)v;

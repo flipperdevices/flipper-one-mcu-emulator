@@ -36,6 +36,17 @@ unexpectedly, the firmware is fixed and both lines go.
 | Source_Capabilities to Get_Source_Cap after a PR_Swap: no SenderResponseTimer, as SRC.2 | `ucsi_ppm_pe.c` | TEST.PD.PROT.SNK.13#6 | `test_gap_snk_13_snk_13_6` |
 | The first Source_Capabilities 1 ms after VBUS get a GoodCRC long before the policy engine answers (Request ~760 ms later) | AUTO_CRC set before the PE is ready | TEST.PD.PROT.SNK.14#1 | `test_gap_snk_14_snk_14_1` |
 | VCONN_Swap always gets Reject: not implemented, the port never sources VCONN (full set) | `ucsi_ppm_pe.c` VCONN_Swap, `ucsi_ppm_phy.c` | TEST.PD.PROT.SRC.8#1, SNK.11#2 | `test_gap_src_8_src_8_1`, `test_gap_snk_11_snk_11_2` |
+| The chip does not acknowledge Get_Source_Cap_Extended; the software GoodCRC comes ~460 us late (tTransmit 195 us) | FUSB302 (model item 1), `ucsi_ppm_prl.c` | COMMON.CHECK.PD.3#1 | `test_gap_src3_3_pd_3_1` |
+| Source_Capabilities_Extended has 24 bytes, revision 3.1 has 25 | `ucsi_ppm_pe.c` `SCEDB_LEN_R30` | COMMON.CHECK.PD.10#1 | `test_gap_src3_3_pd_10_1` |
+| SCEDB SPR Source PDP 36 W, the VIF's 20 W | `pd.c` PDOs | COMMON.CHECK.PD.11#1 | `test_gap_src3_3_pd_11_1` |
+| Alert gets Not_Supported, though PPS (offered as a source, asked for as a sink) requires Alert | `ucsi_ppm_pe.c` | TEST.PD.PROT.SRC3.4#1, SRC3.5#2, SNK3.2#1, SNK3.3#1 | `test_gap_src3_4_src3_4_1` and the like |
+| Get_Source_Info gets Not_Supported; PDOs that change (Has_Invariant_PDOs NO) require Source_Info | `ucsi_ppm_pe.c` | TEST.PD.PROT.SRC3.14#2, #3, #5 | `test_gap_src3_14_*` |
+| Get_Manufacturer_Info gets Not_Supported; the VIF supports it | `ucsi_ppm_pe.c` | TEST.PD.PROT.ALL3.2#2 | `test_gap_all3_2_src_all3_2_2` |
+| Get_Revision gets Not_Supported; revision 3.1 requires Revision | `ucsi_ppm_pe.c` | TEST.PD.PROT.ALL3.8#1 | `test_gap_all3_8_src_all3_8_1` |
+| Get_Battery_Status and Get_Battery_Cap get Not_Supported though there is a battery | `ucsi_ppm_pe.c` | TEST.PD.PROT.PORT3.1#3, PORT3.2#3, PORT3.3#2 | `test_gap_port3_1_src_port3_1_3` and the like |
+| Get_Sink_Cap_Extended gets Not_Supported; a port that can sink must answer it | `ucsi_ppm_pe.c` | TEST.PD.PROT.PORT3.1#1 to 3.4#1 | `test_gap_port3_1_snk_port3_1_1` and the like |
+| No PPS APDO offered (the VIF has PPS 5-11 V): the PPS tests stop at the bring-up | `pd.c` PDOs | COMMON.PROC.BU.4 | `test_gap_src3_7_proc_bu_4` and the like |
+| A chunk of a long extended message gets Not_Supported ~2 ms after it, not after tChunkingNotSupported (40-50 ms) | `ucsi_ppm_pe.c` / PRL | TEST.PD.PROT.ALL3.5#2, ALL3.6#2 | `test_gap_all3_5_src_all3_5_2`, `test_gap_all3_6_src_all3_6_2` |
 
 At revision 2.0 (`F1EMU_CTS=full`, scenario keys with `@rev2`):
 

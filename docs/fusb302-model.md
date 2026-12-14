@@ -40,7 +40,8 @@ listed at the top of `rp2350_pd_partner.c`; `pdos 0x...` and `rdo 0x...` give
 whole data objects, and its fault rules and timers make it the compliance
 tester: answers withheld, late or replaced, raw messages, GoodCRC faults,
 swaps left hanging. It takes VCONN_Swap both ways, VCONN on the trace's
-`partner_vconn`. A port that opens both CC pins for 5 ms during a swap is
+`partner_vconn`. As a source it takes a Request for a PPS APDO and
+sends extended and raw messages as the tests build them. A port that opens both CC pins for 5 ms during a swap is
 taken to be in Error Recovery and the swap hold ends.
 
 Parameters for what is not known (`M33MU_FUSB302_*`):

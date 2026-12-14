@@ -239,6 +239,30 @@ def rdo_pps(pos, mv, ma, mismatch=False, usb_comms=False, no_suspend=False, unch
             | (epr << 22) | ((mv // 20) << 9) | (ma // 50))
 
 
+def ext_objects(data, chunked=True, chunk=0, request=False, size=None):
+    """The data objects of an extended message: its extended header, then
+    the data, packed little-endian into words."""
+    size = len(data) if size is None else size
+    eh = (chunked << 15) | (chunk << 11) | (request << 10) | (size & 0x1FF)
+    b = bytes((eh & 0xFF, eh >> 8)) + bytes(data)
+    b += bytes(-len(b) % 4)
+    return [int.from_bytes(b[i:i + 4], "little") for i in range(0, len(b), 4)]
+
+
+def bcdb(block):
+    """Battery_Capabilities data block (PD R3.2 table 6.63)."""
+    b = bytes(block) + bytes(max(0, 9 - len(block)))
+    return {"vid": b[0] | b[1] << 8, "pid": b[2] | b[3] << 8, "design": b[4] | b[5] << 8,
+            "last_full": b[6] | b[7] << 8, "type": b[8]}
+
+
+def mfr_info(block):
+    """Manufacturer_Info data block: VID, PID, the string (up to a NUL)."""
+    b = bytes(block)
+    return {"vid": b[0] | b[1] << 8 if len(b) > 1 else None, "pid": b[2] | b[3] << 8 if len(b) > 3 else None,
+            "string": b[4:].split(b"\0")[0].decode("ascii", "replace"), "nul": b"\0" in b[4:]}
+
+
 def sdb(block):
     """Status data block, SOP (PD R3.2 table 6.60)."""
     b = bytes(block) + bytes(max(0, 7 - len(block)))
@@ -314,6 +338,7 @@ T = {
     "tCtsAfterLastPoint": 500 * MS, "tCtsGoodCRC": 10 * MS, "tCtsHardReset": 15 * MS,
     "tVCONNSourceOff": 25 * MS, "tVCONNSourceOn": 50 * MS, "tVCONNSourceTimeout": (100 * MS, 200 * MS),
     "tVCONNSwapWait": 100 * MS, "tDRSwapWait": 100 * MS, "tCtsWait": 1000 * MS,
+    "tChunkReceiverRequest": 15 * MS, "tPPSRequest": 10000 * MS, "tPPSTimeout": (12000 * MS, 15000 * MS),
 }
 N = {"nRetryCount": 2, "nRetryCountRev2": 3, "nHardResetCount": 2, "nCapsCount": 50, "nBusyCount": 5,
      "nCtsWaitCount": 20}
@@ -950,6 +975,12 @@ class Tester:
         """The partner sends `name` now (its `send` setting)."""
         self.set("send", name)
 
+    def send_msg(self, name, objs=(), ext=False, source=False, dfp=False, rev=REV3):
+        """The partner sends `name` with these data objects as a raw message
+        (header with its roles as given, its own MessageID)."""
+        h = header(name, ndo=len(objs), rev=rev, power_source=source, data_dfp=dfp, ext=ext)
+        self.send(",".join(hex(w) for w in [h, *objs]))
+
     def fault(self, rule):
         """A fault rule of the partner (`clear` drops them all)."""
         self.set("fault", rule)
@@ -961,7 +992,7 @@ class Tester:
                             ("pdos", "5000:3000,9000:3000"), ("snk_pdos", "default"), ("req", 1), ("rdo", 0),
                             ("fault", "clear"), ("t_first_caps_us", 150000), ("t_caps_retry_us", 150000),
                             ("t_src_transition_us", 30000), ("t_ps_rdy_us", 0), ("t_prs_vbus_off_us", 30000),
-                            ("t_prs_ps_rdy_us", 0)):
+                            ("t_prs_ps_rdy_us", 0), ("cable_ma", 3000)):
             self.set(name, value)
         self.emu.run(0.5)
 
@@ -987,11 +1018,13 @@ class Tester:
                 return True
         return False
 
-    def bring_up_source_uut(self, rev=3):
+    def bring_up_source_uut(self, rev=3, rdo=None, proc="BU.1"):
         """COMMON.PROC.BU.1: the tester a sink (Rd and Ra), Request for 5 V
-        at 100 mA. Returns (failures, mark)."""
+        at 100 mA; with `rdo` and proc "BU.4" that Request instead (BU.4
+        asks for the PPS APDO; its checks are BU.1's). Returns (failures,
+        mark)."""
         self.set("emarker", 1)
-        self.set("rdo", hex(rdo_fixed(1, 100, no_suspend=True)))
+        self.set("rdo", hex(rdo if rdo is not None else rdo_fixed(1, 100, no_suspend=True)))
         mark = self.trace.mark()
         self.set("partner", "snk")
         self.wait(mark, self._contract, 2.0)
@@ -1002,28 +1035,28 @@ class Tester:
         fr = [e for e in ev if isinstance(e, Frame) and e.sop == "SOP"]
         caps = [f for f in fr if f.sender == "uut" and f.name == "Source_Capabilities"]
         if vbus_t is None or not caps or caps[0].t - vbus_t > T["tFirstSourceCap"]:
-            out.append(Failure("COMMON.PROC.BU.1#1", caps[0].t if caps else 0,
+            out.append(Failure(f"COMMON.PROC.{proc}#1", caps[0].t if caps else 0,
                                "no Source_Capabilities within tFirstSourceCap of vSafe5V"
                                + (f" (VBUS at {vbus_t}, caps at {caps[0].t})" if caps and vbus_t else "")))
         req = next((f for f in fr if f.sender == "partner" and f.name == "Request"), None)
         if req is None:
-            out.append(Failure("COMMON.PROC.BU.1#2", 0, "the tester sent no Request"))
+            out.append(Failure(f"COMMON.PROC.{proc}#2", 0, "the tester sent no Request"))
             return out, mark
         after = [f for f in fr if f.t > req.end and f.name != "GoodCRC"]
         ans = next((f for f in after if f.sender == "uut"), None)
         if ans is not None and ans.name == "Source_Capabilities":
-            out.append(Failure("COMMON.PROC.BU.1#2", ans.t, "the UUT sent Source_Capabilities again"))
+            out.append(Failure(f"COMMON.PROC.{proc}#2", ans.t, "the UUT sent Source_Capabilities again"))
         if ans is None or ans.name not in ("Accept", "Wait"):
-            out.append(Failure("COMMON.PROC.BU.1#2", ans.t if ans else req.end,
+            out.append(Failure(f"COMMON.PROC.{proc}#2", ans.t if ans else req.end,
                                f"answer to the Request: {ans.name if ans else 'none'}"))
             return out, mark
         if ans.name == "Wait":
-            out.append(Failure("COMMON.PROC.BU.1#4", ans.t, "Wait to the Request (the tester does not repeat it)"))
+            out.append(Failure(f"COMMON.PROC.{proc}#4", ans.t, "Wait to the Request (the tester does not repeat it)"))
             return out, mark
         gcrc = next((f for f in fr if f.sender == "partner" and f.name == "GoodCRC" and f.t >= ans.end), None)
         ps = next((f for f in fr if f.sender == "uut" and f.name == "PS_RDY" and f.t > ans.end), None)
         if gcrc is None or ps is None or ps.t - gcrc.end > T["tSrcTransReq"]:
-            out.append(Failure("COMMON.PROC.BU.1#3", ps.t if ps else ans.end,
+            out.append(Failure(f"COMMON.PROC.{proc}#3", ps.t if ps else ans.end,
                                "no PS_RDY within tSrcTransReq of the Accept"
                                + (f" ({(ps.t - gcrc.end) // 1000} ms)" if ps and gcrc else "")))
         self.emu.run(T["tCtsAfterLastPoint"] / 1e6)

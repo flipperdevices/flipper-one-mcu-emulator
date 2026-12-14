@@ -94,6 +94,59 @@ GAPS = {
         "VCONN_Swap always gets Reject: VCONN_Swap is not implemented, the port never sources VCONN",
     ("SNK.11", "TEST.PD.PROT.SNK.11#2"):
         "VCONN_Swap always gets Reject, as SRC.8#1",
+    ("SRC3.3", "COMMON.CHECK.PD.3#1"):
+        "the chip does not acknowledge Get_Source_Cap_Extended (FUSB302 model item 1): the firmware's own GoodCRC "
+        "comes ~460 us after it, tTransmit is 195 us",
+    ("SRC3.3", "COMMON.CHECK.PD.10#1"):
+        "Source_Capabilities_Extended has 24 bytes (SCEDB_LEN_R30), revision 3.1 has 25 (EPR Source PDP)",
+    ("SRC3.3", "COMMON.CHECK.PD.11#1"):
+        "SCEDB SPR Source PDP 36 W (the pd.c PDOs), the VIF says 20 W",
+    ("SRC3.4", "TEST.PD.PROT.SRC3.4#1"):
+        "Alert gets Not_Supported though the port offers a PPS APDO (Alert is required with PPS)",
+    ("SRC3.5", "TEST.PD.PROT.SRC3.5#2"):
+        "Alert gets Not_Supported, as SRC3.4#1",
+    ("SNK3.2", "TEST.PD.PROT.SNK3.2#1"):
+        "Alert gets Not_Supported though the sink asks for PPS (Alert is required with PPS)",
+    ("SNK3.3", "TEST.PD.PROT.SNK3.3#1"):
+        "Alert gets Not_Supported, as SNK3.2#1",
+    ("SRC3.14", "TEST.PD.PROT.SRC3.14#2"):
+        "Get_Source_Info gets Not_Supported; a port whose PDOs change (Has_Invariant_PDOs NO) must send Source_Info",
+    ("SRC3.14", "TEST.PD.PROT.SRC3.14#3"):
+        "Get_Source_Info gets Not_Supported, as SRC3.14#2",
+    ("SRC3.14", "TEST.PD.PROT.SRC3.14#5"):
+        "Get_Source_Info gets Not_Supported, as SRC3.14#2",
+    ("ALL3.2/src", "TEST.PD.PROT.ALL3.2#2"):
+        "Get_Manufacturer_Info gets Not_Supported; the VIF has Manufacturer_Info_Supported_Port",
+    ("ALL3.8/src", "TEST.PD.PROT.ALL3.8#1"):
+        "Get_Revision gets Not_Supported; revision 3.1 requires Revision",
+    ("PORT3.1/src", "TEST.PD.PROT.PORT3.1#3"):
+        "Get_Battery_Status gets Not_Supported though there is a battery (VIF 1 fixed, SCEDB says 1)",
+    ("PORT3.2/src", "TEST.PD.PROT.PORT3.2#3"):
+        "Get_Battery_Status gets Not_Supported, as PORT3.1#3",
+    ("PORT3.3/src", "TEST.PD.PROT.PORT3.3#2"):
+        "Get_Battery_Cap gets Not_Supported though there is a battery",
+    ("PORT3.1/snk", "TEST.PD.PROT.PORT3.1#1"):
+        "Get_Sink_Cap_Extended gets Not_Supported; a port that can sink must send Sink_Capabilities_Extended",
+    ("PORT3.2/snk", "TEST.PD.PROT.PORT3.2#1"):
+        "Get_Sink_Cap_Extended gets Not_Supported, as PORT3.1#1",
+    ("PORT3.3/snk", "TEST.PD.PROT.PORT3.3#1"):
+        "Get_Sink_Cap_Extended gets Not_Supported, as PORT3.1#1",
+    ("PORT3.4/snk", "TEST.PD.PROT.PORT3.4#1"):
+        "Get_Sink_Cap_Extended gets Not_Supported, as PORT3.1#1",
+    ("SRC3.7", "COMMON.PROC.BU.4"):
+        "no PPS APDO in Source_Capabilities (pd.c: fixed 5, 9, 12 V), the VIF has PPS 5-11 V: the PPS tests "
+        "SRC3.7-3.10 stop at the bring-up",
+    ("SRC3.8", "COMMON.PROC.BU.4"):
+        "no PPS APDO offered, as SRC3.7",
+    ("SRC3.9", "COMMON.PROC.BU.4"):
+        "no PPS APDO offered, as SRC3.7",
+    ("SRC3.10", "COMMON.PROC.BU.4"):
+        "no PPS APDO offered, as SRC3.7",
+    ("ALL3.5/src", "TEST.PD.PROT.ALL3.5#2"):
+        "a chunk of a long extended message gets Not_Supported ~2 ms after it, not after the "
+        "ChunkingNotSupportedTimer (tChunkingNotSupported, 40-50 ms)",
+    ("ALL3.6/src", "TEST.PD.PROT.ALL3.6#2"):
+        "Not_Supported to a chunk at once, as ALL3.5#2",
     ("SNK.14", "TEST.PD.PROT.SNK.14#1"):
         "the first Source_Capabilities 1 ms after VBUS get a GoodCRC (AUTO_CRC on) long before the policy "
         "engine answers: the Request comes about 760 ms later",
@@ -207,8 +260,18 @@ class CtsCase(unittest.TestCase):
             raise unittest.SkipTest("full CTS set only (F1EMU_CTS=full)")
         if name not in self.results:
             self.tester.reset(self.REV)
-            self.results[name] = getattr(self, self.SCENARIOS[name])()
+            how = self.SCENARIOS[name]
+            self.results[name] = self.after_bring_up(how) if callable(how) else getattr(self, how)()
         return self.results[name]
+
+    def after_bring_up(self, fn):
+        """The bring-up of the class's role, then fn(case, source), then the
+        common checks."""
+        source = self.ROLE == "source"
+        out, mark = (self.tester.bring_up_source_uut if source else self.tester.bring_up_sink_uut)(self.REV)
+        out += fn(self, source)
+        self.emu.run(0.1)
+        return out + self.checks(mark)
 
     def until(self, mark, sender, name, timeout, after=0):
         """Runs until `sender` sends `name` (after mark); the frames since mark."""
@@ -1055,6 +1118,397 @@ def all3_1_after_bring_up(case, mark, source):
     return out + case.checks(mark)
 
 
+# --- PD3 requests and answers (CTS 5.1.2, 5.2.2, 5.3.2, 5.4.2) --------------
+
+def ask(case, source, msg, objs=None, ext=False, timeout=0.06):
+    """The tester (the UUT is the source when `source`) sends `msg`, by
+    name if objs is None, else raw with these objects; the UUT's answer
+    (or None) and the frames."""
+    if objs is None:
+        return ask_sink_caps(case, None, timeout, msg)
+    m = case.tester.trace.mark()
+    case.tester.send_msg(msg, objs, ext, source=not source, dfp=not source)
+    case.tester.wait(m, lambda ev: any(f.sender == "uut" and f.name != "GoodCRC" for f in case.frames_of(ev)),
+                     timeout)
+    fr = case.tester.trace.frames(m)
+    req = first(fr, "partner", msg)
+    return (case.answer(fr, req) if req else None), fr
+
+
+def is_(ans, *names):
+    return ans is not None and ans.name in names
+
+
+def named(ans):
+    return ans.name if ans is not None else "nothing"
+
+
+def apdo_in_vif(case, source):
+    return any(pd.pdo(w, source)["kind"] == "pps" for w in (case.vif.src_pdos if source else case.vif.snk_pdos))
+
+
+def src_caps_ext(case, source, check):
+    """Get_Source_Cap_Extended: the answer against the VIF's port type and
+    Port_Battery_Powered (PORT3.x step 3)."""
+    ans, _ = ask(case, source, "Get_Source_Cap_Extended")
+    if case.vif.get("PD_Port_Type") == 0:  # consumer only
+        want = ("Not_Supported",)
+    elif case.vif.get("Port_Battery_Powered"):
+        want = ("Source_Capabilities_Extended",)
+    else:
+        want = ("Source_Capabilities_Extended", "Not_Supported")
+    return ans, ([] if is_(ans, *want) else [F(check, ans.t if ans else 0, f"{named(ans)} to "
+                                                "Get_Source_Cap_Extended, want " + " or ".join(want))])
+
+
+def caps_ext(case, source, check):
+    """PORT3.x steps 2-5: Get_Source_Cap_Extended to a source, Get_Sink_Cap_
+    Extended to a sink; the batteries byte it gives (or None)."""
+    if source:
+        ans, out = src_caps_ext(case, source, check)
+        n = pd.scedb(ans.data_block)["batteries"] if is_(ans, "Source_Capabilities_Extended") else None
+        return n, out
+    ans, _ = ask(case, source, "Get_Sink_Cap_Extended")
+    if case.vif.get("PD_Port_Type") == 1:  # provider only
+        return None, ([] if is_(ans, "Not_Supported") else [F(check, ans.t if ans else 0, f"{named(ans)} to "
+                                                               "Get_Sink_Cap_Extended")])
+    if not is_(ans, "Sink_Capabilities_Extended"):
+        return None, [F(check, ans.t if ans else 0, f"{named(ans)} to Get_Sink_Cap_Extended")]
+    return pd.skedb(ans.data_block)["battery_info"], []
+
+
+def battery_valid(case, n, ref):
+    """Battery ref names a battery: by the batteries byte the UUT gave
+    (fixed in bits 3..0, swappable in 7..4), else the VIF."""
+    if n is None:
+        n = case.vif.get("Num_Fixed_Batteries", 0) | case.vif.get("Num_Swappable_Battery_Slots", 0) << 4
+    return ref < (n & 15) if ref < 4 else ref - 4 < (n >> 4 & 15)
+
+
+def vif_batteries(case):
+    return case.vif.get("Num_Fixed_Batteries", 0) or case.vif.get("Num_Swappable_Battery_Slots", 0)
+
+
+def port3_1(case, source, refs=range(8), test="PORT3.1"):
+    """Get_Battery_Status, Battery Status Ref 0..7 (PORT3.1) or 8 (PORT3.2)."""
+    P = "TEST.PD.PROT." + test
+    n, out = caps_ext(case, source, P + "#1")
+    for ref in refs:
+        ans, _ = ask(case, source, "Get_Battery_Status", pd.ext_objects([ref]), ext=True)
+        if not is_(ans, "Not_Supported", "Battery_Status"):
+            out.append(F(P + "#2", ans.t if ans else 0, f"{named(ans)} to Get_Battery_Status {ref}"))
+            continue
+        if ans.name == "Not_Supported":
+            if n or vif_batteries(case):
+                out.append(F(P + "#3", ans.t, f"Not_Supported to Get_Battery_Status {ref} with batteries "
+                             f"(capabilities {n}, VIF {vif_batteries(case)})"))
+            continue
+        w = ans.objects[0] if ans.objects else 0
+        info, bad = (w >> 8) & 0xFF, []
+        if w & 0xFF:
+            bad.append("bits 7..0 set")
+        if test == "PORT3.2":
+            if info != 1:
+                bad.append(f"Battery Info 0x{info:02x}, want the invalid reference bit alone")
+        else:
+            valid = battery_valid(case, n, ref)
+            if info & 0xF0:
+                bad.append("Battery Info reserved bits")
+            if bool(info & 1) == valid:
+                bad.append(f"Invalid Battery Reference {info & 1}")
+            if not info & 1 and ref < 4 and not info & 2:
+                bad.append("a valid battery not present")
+            if info & 1 and info & 2:
+                bad.append("an invalid reference with a battery present")
+            if info & 2 and (info >> 2) & 3 == 3:
+                bad.append("Battery Charging Status 11b")
+            if not info & 2 and (info >> 2) & 3:
+                bad.append("Battery Charging Status with no battery")
+        if bad:
+            out.append(F(P + "#4", ans.t, f"Battery_Status {ref} 0x{w:08x}: " + ", ".join(bad)))
+    return out
+
+
+def port3_2(case, source):
+    return port3_1(case, source, (8,), "PORT3.2")
+
+
+def port3_3(case, source, refs=range(8), test="PORT3.3"):
+    """Get_Battery_Cap, Battery Cap Ref 0..7 (PORT3.3) or 8 (PORT3.4)."""
+    P = "TEST.PD.PROT." + test
+    n, out = caps_ext(case, source, P + "#1")
+    for ref in refs:
+        ans, _ = ask(case, source, "Get_Battery_Cap", pd.ext_objects([ref]), ext=True)
+        if test == "PORT3.3" and vif_batteries(case) and not is_(ans, "Battery_Capabilities"):
+            out.append(F(P + "#2", ans.t if ans else 0, f"{named(ans)} to Get_Battery_Cap {ref}, the VIF has "
+                         "batteries"))
+            continue
+        if not is_(ans, "Not_Supported", "Battery_Capabilities"):
+            out.append(F(P + "#2", ans.t if ans else 0, f"{named(ans)} to Get_Battery_Cap {ref}"))
+            continue
+        if ans.name != "Battery_Capabilities":
+            continue
+        d, bad = pd.bcdb(ans.data_block), []
+        invalid = test == "PORT3.4" or not battery_valid(case, n, ref)
+        if bool(d["type"] & 1) != invalid:
+            bad.append(f"Invalid Battery Reference {d['type'] & 1}")
+        if d["type"] & 0xFE:
+            bad.append("Battery Type reserved bits")
+        if invalid and (d["vid"], d["pid"]) != (0xFFFF, 0):
+            bad.append(f"VID 0x{d['vid']:04x} PID 0x{d['pid']:04x} for an invalid reference")
+        if bad:
+            out.append(F(P + "#3", ans.t, f"Battery_Capabilities {ref}: " + ", ".join(bad)))
+    return out
+
+
+def port3_4(case, source):
+    return port3_3(case, source, (8,), "PORT3.4")
+
+
+def port3_5(case, source):
+    ans, _ = ask(case, source, "Get_Country_Codes")
+    if not is_(ans, "Not_Supported", "Country_Codes"):
+        return [F("TEST.PD.PROT.PORT3.5#1", ans.t if ans else 0, f"{named(ans)} to Get_Country_Codes")]
+    if ans.name == "Country_Codes":
+        b, size = ans.data_block, ans.ext_header & 0x1FF
+        if not b or b[0] != size // 2 - 1 or any(not 65 <= c <= 90 for c in b[2:]):
+            return [F("TEST.PD.PROT.PORT3.5#2", ans.t, f"CCDB {b.hex()} (Data Size {size})")]
+    return []
+
+
+def port3_6(case, source):
+    ans, _ = ask(case, source, "Get_Country_Codes")
+    if not is_(ans, "Not_Supported", "Country_Codes"):
+        return [F("TEST.PD.PROT.PORT3.6#1", ans.t if ans else 0, f"{named(ans)} to Get_Country_Codes")]
+    out = []
+    if ans.name == "Country_Codes":
+        b = ans.data_block
+        for i in range(2, len(b) - 1, 2):
+            code = b[i] << 8 | b[i + 1]
+            info, _ = ask(case, source, "Get_Country_Info", [code << 16])
+            if not is_(info, "Country_Info"):
+                out.append(F("TEST.PD.PROT.PORT3.6#2", info.t if info else 0, f"{named(info)} to Get_Country_Info"))
+            elif (info.data_block[0] << 8 | info.data_block[1]) != code or any(info.data_block[2:4]):
+                out.append(F("TEST.PD.PROT.PORT3.6#3", info.t, f"CIDB {info.data_block.hex()}"))
+    return out
+
+
+def mfr_info_check(case, source, target, ref, test):
+    """Get_Manufacturer_Info: ALL3.2 (the port), ALL3.3/3.4 (an invalid
+    target or reference)."""
+    P = "TEST.PD.PROT." + test
+    ans, _ = ask(case, source, "Get_Manufacturer_Info", pd.ext_objects([target, ref]), ext=True)
+    if test == "ALL3.2":
+        want = "Manufacturer_Info" if case.vif.get("Manufacturer_Info_Supported_Port") else "Not_Supported"
+        if not is_(ans, want):
+            return [F(P + "#2", ans.t if ans else 0, f"{named(ans)} to Get_Manufacturer_Info, want {want}")]
+        if ans.name == "Manufacturer_Info":
+            d = pd.mfr_info(ans.data_block)
+            vid, pid = case.vif.get("Manufacturer_Info_VID_Port"), case.vif.get("Manufacturer_Info_PID_Port")
+            if (d["vid"], d["pid"]) != (vid, pid):
+                return [F(P + "#3", ans.t, f"VID {d['vid']} PID {d['pid']}, the VIF says {vid:#06x} {pid:#06x}")]
+        return []
+    if not is_(ans, "Not_Supported", "Manufacturer_Info"):
+        return [F(P + "#2", ans.t if ans else 0, f"{named(ans)} to Get_Manufacturer_Info {target}/{ref}")]
+    if ans.name == "Manufacturer_Info":
+        d = pd.mfr_info(ans.data_block)
+        if d["string"] != "Not Supported" or not d["nul"] or (d["vid"], d["pid"]) != (0xFFFF, 0):
+            return [F(P + "#3", ans.t, f"Manufacturer_Info {ans.data_block!r}")]
+    return []
+
+
+def all3_2(case, source):
+    return mfr_info_check(case, source, 0, 0, "ALL3.2")
+
+
+def all3_3(case, source):
+    return mfr_info_check(case, source, 2, 0, "ALL3.3")
+
+
+def all3_4(case, source):
+    return mfr_info_check(case, source, 1, 8, "ALL3.4")
+
+
+def all3_7(case, source):
+    ans, _ = ask(case, source, "Security_Request", pd.ext_objects([0x01, 0x81, 0x00, 0x00]), ext=True)
+    if case.vif.get("Security_Msgs_Supported_SOP"):
+        return [] if is_(ans, "Security_Response") else [
+            F("TEST.PD.PROT.ALL3.7#2", ans.t if ans else 0, f"{named(ans)} to Security_Request")]
+    return [] if is_(ans, "Not_Supported") else [
+        F("TEST.PD.PROT.ALL3.7#1", ans.t if ans else 0, f"{named(ans)} to Security_Request, the VIF has none")]
+
+
+def all3_8(case, source):
+    ans, _ = ask(case, source, "Get_Revision")
+    if not is_(ans, "Revision"):
+        return [F("TEST.PD.PROT.ALL3.8#1", ans.t if ans else 0, f"{named(ans)} to Get_Revision")]
+    v = case.vif.get
+    want = (v("PD_Spec_Revision_Major") << 28 | v("PD_Spec_Revision_Minor") << 24 | v("PD_Spec_Version_Major") << 20
+            | v("PD_Spec_Version_Minor") << 16)
+    got = ans.objects[0] if ans.objects else None
+    if ans.ndo != 1 or got != want:
+        return [F("TEST.PD.PROT.ALL3.8#2", ans.t, f"RMDO {got}, {ans.ndo} objects; want {want:#010x}")]
+    return []
+
+
+def alert(case, source, word, ok_names, window, check):
+    """An Alert; the UUT may answer with one of ok_names within `window` us,
+    or with nothing; Not_Supported only without a PPS APDO in the VIF."""
+    if not source:
+        case.sink_tx_ng()
+    ans, fr = ask(case, source, "Alert", [word], timeout=window / 1e6 + 0.01)
+    if not source:
+        case.tester.set("rp", "3.0")  # SinkTxOK
+    al = first(fr, "partner", "Alert")
+    case.emu.run(0.2)
+    if ans is None or al is None or ans.t - al.end > window or ans.name in ok_names:
+        return []
+    if ans.name == "Not_Supported" and not apdo_in_vif(case, source):
+        return []
+    return [F(check, ans.t, f"{ans.name} to Alert 0x{word:08x}" + (", a PPS APDO in the VIF"
+                                                                  if ans.name == "Not_Supported" else ""))]
+
+
+def ext_alert(case, source, ext_type, check):
+    """SRC3.15/SNK3.9: Alert with an Extended Alert Event; Not_Supported or
+    Get_Status ends it, else the UUT must take a new negotiation."""
+    if not source:
+        case.sink_tx_ng()
+    ans, fr = ask(case, source, "Alert", [1 << 31 | ext_type], timeout=T["tSenderResponse"][1] / 1e6)
+    if not source:
+        case.emu.run(T["tSrcHoldsBus"] / 1e6)
+        case.tester.set("rp", "3.0")
+    if is_(ans, "Not_Supported", "Get_Status"):
+        case.emu.run(0.2)
+        return []
+    case.emu.run(0.05)
+    m = case.tester.trace.mark()
+    if source:
+        case.tester.set("rdo", hex(pd.rdo_fixed(1, 100, no_suspend=True)))
+        case.tester.send("Request")
+        fr = case.until(m, "uut", "PS_RDY", 0.6)
+        req = first(fr, "partner", "Request")
+        a = case.answer(fr, req) if req else None
+        ok, what = is_(a, "Accept", "Wait"), f"{named(a)} to the Request after the Alert"
+    else:
+        case.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500, drp=True, unconstrained=True)))
+        case.tester.send("Source_Capabilities")
+        fr = case.until(m, "uut", "Request", 0.2)
+        a = first(fr, "uut", "Request")
+        ok, what = a is not None, "no Request to Source_Capabilities after the Alert"
+    case.emu.run(0.5)
+    return [] if ok else [F(check, a.t if a else 0, what)]
+
+
+def sido_problems(vif, objs, caps):
+    """TEST.PD.PROT.SRC3.14 #1/#4/#6 (the rules for non-EPR ports) on the
+    Source_Info objects; caps: the contract's Source_Capabilities (words)."""
+    if len(objs) != 2:
+        return [f"{len(objs)} data objects"]
+    s1, s2 = objs
+    typ, bad = vif.get("Port_Managed_Guaranteed_Type", 0), []
+    if s1 >> 31 != typ or s2 >> 31 != typ:
+        bad.append(f"Port Type {s1 >> 31}/{s2 >> 31}, the VIF says {typ}")
+    dps = s2 >> 30 & 1
+    if dps and s2 >> 31:
+        bad.append("DPS Port with Port Type 1")
+    if dps != bool(vif.get("DPS_Supported")):
+        bad.append(f"DPS Port {dps}")
+    if s1 >> 24 & 0x7F or s2 >> 18 & 0xFFF:
+        bad.append("reserved bits")
+    mx, present, reported = s1 >> 16 & 0xFF, s1 >> 8 & 0xFF, s1 & 0xFF
+    if mx != vif.get("PD_Power_As_Source", 0) // 1000:
+        bad.append(f"Port Maximum PDP {mx} W, the VIF says {vif.get('PD_Power_As_Source', 0) // 1000}")
+    if present > mx:
+        bad.append(f"Port Present PDP {present} W above the maximum")
+    fixed = [pd.pdo(w) for w in caps if pd.pdo(w)["kind"] == "fixed"]
+    top = max(fixed, key=lambda p: p["mv"]) if fixed else None
+    pdp = top["mv"] * top["ma"] // 1000000 if top else None
+    if reported > mx or reported != pdp:
+        bad.append(f"Port Reported PDP {reported} W, the contract's capabilities give {pdp}")
+    guaranteed = s2 & 0x1FF
+    if guaranteed != vif.get("PD_Power_As_Source_Guaranteed", 0) // 1000:
+        bad.append(f"Port Guaranteed PDP {guaranteed} W, the VIF says "
+                   f"{vif.get('PD_Power_As_Source_Guaranteed', 0) // 1000}")
+    if typ == 1 and (mx != present or (s2 >> 9 & 0x1FF) != guaranteed or (pdp or 0) < guaranteed):
+        bad.append("a guaranteed port's PDPs differ")
+    return bad
+
+
+
+def _src3_3(case, source):
+    ans, _ = ask(case, source, "Get_Source_Cap_Extended")
+    return [] if is_(ans, "Not_Supported", "Source_Capabilities_Extended") else [
+        F("TEST.PD.PROT.SRC3.3#1", ans.t if ans else 0, f"{named(ans)} to Get_Source_Cap_Extended")]
+
+
+def _snk3_1(case, source):
+    case.sink_tx_ng()
+    ans, _ = ask(case, source, "Get_Source_Cap_Extended")
+    return [] if is_(ans, "Not_Supported", "Source_Capabilities_Extended") else [
+        F("TEST.PD.PROT.SNK3.1#1", ans.t if ans else 0, f"{named(ans)} to Get_Source_Cap_Extended")]
+
+
+def _src3_12(case, source):
+    ans, fr = ask(case, source, "FR_Swap")
+    if case.vif.get("FR_Swap_Reqd_Type_C_Current_As_Initial_Source", 0) == 0:
+        return [] if is_(ans, "Not_Supported") else [
+            F("TEST.PD.PROT.SRC3.12#1", ans.t if ans else 0, f"{named(ans)} to FR_Swap, the port has no FR_Swap")]
+    hr = first(fr, "uut", "Hard_Reset")
+    return [] if hr else [F("TEST.PD.PROT.SRC3.12#1", 0, "no Hard Reset to FR_Swap without signalling")]
+
+
+# PD3 tests that run in both roles: name -> fn(case, source)
+PD3_BOTH = {"ALL3.2": all3_2, "ALL3.3": all3_3, "ALL3.4": all3_4, "ALL3.7": all3_7, "ALL3.8": all3_8,
+            "PORT3.1": port3_1, "PORT3.2": port3_2, "PORT3.3": port3_3, "PORT3.4": port3_4,
+            "PORT3.5": port3_5, "PORT3.6": port3_6}
+PD3_SRC = {"SRC3.3": _src3_3, "SRC3.12": _src3_12, "SRC3.14": "src3_14",
+           "SRC3.4": lambda c, s: alert(c, s, 1 << 29, ("Get_Status",), T["tSenderResponse"][0],
+                                        "TEST.PD.PROT.SRC3.4#1"),
+           "SRC3.5": lambda c, s: alert(c, s, 1 << 25 | 1 << 20, ("Get_Status", "Get_Battery_Status"),
+                                        T["tCtsAfterLastPoint"], "TEST.PD.PROT.SRC3.5#2"),
+           "SRC3.15": lambda c, s: ext_alert(c, s, 4, "TEST.PD.PROT.SRC3.15#1"),
+           **{k + "/src": v for k, v in PD3_BOTH.items()}}
+PD3_SNK = {"SNK3.1": _snk3_1, "SNK3.6": "snk3_6",
+           "SNK3.2": lambda c, s: alert(c, s, 1 << 27, ("Get_Status",), T["tReceiverResponse"],
+                                        "TEST.PD.PROT.SNK3.2#1"),
+           "SNK3.3": lambda c, s: alert(c, s, 1 << 25 | 1 << 20, ("Get_Battery_Status",), T["tReceiverResponse"],
+                                        "TEST.PD.PROT.SNK3.3#1"),
+           "SNK3.9": lambda c, s: ext_alert(c, s, 1, "TEST.PD.PROT.SNK3.9#1"),
+           **{k + "/snk": v for k, v in PD3_BOTH.items()}}
+FULL_SET.update(PD3_SRC, PD3_SNK)
+
+
+def _src3_14(self):
+    """Get_Source_Info after three bring-ups: Ra, a 5 A cable, a cable that
+    does not answer (all three alike here: the UUT never powers the cable)."""
+    out = []
+    for i, (fmt, info) in enumerate((("#2", "#1"), ("#3", "#4"), ("#5", "#6"))):
+        if i:
+            self.tester.set("partner", "none")
+            self.emu.run(0.7)
+        self.tester.set("cable_ma", 5000 if i == 1 else 3000)
+        fails, mark = self.tester.bring_up_source_uut(self.REV)
+        out += fails
+        caps = self.tester.trace.frames(mark, "uut", "Source_Capabilities")
+        ans, _ = ask(self, True, "Get_Source_Info")
+        P = "TEST.PD.PROT.SRC3.14"
+        if not is_(ans, "Source_Info"):
+            out.append(F(P + fmt, ans.t if ans else 0, f"{named(ans)} to Get_Source_Info (Has_Invariant_PDOs "
+                         f"{self.vif.get('Has_Invariant_PDOs')})"))
+        else:
+            bad = sido_problems(self.vif, ans.objects, caps[-1].objects if caps else [])
+            if bad:
+                out.append(F(P + info, ans.t, "Source_Info " + " ".join(f"{w:08x}" for w in ans.objects) + ": "
+                             + ", ".join(bad)))
+        self.emu.run(0.1)
+        out += self.checks(mark)
+    return out
+
+
+UutSourceTest.src3_14 = _src3_14
+
+
 @with_gaps
 class UutSinkTest(CtsCase):
     """The UUT as the sink."""
@@ -1447,10 +1901,283 @@ def _add_scenario_tests(cls):
         setattr(cls, "test_" + name.lower().replace(".", "_").replace("/", "_"), _scenario_test(name))
 
 
+def _snk3_6(self):
+    """Source_Capabilities with Specification Revision 11b from the start:
+    the UUT's Request all the same (at its own revision)."""
+    self.tester.set("rev", 4)
+    self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500, unconstrained=True)))
+    mark = self.tester.trace.mark()
+    self.tester.set("partner", "src")
+    fr = self.until(mark, "uut", "Request", 2.0)
+    out = [] if first(fr, "uut", "Request") else [F("TEST.PD.PROT.SNK3.6#1", 0, "no Request to Source_Capabilities "
+                                                    "of revision 11b")]
+    self.emu.run(0.3)
+    return out + self.checks(mark)
+
+
+UutSinkTest.snk3_6 = _snk3_6
+
+# --- PPS (SRC3.7-3.10 after BU.4, SNK3.5 after BU.5) --------------------------
+
+def run_to(case, t_us):
+    """Runs until trace time t_us (no further if it has passed)."""
+    case.emu.run(max(0.001, t_us / 1e6 - case.emu.now()))
+
+
+def pps_bring_up(case):
+    """COMMON.PROC.BU.4: BU.1 with a Request for the PPS APDO, 5 V 1 A.
+    Returns (failures, mark, the APDO's position or None: no PPS, the test
+    stops)."""
+    vpos = next((i + 1 for i, w in enumerate(case.vif.src_caps) if pd.pdo(w)["kind"] == "pps"), 1)
+    out, mark = case.tester.bring_up_source_uut(case.REV, pd.rdo_pps(vpos, 5000, 1000, no_suspend=True), "BU.4")
+    caps = first(case.tester.trace.frames(mark), "uut", "Source_Capabilities")
+    pos = next((i + 1 for i, w in enumerate(caps.objects) if pd.pdo(w)["kind"] == "pps"), None) if caps else None
+    if pos is None:
+        out.append(F("COMMON.PROC.BU.4", caps.t if caps else 0, "no PPS APDO in Source_Capabilities, the VIF has "
+                     "one: the PPS test stops here"))
+    return out, mark, pos
+
+
+def pps_request(case, mark, rdo, test, n_txok, n_answer, n_ps_rdy):
+    """The tester's Request (rdo) now: sent at SinkTxOK (n_txok), answered
+    Accept, Reject (a warning: stop) or Wait (again every tSinkRequest),
+    PS_RDY within tSrcTransReq (n_ps_rdy). Returns (failures, the UUT's
+    GoodCRC to the last Request or None)."""
+    P = "TEST.PD.PROT." + test
+    out = []
+    for _ in range(1 + pd.N["nCtsWaitCount"]):
+        case.tester.set("rdo", hex(rdo))
+        m = case.tester.trace.mark()
+        case.tester.send("Request")
+        fr = case.until(m, "uut", "PS_RDY", 0.6)
+        req = first(fr, "partner", "Request")
+        if req is None:
+            return out + [F(P + n_txok, 0, "the tester could not send its Request")], None
+        if "Rp-3.0A" not in (case.ours_at(mark, req.t) or []):
+            out.append(F(P + n_txok, req.t, f"the UUT presents {case.ours_at(mark, req.t)}, not SinkTxOK"))
+        ans = case.answer(fr, req)
+        if not is_(ans, "Accept", "Reject", "Wait"):
+            return out + [F(P + n_answer, ans.t if ans else req.end, f"{named(ans)} to the Request")], None
+        if ans.name == "Reject":
+            return out, None  # a warning in the CTS
+        if ans.name == "Accept":
+            g = goodcrc_to(fr, ans)
+            ps = first(fr, "uut", "PS_RDY", ans.end)
+            if g is None or ps is None or ps.t - g.end > T["tSrcTransReq"]:
+                out.append(F(P + n_ps_rdy, ps.t if ps else ans.end, "no PS_RDY within tSrcTransReq of the Accept"))
+            return out, goodcrc_to(fr, req)
+        case.emu.run(T["tSinkRequest"] / 1e6)
+    return out + [F(P + n_answer, 0, f"Wait {pd.N['nCtsWaitCount']} times")], None
+
+
+def no_hard_reset(case, mark, after, until, check):
+    hr = [f for f in case.tester.trace.frames(mark) if f.sender == "uut" and f.name == "Hard_Reset"
+          and after <= f.t <= until]
+    return [F(check, hr[0].t, f"Hard Reset {ms(hr[0].t - after)} after the GoodCRC to the Request")] if hr else []
+
+
+def last_request_goodcrc(case, mark):
+    fr = case.tester.trace.frames(mark)
+    reqs = [f for f in fr if f.sender == "partner" and f.name == "Request"]
+    return goodcrc_to(fr, reqs[-1]) if reqs else None
+
+
+def _src3_7(self):
+    out, mark, pos = pps_bring_up(self)
+    if pos is None:
+        return out + self.checks(mark)
+    ans, _ = ask(self, True, "Get_PPS_Status")
+    if not is_(ans, "PPS_Status"):
+        return out + [F("TEST.PD.PROT.SRC3.7#1", ans.t if ans else 0, f"{named(ans)} to Get_PPS_Status")] \
+            + self.checks(mark)
+    b = bytes(ans.data_block) + bytes(4)
+    mv, cur, flags = (b[0] | b[1] << 8), b[2], b[3]
+    vbus = self.vbus_events(mark)
+    actual = vbus[-1]["mv"] if vbus else 0
+    bad = []
+    if mv != 0xFFFF and abs(mv * 20 - actual) > actual * 3 // 100 + 20:
+        bad.append(f"Output Voltage {mv * 20} mV, VBUS {actual} mV")
+    if cur > 3 and cur != 0xFF:
+        bad.append(f"Output Current 0x{cur:02x}")
+    if flags & 1 or (flags >> 1) & 3 > 1 or flags & 0xF8:
+        bad.append(f"Real Time Flags 0x{flags:02x}")
+    if bad:
+        out.append(F("TEST.PD.PROT.SRC3.7#2", ans.t, "PPSSDB: " + ", ".join(bad)))
+    return out + self.checks(mark)
+
+
+def _src3_8(self, fixed_after=False):
+    """SRC3.8 (a second PPS Request at tPPSRequest) or SRC3.10 (a fixed one:
+    the SourcePPSCommTimer stops)."""
+    test = "SRC3.10" if fixed_after else "SRC3.8"
+    P = "TEST.PD.PROT." + test
+    out, mark, pos = pps_bring_up(self)
+    if pos is None:
+        return out + self.checks(mark)
+    g = last_request_goodcrc(self, mark)
+    run_to(self, g.end + T["tPPSRequest"])
+    out += no_hard_reset(self, mark, g.end, g.end + T["tPPSRequest"], P + "#1")
+    rdo = pd.rdo_fixed(1, 100, no_suspend=True) if fixed_after else pd.rdo_pps(pos, 5500, 1000, no_suspend=True)
+    fails, g2 = (pps_request(self, mark, rdo, test, "#2", "#3", "#6") if fixed_after
+                 else pps_request(self, mark, rdo, test, "#2", "#5", "#3"))
+    out += fails
+    if g2 is not None:
+        span = T["tPPSTimeout"][1] + T["tCtsHardReset"] if fixed_after else T["tPPSRequest"]
+        run_to(self, g2.end + span)
+        out += no_hard_reset(self, mark, g2.end, g2.end + span, P + "#4")
+    return out + self.checks(mark)
+
+
+def _src3_9(self):
+    """Three PPS Requests at tPPSRequest, then none: the UUT's Hard Reset
+    within tPPSTimeout."""
+    out, mark, pos = pps_bring_up(self)
+    if pos is None:
+        return out + self.checks(mark)
+    for _ in range(3):
+        g = last_request_goodcrc(self, mark)
+        run_to(self, g.end + T["tPPSRequest"])
+        fails, _ = pps_request(self, mark, pd.rdo_pps(pos, 5500, 1000, no_suspend=True), "SRC3.9", "#1", "#1", "#1")
+        out += fails
+    g = last_request_goodcrc(self, mark)
+    run_to(self, g.end + T["tPPSTimeout"][1] + 0.01e6)
+    hr = first(self.tester.trace.frames(mark), "uut", "Hard_Reset", g.end)
+    lo, hi = T["tPPSTimeout"]
+    if hr is None or not lo <= hr.t - g.end <= hi:
+        out.append(F("TEST.PD.PROT.SRC3.9#2", hr.t if hr else g.end, "no Hard Reset within tPPSTimeout of the last "
+                     "Request" + (f" ({ms(hr.t - g.end)})" if hr else "")))
+    self.emu.run(1.5)
+    return out + self.checks(mark, allow=("COMMON.CHECK.PD.5#2",))
+
+
+def _snk3_5(self):
+    """BU.5 (five PDOs, the last a PPS APDO 5-21 V 3 A); if the UUT asks for
+    PPS within 5 s, its Requests keep coming within tPPSRequest, also
+    through Waits."""
+    P = "TEST.PD.PROT.SNK3.5"
+    tst = self.tester
+    pdos = [pd.fixed_src_pdo(5000, 3000, drp=True, unconstrained=True)] + [pd.fixed_src_pdo(v, 3000) for v in
+                                                                           (9000, 15000, 20000)]
+    pdos.append(pd.pps_apdo(5000, 21000, 3000))
+    tst.set("rp", "3.0")
+    tst.set("pdos", ",".join(hex(w) for w in pdos))
+    mark = tst.trace.mark()
+    tst.set("partner", "src")
+    fr = self.until(mark, "uut", "Request", 2.0)
+    out = [] if first(fr, "uut", "Request") else [F("COMMON.PROC.BU.5#1", 0, "no Request")]
+    tst.wait(mark, lambda ev: any(f.sender == "uut" and f.name == "Request" and f.objects and f.objects[0] >> 28 == 5
+                                  for f in self.frames_of(ev)), 5.5)
+    fr = tst.trace.frames(mark)
+    pps = [f for f in fr if f.sender == "uut" and f.name == "Request" and f.objects and f.objects[0] >> 28 == 5]
+    if not pps:
+        self.emu.run(0.5)
+        return out + self.checks(mark)  # the sink does not ask for PPS: the test stops (CTS BU.5 step 11)
+    run_to(self, pps[0].end + T["tSrcTransReq"] + T["tCtsAfterLastPoint"])
+
+    def next_request(after_us):
+        g = goodcrc_to(tst.trace.frames(mark), after_us)
+        tst.wait(mark, lambda ev: first(self.frames_of(ev), "uut", "Request", after_us.end) is not None,
+                 (g.end + T["tPPSRequest"]) / 1e6 - self.emu.now() + 0.02 if g else 0.1)
+        nxt = first(tst.trace.frames(mark), "uut", "Request", after_us.end)
+        ok = g is not None and nxt is not None and nxt.t - g.end <= T["tPPSRequest"]
+        return nxt, ok, g
+
+    nxt, ok, _ = next_request(pps[-1])
+    if not ok:
+        return out + [F(P + "#1", nxt.t if nxt else 0, "no Request within tPPSRequest")] + self.checks(mark)
+    if nxt.objects[0] >> 28 != 5:
+        out.append(F(P + "#2", nxt.t, f"Request for object {nxt.objects[0] >> 28}, the PPS APDO is 5"))
+    # Waits for tPPSTimeout: no detach, Requests at least tSinkRequest apart after a Wait
+    tst.fault("rx:Request:wait")
+    t0 = nxt.end
+    run_to(self, t0 + T["tPPSTimeout"][1])
+    tst.fault("clear")
+    fr = tst.trace.frames(mark)
+    waits = [f for f in fr if f.sender == "partner" and f.name == "Wait" and f.t >= t0]
+    for w in waits:
+        again = first(fr, "uut", "Request", w.end)
+        if again is not None and again.t - w.end < T["tSinkRequest"]:
+            out.append(F(P + "#3", again.t, f"Request {ms(again.t - w.end)} after a Wait"))
+            break
+    if self.error_recovery(mark, t0) or any(e["ours"] == ["open", "open"] for e in tst.trace.events(mark)
+                                            if isinstance(e, dict) and e["ev"] == "cc" and e["t"] >= t0):
+        out.append(F(P + "#4", t0, "the UUT let go of Rd while its Requests got Wait"))
+    last = [f for f in fr if f.sender == "uut" and f.name == "Request"][-1]
+    nxt, ok, _ = next_request(last)
+    if not ok:
+        out.append(F(P + "#5", nxt.t if nxt else 0, "no Request within tPPSRequest after the Waits"))
+    self.emu.run(0.3)
+    return out + self.checks(mark)
+
+
+UutSourceTest.src3_7 = _src3_7
+UutSourceTest.src3_8 = _src3_8
+UutSourceTest.src3_9 = _src3_9
+UutSourceTest.src3_10 = lambda self: _src3_8(self, fixed_after=True)
+UutSinkTest.snk3_5 = _snk3_5
+PD3_SRC.update({"SRC3.7": "src3_7", "SRC3.8": "src3_8", "SRC3.9": "src3_9", "SRC3.10": "src3_10"})
+PD3_SNK.update({"SNK3.5": "snk3_5"})
+FULL_SET.update(PD3_SRC, PD3_SNK)
+
+
+# --- chunking (ALL3.5, ALL3.6) -------------------------------------------------
+
+def first_chunk(case, source):
+    """The first chunk of a 260-byte extended message of type 11111b, bytes
+    counting up; the UUT's answer (or None), the frames and the chunk."""
+    objs = pd.ext_objects(bytes(range(26)), size=260)
+    h = (0x1F | (not source) << 5 | pd.REV3 << 6 | (not source) << 8 | len(objs) << 12 | 1 << 15)
+    m = case.tester.trace.mark()
+    case.tester.send(",".join(hex(w) for w in [h, *objs]))
+    case.tester.wait(m, lambda ev: any(f.sender == "uut" and f.name != "GoodCRC" for f in case.frames_of(ev)), 0.08)
+    fr = case.tester.trace.frames(m)
+    chunk = first(fr, "partner", "Extended_0x1F")
+    return (case.answer(fr, chunk) if chunk else None), fr, chunk
+
+
+def chunking(case, source, test):
+    """ALL3.5 #2 / ALL3.6 #2: Not_Supported within tChunkingNotSupported
+    when the port has no chunking, a chunk request within
+    tChunkReceiverRequest when it has."""
+    P = "TEST.PD.PROT." + test
+    ans, fr, chunk = first_chunk(case, source)
+    if chunk is None:
+        return [F(P + "#2", 0, "the tester could not send the chunk")]
+    has = bool(case.vif.get("Chunking_Implemented_SOP"))
+    if is_(ans, "Not_Supported"):
+        dt = ans.t - chunk.end
+        lo, hi = T["tChunkingNotSupported"]
+        if has or not lo <= dt <= hi:
+            return [F(P + "#2", ans.t, f"Not_Supported {ms(dt)} after the chunk"
+                      + (", the VIF has chunking" if has else ", tChunkingNotSupported is 40-50 ms"))]
+        return []
+    if ans is not None and ans.name == "Extended_0x1F" and ans.ext_header and ans.ext_header >> 10 & 1:
+        if not has or ans.t - chunk.end > T["tChunkReceiverRequest"]:
+            return [F(P + "#2", ans.t, "a chunk request" + ("" if has else ", the VIF has no chunking"))]
+        return [F(P + "#2", ans.t, "a chunk request: the tester does not send further chunks yet")]
+    return [F(P + "#2", ans.t if ans else chunk.end, f"{named(ans)} to the first chunk")]
+
+
+PD3_BOTH_CHUNK = {"ALL3.5": lambda c, s: chunking(c, s, "ALL3.5"), "ALL3.6": lambda c, s: chunking(c, s, "ALL3.6")}
+PD3_SRC.update({k + "/src": v for k, v in PD3_BOTH_CHUNK.items()})
+PD3_SNK.update({k + "/snk": v for k, v in PD3_BOTH_CHUNK.items()})
+FULL_SET.update(PD3_SRC, PD3_SNK)
+
+
+
+def _add_pd3(cls, more):
+    """The PD3 tests of the full set join the class (a function: no test
+    class left in a module variable for unittest to find twice)."""
+    cls.SCENARIOS.update(more)
+    with_gaps(cls)
+
+
+_add_pd3(UutSourceTest, PD3_SRC)
+_add_pd3(UutSinkTest, PD3_SNK)
 _add_scenario_tests(UutSourceTest)
 _add_scenario_tests(UutSinkTest)
 
-REV3_ONLY = ("SRC3.", "SNK3.", "ALL3.")
+REV3_ONLY = ("SRC3.", "SNK3.", "ALL3.", "PORT3.")
 
 
 @full_only

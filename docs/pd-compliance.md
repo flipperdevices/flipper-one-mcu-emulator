@@ -103,4 +103,10 @@ The whole core runs at revision 3: BU.1, BU.2; PROT.ALL.1-5 and ALL3.1 in
 both roles; SRC.2-6, 9-11, 13, SRC3.1, 3.2, 3.6; SNK.3-9, 12-14, SNK3.4.
 The full set runs it again with the tester at revision 2.0 (Rev2Src,
 Rev2Snk; all but the `*3.x` tests), classes `Uut*Rev2Test`, and adds, at
-both revisions, SRC.1, 7, 8, 12 and SNK.1, 2, 10, 11 (`FULL_SET`).
+both revisions, SRC.1, 7, 8, 12 and SNK.1, 2, 10, 11, and at revision 3
+SRC3.3-3.5, 3.7-3.10, 3.12, 3.14, 3.15, SNK3.1-3.3, 3.5, 3.6, 3.9 and
+ALL3.2-3.8, PORT3.1-3.6 in both roles (`FULL_SET`; ALL3.5 and 3.6 up to
+the first chunk's answer, as the VIF has no chunking). The PPS
+timer tests wait out tPPSRequest and tPPSTimeout (10-15 s each) when the
+port offers PPS; SNK3.5 stops, as the CTS says, if the sink does not ask
+for the PPS APDO within 5 s.
