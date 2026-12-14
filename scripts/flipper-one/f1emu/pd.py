@@ -229,6 +229,47 @@ def rdo_fixed(pos, op_ma, max_ma=None, mismatch=False, usb_comms=False, no_suspe
             | (epr << 22) | ((op_ma // 10) << 10) | (max_ma // 10))
 
 
+def rdo_pps(pos, mv, ma, mismatch=False, usb_comms=False, no_suspend=False, unchunked=False, epr=False):
+    return ((pos << 28) | (mismatch << 26) | (usb_comms << 25) | (no_suspend << 24) | (unchunked << 23)
+            | (epr << 22) | ((mv // 20) << 9) | (ma // 50))
+
+
+def sdb(block):
+    """Status data block, SOP (PD R3.2 table 6.60)."""
+    b = bytes(block) + bytes(max(0, 7 - len(block)))
+    return {"temp": b[0], "input": b[1], "battery_input": b[2], "events": b[3], "temp_status": b[4],
+            "power_status": b[5], "power_state_change": b[6]}
+
+
+def sdb_problems(block, source, src_pdos, cable_5a):
+    """TEST.PD.PROT.ALL3.1#4 a: what is wrong in a SOP Status data block."""
+    d = sdb(block)
+    bad = []
+    if d["input"] & 0xE1:
+        bad.append(f"Present Input 0x{d['input']:02x}: reserved bits")
+    if not d["input"] & 0x08 and d["battery_input"]:
+        bad.append("Present Battery Input without Internal Power from Battery")
+    if d["events"] & 0xE1:
+        bad.append(f"Event Flags 0x{d['events']:02x}: reserved bits")
+    if d["temp_status"] & 0xF9:
+        bad.append(f"Temperature Status 0x{d['temp_status']:02x}: reserved bits")
+    if d["events"] & 0x04 and (d["temp_status"] >> 1) & 3 != 3:
+        bad.append("OTP event without Over Temperature")
+    ps = d["power_status"]
+    if source:
+        if ps & 0xC1:
+            bad.append(f"Power Status 0x{ps:02x}: reserved bits")
+        over_3a = any(pdo(w)["kind"] == "fixed" and pdo(w)["ma"] > 3000 for w in src_pdos)
+        if bool(ps & 2) != (over_3a and not cable_5a):
+            bad.append(f"Power Status bit 1 (limited by the cable) {ps >> 1 & 1}")
+    elif ps:
+        bad.append(f"Power Status 0x{ps:02x} as a sink")
+    psc = d["power_state_change"]
+    if psc & 0xC0 or (psc & 7) >= 7 or (psc >> 3 & 7) >= 4:
+        bad.append(f"Power State Change 0x{psc:02x}")
+    return bad
+
+
 def scedb(block):
     """Source_Capabilities_Extended data block (PD R3.2 table 6.58)."""
     b = bytes(block) + bytes(max(0, 25 - len(block)))
@@ -262,6 +303,7 @@ T = {
     "tSrcRecover": (660 * MS, 1000 * MS), "tSrcTurnOn": 275 * MS, "tSinkTx": (16 * MS, 20 * MS),
     "tSinkRequest": 100 * MS, "tSrcHoldsBus": 50 * MS, "tSinkDelay": 5 * MS,
     "tChunkingNotSupported": (40 * MS, 50 * MS), "tHardResetComplete": (4 * MS, 5 * MS),
+    "tHardReset": 5 * MS, "tSoftReset": 15 * MS, "tSendHardReset": 15 * MS,
     "tCtsAfterLastPoint": 500 * MS, "tCtsGoodCRC": 10 * MS, "tCtsHardReset": 15 * MS,
 }
 N = {"nRetryCount": 2, "nRetryCountRev2": 3, "nHardResetCount": 2, "nCapsCount": 50, "nBusyCount": 5,
@@ -894,6 +936,14 @@ class Tester:
 
     def set(self, name, value):
         self.emu.dev_set("pio", self.PIO_ADDR, name, value)
+
+    def send(self, name):
+        """The partner sends `name` now (its `send` setting)."""
+        self.set("send", name)
+
+    def fault(self, rule):
+        """A fault rule of the partner (`clear` drops them all)."""
+        self.set("fault", rule)
 
     def reset(self, rev=3):
         """Nothing plugged, the partner's defaults, revision `rev`."""
