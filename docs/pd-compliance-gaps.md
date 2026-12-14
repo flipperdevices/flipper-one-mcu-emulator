@@ -47,6 +47,8 @@ unexpectedly, the firmware is fixed and both lines go.
 | Get_Sink_Cap_Extended gets Not_Supported; a port that can sink must answer it | `ucsi_ppm_pe.c` | TEST.PD.PROT.PORT3.1#1 to 3.4#1 | `test_gap_port3_1_snk_port3_1_1` and the like |
 | No PPS APDO offered (the VIF has PPS 5-11 V): the PPS tests stop at the bring-up | `pd.c` PDOs | COMMON.PROC.BU.4 | `test_gap_src3_7_proc_bu_4` and the like |
 | A chunk of a long extended message gets Not_Supported ~2 ms after it, not after tChunkingNotSupported (40-50 ms) | `ucsi_ppm_pe.c` / PRL | TEST.PD.PROT.ALL3.5#2, ALL3.6#2 | `test_gap_all3_5_src_all3_5_2`, `test_gap_all3_6_src_all3_6_2` |
+| Discover Identity gets a NAK (every structured VDM does), the VIF answers it as DFP and UFP | `ucsi_ppm_pe.c` `pe_reply_vdm_nak` | TEST.PD.VDM.SRC.1#2, SNK.1#1 | `test_gap_vdm_src_1_vdm_src_1_2`, `test_gap_vdm_snk_1_vdm_snk_1_1` |
+| Attention gets a NAK; nothing answers Attention | `ucsi_ppm_pe.c` `pe_reply_vdm_nak` | TEST.PD.VDM.SRC.1#4, SNK.1#7 | `test_gap_vdm_src_1_vdm_src_1_4`, `test_gap_vdm_snk_1_vdm_snk_1_7` |
 
 At revision 2.0 (`F1EMU_CTS=full`, scenario keys with `@rev2`):
 
@@ -54,6 +56,7 @@ At revision 2.0 (`F1EMU_CTS=full`, scenario keys with `@rev2`):
 |---|---|---|---|
 | nRetryCount is 2 at any revision; 2.0 wants 3 | `lib/usb/src/ucsi_ppm_tc.c` `UCSI_PPM_TC_PD_RETRIES` | TEST.PD.PROT.ALL.2#5, #15, #18 | `test_gap_all_2_src_rev2_all_2_5`, `_15`, `_18` |
 | After a Hard Reset the first Source_Capabilities keep revision 2.0, not the port's highest | `ucsi_ppm_pe.c` `pe_restart_after_hard_reset` | COMMON.CHECK.PD.2#1 | `test_gap_all_4_src_rev2_pd_2_1` |
+| An unstructured VDM gets Reject, where revision 2.0 ignores it | `ucsi_ppm_pe.c` | TEST.PD.VDM.SNK.7#1 | `test_gap_vdm_snk_7_rev2_vdm_snk_7_1` |
 
 A gap shows in every test that meets it (the PDO gaps in all source tests);
 its own `test_gap_*` looks at the one scenario named.

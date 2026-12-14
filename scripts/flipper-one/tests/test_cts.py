@@ -147,6 +147,16 @@ GAPS = {
         "ChunkingNotSupportedTimer (tChunkingNotSupported, 40-50 ms)",
     ("ALL3.6/src", "TEST.PD.PROT.ALL3.6#2"):
         "Not_Supported to a chunk at once, as ALL3.5#2",
+    ("VDM.SRC.1", "TEST.PD.VDM.SRC.1#2"):
+        "Discover Identity gets a NAK (every structured VDM does); Responds_To_Discov_SOP_DFP is YES",
+    ("VDM.SRC.1", "TEST.PD.VDM.SRC.1#4"):
+        "Attention gets a NAK; nothing answers Attention",
+    ("VDM.SNK.1", "TEST.PD.VDM.SNK.1#1"):
+        "Discover Identity gets a NAK; Responds_To_Discov_SOP_UFP is YES",
+    ("VDM.SNK.1", "TEST.PD.VDM.SNK.1#7"):
+        "Attention gets a NAK, as VDM.SRC.1#4",
+    ("VDM.SNK.7@rev2", "TEST.PD.VDM.SNK.7#1"):
+        "an unstructured VDM gets Reject at revision 2.0, where it is ignored",
     ("SNK.14", "TEST.PD.PROT.SNK.14#1"):
         "the first Source_Capabilities 1 ms after VBUS get a GoodCRC (AUTO_CRC on) long before the policy "
         "engine answers: the Request comes about 760 ms later",
@@ -369,7 +379,7 @@ def with_gaps(cls):
     for (key, check), reason in GAPS.items():
         name = key[:len(key) - len(cls.TAG)] if cls.TAG and key.endswith(cls.TAG) else (None if cls.TAG else key)
         if name in cls.SCENARIOS:
-            slug = (key + "_" + check.replace("COMMON.CHECK.", "").replace("TEST.PD.PROT.", "")
+            slug = (key + "_" + check.replace("COMMON.CHECK.", "").replace("TEST.PD.PROT.", "").replace("TEST.PD.", "")
                     .replace("COMMON.PROC.", "proc_")).replace(".", "_").replace("#", "_").replace("/", "_").replace("@", "_")
             setattr(cls, "test_gap_" + slug.lower(), _gap_test(name, check, reason))
     return cls
@@ -2161,6 +2171,204 @@ def chunking(case, source, test):
 PD3_BOTH_CHUNK = {"ALL3.5": lambda c, s: chunking(c, s, "ALL3.5"), "ALL3.6": lambda c, s: chunking(c, s, "ALL3.6")}
 PD3_SRC.update({k + "/src": v for k, v in PD3_BOTH_CHUNK.items()})
 PD3_SNK.update({k + "/snk": v for k, v in PD3_BOTH_CHUNK.items()})
+FULL_SET.update(PD3_SRC, PD3_SNK)
+
+
+# --- structured VDMs (CTS 5.5, 5.6) --------------------------------------------
+
+VDM_ACK, VDM_NAK, VDM_BUSY = 1, 2, 3
+
+
+def svdm(case, cmd, svid=0xFF00, ver=None, minor=0, pos=0):
+    """A structured VDM header, a request; SVDM version 2.x at revision 3,
+    1.0 at revision 2.0 unless `ver` (major field) is given."""
+    ver = (1 if case.REV == 3 else 0) if ver is None else ver
+    return svid << 16 | 1 << 15 | ver << 13 | minor << 11 | pos << 8 | cmd
+
+
+def vdm_ask(case, source, hdr, vdos=(), timeout=0.06):
+    """The tester's VDM; the UUT's answer (or None) and, if it is a VDM,
+    its command type."""
+    ans, fr = ask(case, source, "Vendor_Defined", [hdr, *vdos], timeout=timeout)
+    kind = (ans.objects[0] >> 6) & 3 if is_(ans, "Vendor_Defined") and ans.objects else None
+    return ans, kind, fr
+
+
+def svdm_supported(case):
+    v = case.vif.get
+    return bool(v("Responds_To_Discov_SOP_UFP") or v("Responds_To_Discov_SOP_DFP") or v("Attempts_Discov_SOP"))
+
+
+def id_problems(case, objs):
+    """TEST.PD.VDM.SRC.1#3 / SNK.1#2: a Discover Identity ACK against the VIF."""
+    v, bad = case.vif.get, []
+    rev3 = case.REV == 3
+    if len(objs) < 4:
+        return [f"{len(objs)} objects"]
+    idh, cert, prod = objs[1], objs[2], objs[3]
+    ufp, dfp = v("Product_Type_UFP_SOP", 0), v("Product_Type_DFP_SOP", 0)
+    want_n = (7 if ufp in (1, 2) and dfp in (1, 2, 3) else 5 if ufp or dfp else 4) if rev3 else (5 if ufp == 5 else 4)
+    if len(objs) != want_n:
+        bad.append(f"{len(objs)} objects, {want_n} expected")
+    if len(objs) == 7 and objs[5]:
+        bad.append("the pad VDO is not 0")
+    if idh >> 31 != bool(v("Data_Capable_As_USB_Host_SOP")) or (idh >> 30 & 1) != bool(v("Data_Capable_As_USB_Device_SOP")):
+        bad.append("USB host/device bits")
+    if (idh >> 27 & 7) != ufp:
+        bad.append(f"Product Type (UFP) {idh >> 27 & 7}, the VIF says {ufp}")
+    if (idh >> 26 & 1) != bool(v("Modal_Operation_Supported_SOP")):
+        bad.append("Modal Operation Supported")
+    if rev3:
+        if (idh >> 23 & 7) != dfp:
+            bad.append(f"Product Type (DFP) {idh >> 23 & 7}, the VIF says {dfp}")
+        if (idh >> 21 & 3) != v("ID_Header_Connector_Type_SOP", 0):
+            bad.append("Connector Type")
+        if idh >> 16 & 0x1F:
+            bad.append("reserved bits 20..16")
+    elif idh >> 16 & 0x3FF:
+        bad.append("reserved bits 25..16")
+    if idh & 0xFFFF != v("USB_VID_SOP"):
+        bad.append(f"VID 0x{idh & 0xFFFF:04x}")
+    if cert != v("XID_SOP", 0):
+        bad.append(f"Cert Stat 0x{cert:08x}")
+    if prod != (v("PID_SOP", 0) << 16 | v("bcdDevice_SOP", 0)):
+        bad.append(f"Product VDO 0x{prod:08x}")
+    return bad
+
+
+def discover_identity(case, source, check_ack, check_fields):
+    """Discover Identity (BUSY: again every tVDMBusy, nBusyCount times); the
+    answer expected by Responds_To_Discov_SOP_DFP/UFP."""
+    for _ in range(pd.N["nBusyCount"]):
+        ans, kind, _ = vdm_ask(case, source, svdm(case, 1))
+        if kind != VDM_BUSY:
+            break
+        case.emu.run(0.05)
+    dfp = source  # no data role swap in these tests
+    if case.REV == 2 and dfp:
+        return [] if kind == VDM_NAK else [F(check_ack, ans.t if ans else 0, f"{named(ans)} (VDM {kind}) to "
+                                             "Discover Identity, a DFP at revision 2.0 NAKs")]
+    responds = case.vif.get("Responds_To_Discov_SOP_DFP" if dfp else "Responds_To_Discov_SOP_UFP")
+    if kind == VDM_ACK:
+        if not responds:
+            return [F(check_ack, ans.t, "ACK to Discover Identity, Responds_To_Discov is NO")]
+        bad = id_problems(case, ans.objects)
+        return [F(check_fields, ans.t, "Discover Identity ACK: " + ", ".join(bad))] if bad else []
+    return [F(check_ack, ans.t if ans else 0, f"{named(ans)} (VDM {kind}) to Discover Identity, "
+              f"Responds_To_Discov is {'YES' if responds else 'NO'}")] if responds or kind != VDM_NAK else []
+
+
+def attention(case, source, check):
+    """An Attention: no answer within tCtsSenderResponse."""
+    ans, _, fr = vdm_ask(case, source, svdm(case, 6, svid=0xFF01, pos=1), timeout=T["tCtsSenderResponse"] / 1e6)
+    att = first(fr, "partner", "Vendor_Defined")
+    if ans is not None and att is not None and ans.t - att.end <= T["tCtsSenderResponse"] and svdm_supported(case):
+        return [F(check, ans.t, f"{ans.name} to Attention")]
+    return []
+
+
+def version_echo(case, source, test):
+    """SRC.3 / SNK.8: Discover Identity at SVDM 1.0 (and 2.0 at revision 3):
+    the answer uses the version it got."""
+    out = []
+    for i, (major, minor) in enumerate(((0, 0), (1, 0)) if case.REV == 3 else ((0, 0),)):
+        ans, kind, _ = vdm_ask(case, source, svdm(case, 1, ver=major, minor=minor))
+        check = f"TEST.PD.VDM.{test}#{i + 1}"
+        if kind is None:
+            if svdm_supported(case) or not (ans is None if case.REV == 2 else is_(ans, "Not_Supported")):
+                out.append(F(check, ans.t if ans else 0, f"{named(ans)} to Discover Identity at SVDM {major + 1}.{minor}"))
+            continue
+        got = ans.objects[0] >> 11 & 0xF
+        if got != (major << 2 | minor):
+            out.append(F(check, ans.t, f"answer at SVDM {(got >> 2) + 1}.{got & 3}, asked at {major + 1}.{minor}"))
+    return out
+
+
+def _vdm_src1(case, source):
+    return (discover_identity(case, source, "TEST.PD.VDM.SRC.1#" + ("2" if case.REV == 3 else "1"),
+                              "TEST.PD.VDM.SRC.1#3") + attention(case, source, "TEST.PD.VDM.SRC.1#4"))
+
+
+def _vdm_src2(case, source):
+    ans, kind, _ = vdm_ask(case, source, svdm(case, 1, svid=0xEEEE))
+    if kind != VDM_NAK or ans.objects[0] >> 16 != 0xEEEE:
+        return [F("TEST.PD.VDM.SRC.2#1", ans.t if ans else 0, f"{named(ans)} (VDM {kind}) to Discover Identity "
+                  "with SVID 0xEEEE, want a NAK with that SVID")]
+    return []
+
+
+def _discover_svids(case, source, check):
+    """Discover SVIDs: NAK with no modal operation, ACK with it. Returns
+    (failures, the ACK or None)."""
+    for _ in range(pd.N["nBusyCount"]):
+        ans, kind, _ = vdm_ask(case, source, svdm(case, 2))
+        if kind != VDM_BUSY:
+            break
+        case.emu.run(0.05)
+    modal = bool(case.vif.get("Modal_Operation_Supported_SOP"))
+    if kind == VDM_NAK and not modal or kind == VDM_ACK and modal:
+        return [], ans if kind == VDM_ACK else None
+    return [F(check, ans.t if ans else 0, f"{named(ans)} (VDM {kind}) to Discover SVIDs, "
+              f"Modal_Operation_Supported_SOP is {'YES' if modal else 'NO'}")], None
+
+
+def _vdm_snk1(case, source):
+    out = discover_identity(case, source, "TEST.PD.VDM.SNK.1#1", "TEST.PD.VDM.SNK.1#2")
+    fails, ack = _discover_svids(case, source, "TEST.PD.VDM.SNK.1#3")
+    out += fails
+    if ack is not None:
+        svids = [s for w in ack.objects[1:] for s in (w >> 16, w & 0xFFFF) if s]
+        want = [s for s in (case.vif.get("SVID_SOP"),) if s]
+        if not case.vif.get("Num_SVIDs_Min_SOP", 0) <= len(svids) <= case.vif.get("Num_SVIDs_Max_SOP", 0) \
+                or svids != want:
+            out.append(F("TEST.PD.VDM.SNK.1#4", ack.t, f"SVIDs {[hex(s) for s in svids]}"))
+    return out + attention(case, source, "TEST.PD.VDM.SNK.1#7")
+
+
+def _vdm_snk2(case, source):
+    fails, ack = _discover_svids(case, source, "TEST.PD.VDM.SNK.2#1")
+    if ack is None:
+        return fails
+    svid = ack.objects[1] >> 16 if len(ack.objects) > 1 else 0xFF01
+    ans, kind, fr = vdm_ask(case, source, svdm(case, 5, svid=svid, pos=1))
+    req = first(fr, "partner", "Vendor_Defined")
+    g = goodcrc_to(fr, req) if req else None
+    if kind != VDM_NAK or g is None or ans.t - g.end > 25 * pd.MS:
+        fails.append(F("TEST.PD.VDM.SNK.2#2", ans.t if ans else 0, f"{named(ans)} (VDM {kind}) to Exit Mode "
+                       "without entering, want a NAK within tVDMExitMode"))
+    return fails
+
+
+def _vdm_snk5(case, source):
+    """DR_Swap in modal operation: runs to Discover SVIDs; the modal part
+    needs Modal_Operation_Supported_SOP YES."""
+    fails, _ = _discover_svids(case, source, "TEST.PD.VDM.SNK.5#1")
+    return fails
+
+
+def _vdm_snk6(case, source):
+    ans, kind, _ = vdm_ask(case, source, svdm(case, 1, ver=3))
+    if kind is None and svdm_supported(case):
+        return [F("TEST.PD.VDM.SNK.6#1", ans.t if ans else 0, f"{named(ans)} to Discover Identity at SVDM version 3")]
+    return []
+
+
+def _vdm_snk7(case, source):
+    ans, _, fr = vdm_ask(case, source, 0x12340000)  # unstructured, the tester's VID
+    if case.REV == 3:
+        ok = is_(ans, "Not_Supported")
+    else:
+        ok = ans is None
+    return [] if ok else [F("TEST.PD.VDM.SNK.7#1", ans.t if ans else 0, f"{named(ans)} to an unstructured VDM, want "
+                            + ("Not_Supported" if case.REV == 3 else "nothing"))]
+
+
+VDM_SRC = {"VDM.SRC.1": _vdm_src1, "VDM.SRC.2": _vdm_src2,
+           "VDM.SRC.3": lambda c, s: version_echo(c, s, "SRC.3")}
+VDM_SNK = {"VDM.SNK.1": _vdm_snk1, "VDM.SNK.2": _vdm_snk2, "VDM.SNK.5": _vdm_snk5, "VDM.SNK.6": _vdm_snk6,
+           "VDM.SNK.7": _vdm_snk7, "VDM.SNK.8": lambda c, s: version_echo(c, s, "SNK.8")}
+PD3_SRC.update(VDM_SRC)
+PD3_SNK.update(VDM_SNK)
 FULL_SET.update(PD3_SRC, PD3_SNK)
 
 
