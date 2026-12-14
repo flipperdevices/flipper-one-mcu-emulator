@@ -78,5 +78,7 @@ void mm_typec_pd_partner_flush(mm_bool keep_goodcrc);
  * source (Rp, VBUS its own) or a sink (Rd) without detaching. */
 void mm_typec_hold(mm_u64 t, mm_bool on);
 void mm_typec_partner_become(mm_u64 t, int role);
+/* The PD partner's VCONN changed (a VCONN_Swap, a Hard Reset). */
+void mm_typec_partner_vconn(mm_u64 t);
 
 #endif /* M33MU_CPU_RP2350_TYPEC_H */

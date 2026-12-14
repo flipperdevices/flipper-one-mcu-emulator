@@ -24,6 +24,8 @@ from f1emu import pd  # noqa: E402
 
 BUILD = os.environ.get("F1EMU_BUILD")
 FULL = os.environ.get("F1EMU_CTS") == "full"
+# scenarios of the full set only (the core is the rest)
+FULL_SET = {"SRC.1", "SRC.7", "SRC.8", "SRC.12", "SNK.1", "SNK.2", "SNK.10", "SNK.11"}
 
 # (scenario, check) -> what the firmware does instead; each entry is a line of
 # docs/pd-compliance-gaps.md, kept in step. A scenario with @rev2 is a gap of
@@ -88,6 +90,10 @@ GAPS = {
         "nRetryCount is 2 at any revision, as ALL.2#5 (the Soft_Reset)",
     ("ALL.4/src@rev2", "COMMON.CHECK.PD.2#1"):
         "after a Hard Reset the first Source_Capabilities keep revision 2.0, not the port's own highest",
+    ("SRC.8", "TEST.PD.PROT.SRC.8#1"):
+        "VCONN_Swap always gets Reject: VCONN_Swap is not implemented, the port never sources VCONN",
+    ("SNK.11", "TEST.PD.PROT.SNK.11#2"):
+        "VCONN_Swap always gets Reject, as SRC.8#1",
     ("SNK.14", "TEST.PD.PROT.SNK.14#1"):
         "the first Source_Capabilities 1 ms after VBUS get a GoodCRC (AUTO_CRC on) long before the policy "
         "engine answers: the Request comes about 760 ms later",
@@ -197,6 +203,8 @@ class CtsCase(unittest.TestCase):
         """The failures of scenario `name`, run once per class."""
         if name not in self.SCENARIOS:
             raise unittest.SkipTest(f"{name} is not run at revision {self.REV}")
+        if name in FULL_SET and not FULL:
+            raise unittest.SkipTest("full CTS set only (F1EMU_CTS=full)")
         if name not in self.results:
             self.tester.reset(self.REV)
             self.results[name] = getattr(self, self.SCENARIOS[name])()
@@ -311,6 +319,7 @@ class UutSourceTest(CtsCase):
     ROLE = "source"
     SCENARIOS = {"BU.1": "bu1", "SRC.2": "src2", "SRC.3": "src3", "SRC.4": "src4", "SRC.5": "src5",
                  "SRC.6": "src6", "SRC.9": "src9", "SRC.10": "src10", "SRC.11": "src11", "SRC.13": "src13",
+                 "SRC.1": "src1", "SRC.7": "src7", "SRC.8": "src8", "SRC.12": "src12",
                  "SRC3.1": "src3_1", "SRC3.2": "src3_2", "SRC3.6": "src3_6",
                  "ALL.1/src": "all1", "ALL.2/src": "all2", "ALL.3/src": "all3", "ALL.4/src": "all4",
                  "ALL.5/src": "all5", "ALL3.1/src": "all3_1"}
@@ -610,6 +619,106 @@ class UutSourceTest(CtsCase):
                              "tCtsErrorRecovery of the last PS_RDY" + (f" ({ms(er - last.end)})" if er else "")))
         return out + self.checks(mark, allow=("COMMON.CHECK.PD.5",))
 
+    def src1(self):
+        """Get_Source_Cap: Source_Capabilities, then a contract."""
+        out, mark = self.tester.bring_up_source_uut(self.REV)
+        caps = first(self.tester.trace.frames(mark), "uut", "Source_Capabilities")
+        if caps is not None:
+            out += self._caps_not_the_vifs(caps)
+        m = self.tester.trace.mark()
+        ans, fr = ask_sink_caps(self, m, 0.06, "Get_Source_Cap")
+        if ans is None or ans.name != "Source_Capabilities":
+            return out + [F("TEST.PD.PROT.SRC.1#1", ans.t if ans else 0, f"{ans.name if ans else 'nothing'} to "
+                            "Get_Source_Cap")] + self.checks(mark)
+        self.tester.wait(m, lambda ev: contract_after(ev, ans.end), 1.0)
+        return out + self.checks(mark)
+
+    def src7(self):
+        out, mark = self.tester.bring_up_source_uut(self.REV)
+        out += dr_swaps(self, source=True)
+        self.emu.run(0.2)
+        return out + self.checks(mark)
+
+    def src8(self):
+        """VCONN_Swap three times with Ra on the non-CC line: to the tester,
+        back to the UUT, to the tester with no PS_RDY (the UUT's Hard
+        Reset)."""
+        P = "TEST.PD.PROT.SRC.8"
+        self.tester.set("cable_ma", 5000)
+        out, mark = self.tester.bring_up_source_uut(self.REV)  # Ra on the non-CC line
+        self.tester.fault("rx:VCONN_Swap:reject")
+        wait_ok = self.REV == 2
+
+        def ever_on():
+            return any(isinstance(e, dict) and e["ev"] == "cc" and e["vconn"] for e in self.tester.trace.events(mark))
+
+        def to_tester(check):
+            ans, fr, fails = swap_request(self, "VCONN_Swap", check, T["tVCONNSwapWait"], wait_ok)
+            if fails:
+                return fails, None, fr
+            fails, go = vconn_answer(self, ans, check, False, ever_on())
+            return fails, (ans if go else None), fr
+
+        def done(fails):
+            self.emu.run(0.3)
+            return out + fails + self.checks(mark, allow=("COMMON.CHECK.PD.5#2",))
+
+        m = self.tester.trace.mark()
+        fails, acc, _ = to_tester(P + "#1")
+        if acc is None:
+            return done(fails)
+        fr = self.until(m, "partner", "PS_RDY", 0.1, after=acc.end)
+        ps = first(fr, "partner", "PS_RDY", acc.end)
+        g = goodcrc_to(fr, ps) if ps else None
+        if g is None:
+            return done(fails + [F(P + "#2", 0, "no PS_RDY of the tester's through")])
+        self.emu.run(T["tVCONNSourceOff"] / 1e6 + 0.01)
+        ours, _, non_cc = vconn_at(self, mark, g.end + T["tVCONNSourceOff"])
+        if ours:
+            fails.append(F(P + "#2", g.end, f"the UUT's VCONN still on (pins {ours}) tVCONNSourceOff after PS_RDY"))
+        # back to the UUT
+        ans, fr, f3 = swap_request(self, "VCONN_Swap", P + "#3", T["tVCONNSwapWait"])
+        fails += f3
+        if f3:
+            return done(fails)
+        f3, go = vconn_answer(self, ans, P + "#3", True, False)
+        fails += f3
+        if not go:
+            return done(fails)
+        ga = goodcrc_to(fr, ans)
+        self.tester.wait(m, lambda ev: first(self.frames_of(ev), "uut", "PS_RDY", ans.end) is not None, 0.1)
+        fr = self.tester.trace.frames(m)
+        ups = first(fr, "uut", "PS_RDY", ans.end)
+        if ga is None or ups is None or ups.t - ga.end > T["tVCONNSourceOn"]:
+            return done(fails + [F(P + "#4", ups.t if ups else ans.end, "no PS_RDY within tVCONNSourceOn of the "
+                                   "Accept" + (f" ({ms(ups.t - ga.end)})" if ups and ga else ""))])
+        self.emu.run(0.05)
+        # to the tester again, its PS_RDY held off
+        self.tester.fault("tx:PS_RDY:skip:1")
+        f6, acc, fr = to_tester(P + "#6")
+        fails += f6
+        if acc is None:
+            return done(fails)
+        ga = goodcrc_to(fr, acc)
+        self.tester.wait(m, lambda ev: first(self.frames_of(ev), "uut", "Hard_Reset", acc.end) is not None, 0.3)
+        hr = first(self.tester.trace.frames(m), "uut", "Hard_Reset", acc.end)
+        lo, hi = T["tVCONNSourceTimeout"] if self.REV == 3 else (T["tVCONNSourceOn"], 10 ** 9)
+        if ga is None or hr is None or not lo <= hr.t - ga.end <= hi:
+            fails.append(F(P + "#7", hr.t if hr else acc.end, "no Hard Reset " + (
+                "within tVCONNSourceTimeout" if self.REV == 3 else "after tVCONNSourceOn") + " of the Accept with "
+                "no PS_RDY" + (f" ({ms(hr.t - ga.end)})" if hr and ga else "")))
+        return done(fails)
+
+    def src12(self):
+        """Get_Sink_Cap: a DRP answers Sink_Capabilities."""
+        out, mark = self.tester.bring_up_source_uut(self.REV)
+        ans, _ = ask_sink_caps(self)
+        if ans is None or ans.name != "Sink_Capabilities":
+            out.append(F("TEST.PD.PROT.SRC.12#1", ans.t if ans else 0, f"{ans.name if ans else 'nothing'} to "
+                         "Get_Sink_Cap, PD_Port_Type is DRP"))
+        self.emu.run(0.1)
+        return out + self.checks(mark)
+
     def all1(self):
         out, mark = self.tester.bring_up_source_uut(self.REV)
         return out + all1_after_bring_up(self, mark, source=True)
@@ -692,15 +801,87 @@ def answers_to_get_sink_cap(source):
     return ("Sink_Capabilities", "Not_Supported", "Reject") if source else ("Sink_Capabilities",)
 
 
-def ask_sink_caps(case, m=None, timeout=0.05):
-    """Get_Sink_Cap from the tester; the UUT's answer (or None) and the frames."""
+def ask_sink_caps(case, m=None, timeout=0.05, msg="Get_Sink_Cap"):
+    """`msg` (Get_Sink_Cap) from the tester; the UUT's answer (or None) and
+    the frames."""
     m = case.tester.trace.mark() if m is None else m
-    case.tester.send("Get_Sink_Cap")
+    case.tester.send(msg)
     case.tester.wait(m, lambda ev: any(f.sender == "uut" and f.name not in ("GoodCRC",)
                                        for f in case.frames_of(ev)), timeout)
     fr = case.tester.trace.frames(m)
-    req = first(fr, "partner", "Get_Sink_Cap")
+    req = first(fr, "partner", msg)
     return (case.answer(fr, req) if req else None), fr
+
+
+def swap_request(case, msg, check, wait_us, wait_ok=True):
+    """The tester sends `msg`; to a Wait it sends it again every wait_us +
+    tCtsWait, nCtsWaitCount times. Returns (the UUT's last answer or None,
+    the frames since the first send, failures)."""
+    m = case.tester.trace.mark()
+    for _ in range(1 + pd.N["nCtsWaitCount"]):
+        ans, _ = ask_sink_caps(case, None, 0.06, msg)
+        if ans is None or ans.name != "Wait":
+            return ans, case.tester.trace.frames(m), []
+        if not wait_ok:
+            return ans, case.tester.trace.frames(m), [F(check, ans.t, f"Wait to {msg}")]
+        case.emu.run((wait_us + T["tCtsWait"]) / 1e6)
+    return ans, case.tester.trace.frames(m), [F(check, ans.t, f"Wait to {msg} {pd.N['nCtsWaitCount']} times")]
+
+
+def dr_swaps(case, source):
+    """TEST.PD.PROT.SRC.7 / SNK.10 from a contract: DR_Swap from the tester
+    (which rejects the UUT's), the UUT's answer against the VIF; then back."""
+    test = "TEST.PD.PROT.SRC.7" if source else "TEST.PD.PROT.SNK.10"
+    tst, vif, out = case.tester, case.vif, []
+    tst.fault("rx:DR_Swap:reject")
+    either = vif.get("DR_Swap_To_UFP_Supported") or vif.get("DR_Swap_To_DFP_Supported")
+    for i, to in enumerate(("UFP", "DFP") if source else ("DFP", "UFP")):
+        check = f"{test}#{i + 1}"
+        ok = vif.get(f"DR_Swap_To_{to}_Supported")
+        ans, fr, fails = swap_request(case, "DR_Swap", check, T["tDRSwapWait"])
+        if fails:
+            return out + fails
+        name = ans.name if ans else "no answer"
+        if (name == "Accept") != bool(ok) or (name == "Not_Supported" and (case.REV == 2 or either)) \
+                or name not in ("Accept", "Reject", "Not_Supported"):
+            return out + [F(check, ans.t if ans else 0, f"{name} to DR_Swap to {to}, DR_Swap_To_{to}_Supported "
+                            f"is {'YES' if ok else 'NO'}")]
+        if name != "Accept":
+            return out
+        case.emu.run(0.05)
+    return out
+
+
+def vconn_at(case, mark, t):
+    """(the UUT's VCONN pins as a mask, the tester's VCONN, the UUT's
+    non-CC pin as a mask) at t."""
+    cc = [e for e in case.tester.trace.events(mark) if isinstance(e, dict) and e["ev"] == "cc" and e["t"] <= t]
+    if not cc:
+        return 0, False, 0
+    e = cc[-1]
+    on_cc = [i for i in (0, 1) if e["theirs"][i] not in ("open", "Ra")]
+    return e["vconn"], e["partner_vconn"], (2 >> on_cc[0]) if len(on_cc) == 1 else 0
+
+
+def vconn_answer(case, ans, check, to_on, ever_on):
+    """The UUT's answer to VCONN_Swap against the VIF: to turn VCONN on
+    (to_on) or off. Failures, and whether the swap goes on."""
+    ok = case.vif.get("VCONN_Swap_To_On_Supported" if to_on else "VCONN_Swap_To_Off_Supported")
+    field = "VCONN_Swap_To_On_Supported" if to_on else "VCONN_Swap_To_Off_Supported"
+    name = ans.name if ans else "no answer"
+    t = ans.t if ans else 0
+    if name == "Accept":
+        return ([] if ok else [F(check, t, f"Accept to VCONN_Swap, {field} is NO")]), True
+    if name not in ("Reject", "Not_Supported", "Wait"):
+        return [F(check, t, f"{name} to VCONN_Swap")], False
+    why = f"{name} to VCONN_Swap, {field} is {'YES' if ok else 'NO'}"
+    if to_on:
+        bad = ok or name == "Not_Supported"
+    elif name == "Reject":
+        bad = case.REV == 3 or ok
+    else:  # Not_Supported
+        bad = case.REV == 2 or ok or ever_on
+    return ([F(check, t, why)] if bad else []), False
 
 
 def all1_after_bring_up(case, mark, source):
@@ -882,12 +1063,87 @@ class UutSinkTest(CtsCase):
     SCENARIOS = {"BU.2": "bu2", "SNK.3": "snk3", "SNK.4": "snk4", "SNK.5": "snk5", "SNK.6": "snk6",
                  "SNK.7": "snk7", "SNK.8": "snk8", "SNK.9": "snk9", "SNK.12": "snk12", "SNK.13": "snk13",
                  "SNK.14": "snk14", "SNK3.4": "snk3_4",
+                 "SNK.1": "snk1", "SNK.2": "snk2", "SNK.10": "snk10", "SNK.11": "snk11",
                  "ALL.1/snk": "all1", "ALL.2/snk": "all2", "ALL.3/snk": "all3", "ALL.4/snk": "all4",
                  "ALL.5/snk": "all5", "ALL3.1/snk": "all3_1"}
 
     def bu2(self):
         out, mark = self.tester.bring_up_sink_uut(self.REV)
         return out + self.checks(mark)
+
+    def _ask(self, msg, want, check):
+        """BU.2, SinkTxNG, `msg` from the tester: `want` back."""
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
+        self.sink_tx_ng()
+        ans, _ = ask_sink_caps(self, None, 0.06, msg)
+        if ans is None or ans.name != want:
+            out.append(F(check, ans.t if ans else 0, f"{ans.name if ans else 'nothing'} to {msg}, PD_Port_Type "
+                         "is DRP"))
+        self.emu.run(0.1)
+        return out + self.checks(mark)
+
+    def snk1(self):
+        return self._ask("Get_Sink_Cap", "Sink_Capabilities", "TEST.PD.PROT.SNK.1#1")
+
+    def snk2(self):
+        return self._ask("Get_Source_Cap", "Source_Capabilities", "TEST.PD.PROT.SNK.2#1")
+
+    def snk10(self):
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
+        self.sink_tx_ng()
+        out += dr_swaps(self, source=False)
+        self.emu.run(0.2)
+        return out + self.checks(mark)
+
+    def snk11(self):
+        """The tester (the VCONN source) sends VCONN_Swap with Ra on the
+        UUT's non-CC line: the UUT takes VCONN; then gives it back."""
+        P = "TEST.PD.PROT.SNK.11"
+        self.tester.set("emarker", 1)
+        out, mark = self.tester.bring_up_sink_uut(self.REV)
+        self.sink_tx_ng()
+
+        def done(fails):
+            self.emu.run(0.2)
+            return out + fails + self.checks(mark)
+
+        ours, _, non_cc = vconn_at(self, mark, 10 ** 12)
+        fails = [F(P + "#1", 0, f"the UUT's VCONN on (pins {ours}) before any swap")] if ours else []
+        m = self.tester.trace.mark()
+        ans, fr, f2 = swap_request(self, "VCONN_Swap", P + "#2", T["tVCONNSwapWait"])
+        if f2:
+            return done(fails + f2)
+        f2, go = vconn_answer(self, ans, P + "#2", True, False)
+        fails += f2
+        if not go:
+            return done(fails)
+        self.tester.wait(m, lambda ev: first(self.frames_of(ev), "uut", "PS_RDY", ans.end) is not None, 0.25)
+        ups = first(self.tester.trace.frames(m), "uut", "PS_RDY", ans.end)
+        if ups is None:
+            return done(fails + [F(P + "#3", ans.end, "no PS_RDY after the Accept")])
+        ours, _, non_cc = vconn_at(self, mark, ups.t)
+        if not ours & non_cc:
+            fails.append(F(P + "#4", ups.t, f"PS_RDY, the UUT's VCONN on pins {ours}, not the non-CC one"))
+        self.emu.run(0.05)
+        ans, fr, f5 = swap_request(self, "VCONN_Swap", P + "#5", T["tVCONNSwapWait"])
+        if f5:
+            return done(fails + f5)
+        if ans is None or ans.name != "Accept":
+            off = self.vif.get("VCONN_Swap_To_Off_Supported")
+            if self.REV == 3 or off:
+                fails.append(F(P + "#5", ans.t if ans else 0, f"{ans.name if ans else 'nothing'} to VCONN_Swap, "
+                               f"VCONN_Swap_To_Off_Supported is {'YES' if off else 'NO'}"))
+            return done(fails)
+        fr = self.until(m, "partner", "PS_RDY", 0.1, after=ans.end)
+        ps = first(fr, "partner", "PS_RDY", ans.end)
+        g = goodcrc_to(fr, ps) if ps else None
+        if g is None:
+            return done(fails + [F(P + "#6", ans.end, "no PS_RDY of the tester's through")])
+        self.emu.run(T["tVCONNSourceOff"] / 1e6 + 0.01)
+        ours, _, _ = vconn_at(self, mark, g.end + T["tVCONNSourceOff"])
+        if ours:
+            fails.append(F(P + "#6", g.end, f"the UUT's VCONN still on (pins {ours}) tVCONNSourceOff after PS_RDY"))
+        return done(fails)
 
     def snk4(self):
         """Hard Reset, VBUS cycled, no capabilities: the UUT's Hard Reset

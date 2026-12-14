@@ -39,7 +39,12 @@
  *   The Type-C side does not detach while a swap is under way, unless the
  *   port opens its CC pins for 5 ms (Error Recovery).
  *   DR_Swap: the data roles flip once Accept is through.
- *   VCONN_Swap and the rest: Not_Supported.
+ *   VCONN_Swap (ours, `send VCONN_Swap`, or the firmware's: Accept): if it
+ *   has VCONN, it waits for the port's PS_RDY (200 ms, tVCONNSourceTimeout,
+ *   else Hard Reset) and turns VCONN off; if not, it turns VCONN on and
+ *   sends PS_RDY 5 ms after the Accept (`tx:PS_RDY:skip` holds it off).  A
+ *   Hard Reset or a new attach gives VCONN back to the source (`vconn`).
+ *   The rest: Not_Supported.
  *
  * Structured VDMs on SOP (`dp 1`, a DisplayPort monitor, UFP_D): Discover
  * Identity (a PDUSB peripheral with modal operation), Discover SVIDs (0xFF01),
@@ -112,8 +117,8 @@
  *   cable passive|active, cable_ma 3000|5000
  *   send <message>    sends now: any control message by name (Accept,
  *                     PS_RDY, Get_Status, ...), Soft_Reset, Hard_Reset,
- *                     Discover_Identity (a structured VDM), PR_Swap, DR_Swap
- *                     (from a contract), Sink_Capabilities, a raw message
+ *                     Discover_Identity (a structured VDM), PR_Swap, DR_Swap,
+ *                     VCONN_Swap (from a contract), Sink_Capabilities, a raw message
  *                     `0x<header>[,0x<object>...]` (its own MessageID put
  *                     in); Request (as a sink with a
  *                     contract: PDO `req` of the last Source_Capabilities
@@ -150,14 +155,18 @@ enum pstate {
     ST_PRS_WAIT_NEW_SRC,/* now a sink: the firmware's PS_RDY */
     ST_PRS_SNK_WAIT_OFF,/* sink: the firmware's PS_RDY once it is off */
     ST_PRS_SRC_ON,      /* now a source: VBUS on, then PS_RDY */
-    ST_DRS_SEND         /* its DR_Swap is out */
+    ST_DRS_SEND,        /* its DR_Swap is out */
+    ST_VCS_SEND,        /* its VCONN_Swap is out */
+    ST_VCS_WAIT_OFF,    /* VCONN_Swap, it has VCONN: the port's PS_RDY */
+    ST_VCS_ON           /* VCONN_Swap, it takes VCONN: on, then PS_RDY */
 };
 
 static const char *const k_state[] = {"off", "send caps", "wait request", "transition", "ready", "hard reset",
                                       "wait caps", "wait accept", "wait PS_RDY", "ready",
                                       "PR_Swap sent", "PR_Swap: source off", "PR_Swap: wait for the new source",
                                       "PR_Swap: wait for the source to go off", "PR_Swap: source on",
-                                      "DR_Swap sent"};
+                                      "DR_Swap sent", "VCONN_Swap sent", "VCONN_Swap: wait for PS_RDY",
+                                      "VCONN_Swap: VCONN on"};
 
 /* steps of its own DisplayPort discovery */
 enum { DPS_NONE = 0, DPS_START, DPS_ID, DPS_SVIDS, DPS_MODES, DPS_ENTER, DPS_STATUS, DPS_CONFIG, DPS_DONE };
@@ -237,7 +246,8 @@ static struct {
     mm_u32 dps_pin;     /* the pin assignment it will configure */
     struct mm_rp2350_ev ev_vdm;
     /* the cable plug */
-    int vconn;
+    int vconn;          /* as a source it supplies VCONN at attach */
+    int vconn_now;      /* -1: as `vconn` says; else after a VCONN_Swap */
     mm_u32 cable_ma;
     int cable_active;
     mm_u32 cable_tx_id[2];  /* SOP', SOP'' */
@@ -246,7 +256,7 @@ static struct {
     struct mm_rp2350_ev ev_policy;
     struct mm_rp2350_ev ev_delayed;
     mm_bool init;
-} g = {.pd = 1, .rev = 2, .rx_id = -1, .req = 1, .t_receive_us = 1100u, .dp_pins = 0x1cu, .vconn = 1,
+} g = {.pd = 1, .rev = 2, .rx_id = -1, .req = 1, .t_receive_us = 1100u, .dp_pins = 0x1cu, .vconn = 1, .vconn_now = -1,
        .t_first_caps_us = 150000u, .t_caps_retry_us = 150000u, .t_src_transition_us = 30000u,
        .t_prs_vbus_off_us = 30000u,
        .cable_ma = 3000u, .cable_rx_id = {-1, -1},
@@ -568,6 +578,36 @@ static void become(mm_u64 t, int role)
     logf_pd(t, "now a %s", role == MM_PD_ROLE_SRC ? "source" : "sink");
 }
 
+static mm_bool vconn_on(void)
+{
+    return g.vconn_now >= 0 ? (g.vconn_now ? MM_TRUE : MM_FALSE)
+                            : ((g.role == MM_PD_ROLE_SRC && g.vconn) ? MM_TRUE : MM_FALSE);
+}
+
+static void set_vconn(mm_u64 t, int on)
+{
+    g.vconn_now = on;
+    logf_pd(t, "VCONN %s", on ? "on" : "off");
+    mm_typec_partner_vconn(t);
+}
+
+static void to_ready(mm_u64 t)
+{
+    set_st(t, g.role == MM_PD_ROLE_SRC ? ST_SRC_READY : ST_SNK_READY);
+}
+
+/* a VCONN_Swap is accepted: hand VCONN over */
+static void vconn_swap(mm_u64 t)
+{
+    if (vconn_on()) {
+        set_st(t, ST_VCS_WAIT_OFF);
+        arm_ms(t, 200u); /* tVCONNSourceTimeout */
+    } else {
+        set_st(t, ST_VCS_ON);
+        arm_ms(t, 5u);
+    }
+}
+
 static void swap_over(mm_u64 t)
 {
     mm_typec_hold(t, MM_FALSE);
@@ -586,6 +626,10 @@ static void hard_reset(mm_u64 t, const char *why)
     swap_over(t);
     g.caps_count = 0u;
     g.dfp = g.role == MM_PD_ROLE_SRC ? MM_TRUE : MM_FALSE;
+    if (g.vconn_now >= 0) {
+        g.vconn_now = -1; /* back to the source */
+        mm_typec_partner_vconn(t);
+    }
     if (g.role == MM_PD_ROLE_SRC) {
         set_st(t, ST_SRC_HARD_RESET);
         arm_ms(t, 30u); /* tPSHardReset: VBUS off */
@@ -643,8 +687,13 @@ static void tx_done(mm_u64 t, mm_u32 type, mm_u32 ndo, mm_bool ok)
         dps_maybe_start(t);
     } else if (type == MM_PD_REQUEST && !ctrl && g.st == ST_SNK_WAIT_ACCEPT) {
         arm_ms(t, 30u); /* tSenderResponse */
-    } else if (ctrl && (type == T_PR_SWAP || type == T_DR_SWAP) && (g.st == ST_PRS_SEND || g.st == ST_DRS_SEND)) {
+    } else if (ctrl && (type == T_PR_SWAP || type == T_DR_SWAP || type == T_VCONN_SWAP) &&
+               (g.st == ST_PRS_SEND || g.st == ST_DRS_SEND || g.st == ST_VCS_SEND)) {
         arm_ms(t, 30u); /* tSenderResponse */
+    } else if (ctrl && type == MM_PD_ACCEPT && (g.st == ST_VCS_WAIT_OFF || g.st == ST_VCS_ON)) {
+        vconn_swap(t); /* its Accept to the port's VCONN_Swap is through */
+    } else if (ctrl && type == MM_PD_PS_RDY && g.st == ST_VCS_ON) {
+        to_ready(t);
     } else if (ctrl && type == MM_PD_ACCEPT && g.st == ST_PRS_SRC_OFF) {
         g.accept_t = t;
         arm_us(t, g.t_prs_vbus_off_us); /* tSrcTransition, then VBUS off */
@@ -721,16 +770,22 @@ static void on_policy(void *ctx, mm_u64 at)
         g.contract_mv = 5000u;
         send_ctrl(at, MM_PD_PS_RDY);
         break;
+    case ST_VCS_ON:
+        set_vconn(at, 1);
+        send_ctrl(at, MM_PD_PS_RDY);
+        break;
     case ST_SNK_WAIT_CAPS:
     case ST_SNK_WAIT_ACCEPT:
     case ST_SNK_WAIT_PS_RDY:
     case ST_PRS_SEND:
     case ST_DRS_SEND:
+    case ST_VCS_SEND:
+    case ST_VCS_WAIT_OFF:
     case ST_PRS_WAIT_NEW_SRC:
     case ST_PRS_SNK_WAIT_OFF:
         logf_pd(at, "timed out in %s", k_state[g.st]);
-        if (g.st == ST_PRS_SEND || g.st == ST_DRS_SEND) {
-            set_st(at, g.role == MM_PD_ROLE_SRC ? ST_SRC_READY : ST_SNK_READY);
+        if (g.st == ST_PRS_SEND || g.st == ST_DRS_SEND || g.st == ST_VCS_SEND) {
+            to_ready(at);
             break;
         }
         send_hard_reset(at);
@@ -798,14 +853,18 @@ static void snk_caps(mm_u64 t, const struct mm_pd_frame *f)
     snk_request(t);
 }
 
-/* an answer to its own PR_Swap or DR_Swap */
+/* an answer to its own PR_Swap, DR_Swap or VCONN_Swap */
 static void swap_answer(mm_u64 t, mm_u32 type)
 {
     mm_bool pr = g.st == ST_PRS_SEND ? MM_TRUE : MM_FALSE;
     mm_rp2350_ev_cancel(&g.ev_policy);
     if (type != MM_PD_ACCEPT) {
-        logf_pd(t, "%s refused", pr ? "PR_Swap" : "DR_Swap");
-        set_st(t, g.role == MM_PD_ROLE_SRC ? ST_SRC_READY : ST_SNK_READY);
+        logf_pd(t, "%s refused", pr ? "PR_Swap" : g.st == ST_VCS_SEND ? "VCONN_Swap" : "DR_Swap");
+        to_ready(t);
+        return;
+    }
+    if (g.st == ST_VCS_SEND) {
+        vconn_swap(t);
         return;
     }
     if (!pr) {
@@ -1094,7 +1153,7 @@ void mm_pd_cable_rx(mm_u64 t, const struct mm_pd_frame *f)
 
 mm_bool mm_pd_partner_vconn(void)
 {
-    return g.vconn ? MM_TRUE : MM_FALSE;
+    return vconn_on();
 }
 
 /* messages that only ever answer a request (its own Get_* and the like) */
@@ -1145,7 +1204,7 @@ static void policy_rx(mm_u64 t, const struct mm_pd_frame *f)
         return;
     }
     /* swaps */
-    if ((g.st == ST_PRS_SEND || g.st == ST_DRS_SEND) && ctrl &&
+    if ((g.st == ST_PRS_SEND || g.st == ST_DRS_SEND || g.st == ST_VCS_SEND) && ctrl &&
         (type == MM_PD_ACCEPT || type == MM_PD_REJECT || type == T_WAIT || type == MM_PD_NOT_SUPPORTED)) {
         swap_answer(t, type);
         return;
@@ -1161,6 +1220,18 @@ static void policy_rx(mm_u64 t, const struct mm_pd_frame *f)
         send_ctrl(t, MM_PD_ACCEPT);
         g.dfp = g.dfp ? MM_FALSE : MM_TRUE;
         logf_pd(t, "DR_Swap done: now %s", g.dfp ? "DFP" : "UFP");
+        return;
+    }
+    if (ctrl && type == T_VCONN_SWAP && ready()) {
+        mm_rp2350_ev_cancel(&g.ev_policy);
+        set_st(t, vconn_on() ? ST_VCS_WAIT_OFF : ST_VCS_ON); /* armed once the Accept is through */
+        send_ctrl(t, MM_PD_ACCEPT);
+        return;
+    }
+    if (ctrl && type == MM_PD_PS_RDY && g.st == ST_VCS_WAIT_OFF) {
+        mm_rp2350_ev_cancel(&g.ev_policy);
+        set_vconn(t, 0);
+        to_ready(t);
         return;
     }
     if (ctrl && type == MM_PD_PS_RDY && g.st == ST_PRS_WAIT_NEW_SRC) {
@@ -1359,6 +1430,7 @@ void mm_pd_partner_role(mm_u64 t, int role)
     mm_rp2350_ev_cancel(&g.ev_policy);
     g.caps_count = 0u;
     g.contract_mv = 5000u;
+    g.vconn_now = -1;
     if (!g.pd || role == MM_PD_ROLE_NONE) {
         g.st = ST_OFF;
         return;
@@ -1442,7 +1514,11 @@ static mm_bool send_cmd(mm_u64 t, const char *value)
     else if (strcmp(value, "Get_Sink_Cap") == 0) send_ctrl(t, MM_PD_GET_SINK_CAP);
     else if (strcmp(value, "Get_Source_Cap_Extended") == 0) send_ctrl(t, MM_PD_GET_SOURCE_CAP_EXT);
     else if (strcmp(value, "Get_Status") == 0) send_ctrl(t, 0x12u);
-    else if (strcmp(value, "VCONN_Swap") == 0) send_ctrl(t, T_VCONN_SWAP);
+    else if (strcmp(value, "VCONN_Swap") == 0) {
+        if (!ready()) return MM_FALSE;
+        set_st(t, ST_VCS_SEND);
+        send_ctrl(t, T_VCONN_SWAP);
+    }
     else if (strcmp(value, "PR_Swap") == 0 || strcmp(value, "DR_Swap") == 0) {
         if (!ready()) return MM_FALSE;
         set_st(t, value[0] == 'P' ? ST_PRS_SEND : ST_DRS_SEND);
@@ -1548,7 +1624,7 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
         logf_pd(t, "send %s (test)", value);
         if (!send_cmd(t, value)) {
             snprintf(err, err_len, "send: a control message by name, Soft_Reset, Hard_Reset, Discover_Identity, "
-                                   "PR_Swap, DR_Swap (from a contract), Request (from a ready contract), "
+                                   "PR_Swap, DR_Swap, VCONN_Swap (from a contract), Request (from a ready contract), "
                                    "Source_Capabilities (from a ready source), Sink_Capabilities, "
                                    "0x<header>[,0x<object>...]");
             return MM_FALSE;

@@ -312,6 +312,8 @@ T = {
     "tSrcSwapStdby": 650 * MS, "tNewSrc": 275 * MS, "tSwapSourceStart": 20 * MS,
     "tCtsErrorRecovery": 15 * MS, "tCtsSenderResponse": 50 * MS, "tCtsSnkRequest": 25260, "tCtsSrcAccept": 25760,
     "tCtsAfterLastPoint": 500 * MS, "tCtsGoodCRC": 10 * MS, "tCtsHardReset": 15 * MS,
+    "tVCONNSourceOff": 25 * MS, "tVCONNSourceOn": 50 * MS, "tVCONNSourceTimeout": (100 * MS, 200 * MS),
+    "tVCONNSwapWait": 100 * MS, "tDRSwapWait": 100 * MS, "tCtsWait": 1000 * MS,
 }
 N = {"nRetryCount": 2, "nRetryCountRev2": 3, "nHardResetCount": 2, "nCapsCount": 50, "nBusyCount": 5,
      "nCtsWaitCount": 20}

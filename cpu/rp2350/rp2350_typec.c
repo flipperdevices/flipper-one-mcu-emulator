@@ -535,7 +535,12 @@ void mm_typec_local_vconn(mm_u64 t, int mask)
 
 static mm_bool partner_vconn_on(void)
 {
-    return (g.kind != P_NONE && g.pd_role == MM_PD_ROLE_SRC && mm_pd_partner_vconn()) ? MM_TRUE : MM_FALSE;
+    return (g.kind != P_NONE && g.pd_role != MM_PD_ROLE_NONE && mm_pd_partner_vconn()) ? MM_TRUE : MM_FALSE;
+}
+
+void mm_typec_partner_vconn(mm_u64 t)
+{
+    trace_cc(t);
 }
 
 mm_bool mm_typec_cable_powered(void)

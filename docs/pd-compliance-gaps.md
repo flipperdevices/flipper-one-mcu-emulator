@@ -35,6 +35,7 @@ unexpectedly, the firmware is fixed and both lines go.
 | A Hard Reset keeps the data role: a sink after PR_Swap stays DFP | `ucsi_ppm_pe.c` `pe_restart_after_hard_reset` | COMMON.CHECK.PD.2#1 | `test_gap_src_10_pd_2_1` |
 | Source_Capabilities to Get_Source_Cap after a PR_Swap: no SenderResponseTimer, as SRC.2 | `ucsi_ppm_pe.c` | TEST.PD.PROT.SNK.13#6 | `test_gap_snk_13_snk_13_6` |
 | The first Source_Capabilities 1 ms after VBUS get a GoodCRC long before the policy engine answers (Request ~760 ms later) | AUTO_CRC set before the PE is ready | TEST.PD.PROT.SNK.14#1 | `test_gap_snk_14_snk_14_1` |
+| VCONN_Swap always gets Reject: not implemented, the port never sources VCONN (full set) | `ucsi_ppm_pe.c` VCONN_Swap, `ucsi_ppm_phy.c` | TEST.PD.PROT.SRC.8#1, SNK.11#2 | `test_gap_src_8_src_8_1`, `test_gap_snk_11_snk_11_2` |
 
 At revision 2.0 (`F1EMU_CTS=full`, scenario keys with `@rev2`):
 

@@ -102,4 +102,5 @@ without the emulator.
 The whole core runs at revision 3: BU.1, BU.2; PROT.ALL.1-5 and ALL3.1 in
 both roles; SRC.2-6, 9-11, 13, SRC3.1, 3.2, 3.6; SNK.3-9, 12-14, SNK3.4.
 The full set runs it again with the tester at revision 2.0 (Rev2Src,
-Rev2Snk; all but the `*3.x` tests), classes `Uut*Rev2Test`.
+Rev2Snk; all but the `*3.x` tests), classes `Uut*Rev2Test`, and adds, at
+both revisions, SRC.1, 7, 8, 12 and SNK.1, 2, 10, 11 (`FULL_SET`).
