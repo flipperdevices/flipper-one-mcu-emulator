@@ -429,6 +429,8 @@ static void protocol_reset(void)
     g.readvertise = MM_FALSE;
     mm_rp2350_ev_cancel(&g.ev_receive);
     mm_rp2350_ev_cancel(&g.ev_delayed);
+    g.after_pending = MM_FALSE; /* a fault's send=<what>@us: of this connection only */
+    mm_rp2350_ev_cancel(&g.ev_after);
     mm_typec_pd_partner_flush(MM_TRUE);
 }
 
