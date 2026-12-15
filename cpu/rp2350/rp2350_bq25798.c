@@ -15,9 +15,15 @@
  *   M33MU_BQ25798_LOG=<file> register access log ("-" or unset: stdout)
  *   M33MU_BQ25798_VBUS=0     input voltage at the start, mV (0: nothing plugged)
  *   M33MU_BQ25798_VBAT=7600  battery voltage, mV
+ *   M33MU_BQ25798_ILIM_MA=440  the input current limit the ILIM_HIZ pin sets
+ *                            (0: none): R148 255k / R150 100k from REGN
+ *                            4.8 V give 1.35 V, (1.35 V - 1 V) / 0.8 Ohm;
+ *                            it limits the input with IINDPM while EN_EXTILIM
+ *                            (REG14 bit 1, on after a reset) is set
  * Physical inputs a test sets during a run (`monitor dev pio 0x6b set ...`):
  *   vbus <mV>   input voltage: plugging (> 3.5 V) or pulling a charger
  *   vbat <mV>   battery voltage
+ *   ilim <mA>   the ILIM_HIZ pin's limit (0: none)
  *   load <mA>   what the system draws from the battery when not charging
  *   tdie <C>    die temperature
  * VBUS is the shared net of rp2350_vbus.c: `vbus` sets the test's source on
@@ -108,6 +114,7 @@ static struct {
     /* physical inputs */
     mm_u32 vbat_mv;
     mm_u32 load_ma;
+    mm_u32 ilim_ma;     /* the ILIM_HIZ pin's input current limit, 0: none */
     mm_i32 tdie_c;
     /* transfer */
     mm_u8 ptr;
@@ -173,6 +180,14 @@ static void drive_vbus(void)
     mm_rp2350_vbus_set_source(MM_RP2350_VBUS_OTG, (g.r[0x12] & 0x40u) ? votg : 0u);
 }
 
+/* the input current limit: IINDPM, and the ILIM_HIZ pin's with EN_EXTILIM */
+static mm_u32 input_limit(void)
+{
+    mm_u32 ma = (mm_u32)get16(0x06) * 10u;
+    if ((g.r[0x14] & 0x02u) && g.ilim_ma != 0u && g.ilim_ma < ma) ma = g.ilim_ma;
+    return ma;
+}
+
 static mm_bool charging(void)
 {
     mm_bool present = vbus_present();
@@ -207,7 +222,7 @@ static void refresh(mm_u64 t)
 
     if (g.r[0x2e] & 0x80u) { /* ADC_EN */
         mm_u32 ichg = (mm_u32)get16(0x03) * 10u;
-        mm_u32 iindpm = (mm_u32)get16(0x06) * 10u;
+        mm_u32 iindpm = input_limit();
         mm_u32 vsysmin = 2500u + 250u * (g.r[0x00] & 0x3fu);
         mm_i32 ibat = (chg == 3u) ? (mm_i32)ichg : (chg == 7u ? 0 : -(mm_i32)g.load_ma);
         mm_u32 ibus = 0u;
@@ -231,7 +246,7 @@ static void refresh(mm_u64 t)
      * is not looked at: IINDPM is one value of two bytes); with EN_EXTILIM
      * the ILIM_HIZ pin limits it too, a resistor on the board (not here) */
     if (!g.drive)
-        mm_typec_trace_sink(t, (vbus_present() && !(g.r[0x0f] & 0x04u)) ? (mm_u32)get16(0x06) * 10u : 0u,
+        mm_typec_trace_sink(t, (vbus_present() && !(g.r[0x0f] & 0x04u)) ? input_limit() : 0u,
                             (g.r[0x14] & 0x02u) ? MM_TRUE : MM_FALSE);
     /* and what it puts on VBUS itself (OTG), apart from the partner's */
     mm_typec_trace_otg(t, mm_rp2350_vbus_source(MM_RP2350_VBUS_OTG));
@@ -276,12 +291,14 @@ static void load_env(void)
     g.bus = BOARD_BUS_MAIN;
     g.addr = BOARD_ADDR_CHARGER;
     g.vbat_mv = 7600u;
+    g.ilim_ma = 440u;
     g.load_ma = 0u;
     g.tdie_c = 30;
     if ((p = getenv("M33MU_BQ25798_BUS")) != 0 && p[0] != '\0') (void)mm_rp2350_i2c_bus_by_name(p, &g.bus);
     if ((p = getenv("M33MU_BQ25798_ADDR")) != 0 && p[0] != '\0') g.addr = (mm_u32)strtoul(p, 0, 0) & 0x7fu;
     if ((p = getenv("M33MU_BQ25798_VBUS")) != 0 && p[0] != '\0') vbus_mv = (mm_u32)strtoul(p, 0, 0);
     if ((p = getenv("M33MU_BQ25798_VBAT")) != 0 && p[0] != '\0') g.vbat_mv = (mm_u32)strtoul(p, 0, 0);
+    if ((p = getenv("M33MU_BQ25798_ILIM_MA")) != 0 && p[0] != '\0') g.ilim_ma = (mm_u32)strtoul(p, 0, 0);
     p = getenv("M33MU_BQ25798_LOG");
     if (p != 0 && p[0] != '\0' && strcmp(p, "-") != 0) g.log = fopen(p, "w");
     if (g.log == 0) g.log = stdout;
@@ -392,6 +409,7 @@ static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err
     if (strcmp(name, "vbus") == 0 && v >= 0) mm_rp2350_vbus_set_source(MM_RP2350_VBUS_TEST, (mm_u32)v);
     else if (strcmp(name, "vbat") == 0 && v >= 0) g.vbat_mv = (mm_u32)v;
     else if (strcmp(name, "load") == 0 && v >= 0) g.load_ma = (mm_u32)v;
+    else if (strcmp(name, "ilim") == 0 && v >= 0) g.ilim_ma = (mm_u32)v;
     else if (strcmp(name, "tdie") == 0) g.tdie_c = (mm_i32)v;
     else {
         snprintf(err, err_len, "BQ25798: inputs are vbus <mV>, vbat <mV>, load <mA>, tdie <C>");

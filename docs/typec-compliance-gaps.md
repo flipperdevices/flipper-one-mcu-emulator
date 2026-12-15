@@ -19,6 +19,6 @@ fixed and both lines go.
 | Attached.SRC after tCCDebounce with the partner's VBUS still there: our VBUS on, no vSafe0V check | `ucsi_ppm_tc.c` `tc_try_commit_attached` | TD.4.7.2.V.17 | `test_gap_td_4_7_2_4_7_2_v_17` |
 | No Discover Identity as the DFP: the firmware never starts one | `ucsi_ppm_pe.c` | TD.4.8.3.V.9 | `test_gap_td_4_8_3_4_8_3_v_9` |
 | Rd on both CCs is taken for a sink: VBUS to a Debug Accessory (not a Debug Target in the VIF) | `ucsi_ppm_tc.c` | TD.4.8.2.V.3 | `test_gap_td_4_8_2_4_8_2_v_3` |
-| The charger setup clears EN_EXTILIM before it sets IINDPM: 0.1 ms at the POR 3 A, twice at boot | `lib/drivers/bq2579x/bq2579x.c` `bq2579x_load_default_config` | TD.4.11.2.V.5 | `test_gap_td_4_11_2_4_11_2_v_5` |
+| The charger setup clears EN_EXTILIM (the ILIM pin's 440 mA) before it sets IINDPM: 0.1 ms at the POR 3 A, twice at boot | `lib/drivers/bq2579x/bq2579x.c` `bq2579x_load_default_config` | TD.4.11.2.V.5 | `test_gap_td_4_11_2_4_11_2_v_5` |
 
 Seen on firmware 38c9afc, 2026-12-14 and 2026-12-15.

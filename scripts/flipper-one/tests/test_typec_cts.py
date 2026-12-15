@@ -324,10 +324,8 @@ class TypeCCase(unittest.TestCase):
 
     def sink_limit_problems(self, mark, check, limit, t0, t1, what):
         """The most the UUT lets its charger draw stays at or under `limit`
-        mA from t0 to t1. While the charger's ILIM pin limits it too (a
-        resistor on the board, EN_EXTILIM) the limit is not the firmware's
-        alone: not looked at."""
-        sk = [e for e in events(self, mark, "sink") if not e.get("ilim")]
+        mA from t0 to t1."""
+        sk = events(self, mark, "sink")
         before = [e for e in sk if e["t"] <= t0]
         states = ([before[-1]] if before else []) + [e for e in sk if t0 < e["t"] <= t1]
         over = next((e for e in states if e["ma"] > limit), None)
@@ -1336,9 +1334,8 @@ class TypeCDeadBatteryTest(TypeCCase):
     """TD 4.11.2, Sink Dead Battery Test: the board comes up from VBUS with
     a dead battery. Its own emulator: the tester is attached (Rp default, the
     cable's Ra, VBUS) before the first instruction. Before that the chip is
-    unpowered (its dead-battery Rd: hardware), and so is the charger's
-    input current limit until the firmware first sets it (ILIM_HIZ:
-    hardware); what the firmware does from then on is checked."""
+    unpowered (its dead-battery Rd: hardware); the charger's input limit
+    is IINDPM and, while EN_EXTILIM is on, its ILIM_HIZ pin's 440 mA."""
 
     SCENARIOS = {"TD.4.11.2": "td4_11_2"}
 
@@ -1373,10 +1370,8 @@ class TypeCDeadBatteryTest(TypeCCase):
         now = cc[-1]["ours"] if cc else ["open", "open"]
         if now != ["Rd", "Rd"]:
             out.append(F(P + "4", self.cvs.now(), f"{now[0]} on CC1, {now[1]} on CC2, not Rd on both"))
-        # the charger's limit to 1 s after VBUS, once the ILIM pin is out of it
+        # the charger's input limit to 1 s after VBUS (with the ILIM pin's)
         out += self.sink_limit_problems(0, P + "5", 500, 0, 1000 * MS, "a dead battery, 1 s after VBUS")
-        if all(e.get("ilim") for e in events(self, 0, "sink") if e["t"] <= 1000 * MS):
-            out.append(F(P + "5", 0, "the charger's limit left to its ILIM pin for 1 s after VBUS"))
         self.emu.run(2.0)
         rp = next((e for e in self.cc(0) if any(is_rp(x) for x in e["ours"])), None)
         if rp is not None:

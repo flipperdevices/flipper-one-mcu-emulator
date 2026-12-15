@@ -53,9 +53,9 @@ Full (`F1EMU_CTS=full`):
 
 4.11.2 runs in its own emulator, the tester attached (Rp default, the
 cable's Ra, VBUS) before the first instruction: the board powers up from
-VBUS. Before that the chip is unpowered (its dead-battery Rd is hardware);
-while EN_EXTILIM is on, the charger's ILIM pin (a board resistor) limits the
-input too, so those states (`ilim` in the trace) are not looked at.
+VBUS. Before that the chip is unpowered (its dead-battery Rd is hardware).
+While EN_EXTILIM is on (after a charger reset) the ILIM_HIZ pin limits the
+input too: 440 mA on this board (R148 255k / R150 100k from REGN).
 
 4.7.2 starts each condition as the UUT's toggle turns to Rd: a tester Rd
 window shorter than the chip's 45 ms meets the UUT through its Rd, a longer

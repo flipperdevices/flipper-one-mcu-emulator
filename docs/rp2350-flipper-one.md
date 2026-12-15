@@ -60,7 +60,7 @@ Device models:
 | `M33MU_INA219=1` | INA219 on the PIO bus (`_ADDR`, `_SHUNT_UV`, `_BUS_MV`, `_LOG`) |
 | `M33MU_INA219_EXTRA=0x40,...` | plain 16-bit register files at more addresses on the same pads |
 | `M33MU_PCAL6416=1` | Control Expander, a PCAL6416A (I2C0, 0x20, INT GPIO46, RESET GPIO43; `_BUS`, `_ADDR`, `_EXT`, `_INT`, `_RESET`, `_LOG`) |
-| `M33MU_BQ25798=1` | BQ25798 charger on the PIO bus, 0x6B, INT to P0_2 of the Main Expander (`_VBUS`, `_VBAT`, `_LOG`; inputs `vbus`, `vbat`, `load`, `tdie`) |
+| `M33MU_BQ25798=1` | BQ25798 charger on the PIO bus, 0x6B, INT to P0_2 of the Main Expander (`_VBUS`, `_VBAT`, `_ILIM_MA` (the ILIM_HIZ pin, 440 mA), `_LOG`; inputs `vbus`, `vbat`, `ilim`, `load`, `tdie`) |
 | `M33MU_BQ28Z620=1` | BQ28Z620 fuel gauge on the PIO bus, 0x55 (`_SOC`, `_LOG`; inputs `soc`, `voltage`, `current`, `temp`, `fcc`, `cycles`, `soh`) |
 | `M33MU_INA4230=1` | INA4230 4-channel power monitors on the PIO bus, 0x40, 0x41, 0x43, 0x44, 0x46 (`_ADDRS`, `_BUS`, `_LOG`; inputs `ch<1..4>_vbus` mV, `ch<1..4>_vshunt` uV) |
 | `M33MU_DRV2605L=1` | DRV2605L haptic driver on I2C0, 0x5A, EN GPIO7 (`_BUS`, `_ADDR`, `_EN`, `_LOG`; inputs `fail`, `vdd`) |
