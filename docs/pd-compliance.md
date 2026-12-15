@@ -104,9 +104,14 @@ F1EMU_BUILD=<fw build> python3 -m unittest discover -s scripts/flipper-one/tests
 F1EMU_CTS=full F1EMU_BUILD=<fw build> python3 -m unittest discover -s scripts/flipper-one/tests -p test_cts.py
 ```
 
-`test_cts.py` has a class per UUT role. Its scenarios (a bring-up and what
-follows) run once per class; the procedure's checks and the common checks
-(`f1emu.pd.Checker`, CTS 3.1) give the failures. A gap is a line of `GAPS`
+`SCENARIOS` at the end of `test_cts.py` lists the scenarios, a line each:
+the UUT's role (or both), what runs it, whether it is of PD 3 only and of
+the full set only. A test class is made of it per role and revision
+(`UutSourceTest`, `UutSinkTest`, `Uut*Rev2Test`). A scenario (a bring-up
+and what follows) runs once per class; the procedure's checks and the
+common checks (`f1emu.pd.Checker`, CTS 3.1) give the failures.
+`tests/runner.py` and `tests/gaps.py` run scenarios and gaps for this and
+the Type-C tests alike. A gap is a line of `GAPS`
 there: (scenario, check) and what the firmware does instead. It covers that
 scenario only (with `@rev2`, that condition only); a fault the firmware
 shows in several scenarios has a line with a tuple of them, and a
@@ -128,10 +133,10 @@ without the emulator.
 The whole core runs at revision 3: BU.1, BU.2; PROT.ALL.1-5 and ALL3.1 in
 both roles; SRC.2-6, 9-11, 13, SRC3.1, 3.2, 3.6; SNK.3-9, 12-14, SNK3.4.
 The full set runs it again with the tester at revision 2.0 (Rev2Src,
-Rev2Snk; all but the `*3.x` tests), classes `Uut*Rev2Test`, and adds, at
+Rev2Snk; all but the `*3.x` tests), and adds, at
 both revisions, SRC.1, 7, 8, 12 and SNK.1, 2, 10, 11, and at revision 3
 SRC3.3-3.5, 3.7-3.10, 3.12, 3.14, 3.15, SNK3.1-3.3, 3.5, 3.6, 3.9 and
-ALL3.2-3.8, PORT3.1-3.6 in both roles (`FULL_SET`; ALL3.5 and 3.6 up to
+ALL3.2-3.8, PORT3.1-3.6 in both roles (ALL3.5 and 3.6 up to
 the first chunk's answer, as the VIF has no chunking); VDM.SRC.1-3 and
 VDM.SNK.1, 2, 5-8 at both revisions (without modal operation in the VIF,
 the Discover SVIDs NAK ends SNK.2 and SNK.5); PS.SRC.2, 5 and PS.SNK.2 at

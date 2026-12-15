@@ -10,7 +10,10 @@ check pass, and a test_gap_* test of its own fails as expected until the
 firmware is fixed (then it succeeds unexpectedly: drop the scenario from GAPS).
 
 Each scenario (a bring-up and what follows) runs once per class; its
-failures, procedure and common checks (f1emu.pd.Checker), are kept by name.
+failures, procedure and common checks (f1emu.pd.Checker), are kept by name
+(runner.py). SCENARIOS at the end lists them, one line each: the UUT's role,
+what runs it, the revisions and the set; the test classes, one per role and
+revision, are made from it.
 """
 
 import os
@@ -21,11 +24,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from f1emu import Device, Emulator  # noqa: E402
 from f1emu import pd  # noqa: E402
-
-BUILD = os.environ.get("F1EMU_BUILD")
-FULL = os.environ.get("F1EMU_CTS") == "full"
-# scenarios of the full set only (the core is the rest)
-FULL_SET = {"SRC.1", "SRC.7", "SRC.8", "SRC.12", "SNK.1", "SNK.2", "SNK.10", "SNK.11"}
+from runner import BUILD, FULL, Scenario, ScenarioCase, build  # noqa: E402
 
 # (scenario or tuple of scenarios, check[:cause]) -> what the firmware does
 # instead; each entry is a line of docs/pd-compliance-gaps.md, kept in step.
@@ -351,22 +350,16 @@ def retry_problems(sends, check, want):
     return out
 
 
-def full_only(test):
-    return unittest.skipUnless(FULL, "full CTS set only (F1EMU_CTS=full)")(test)
-
-
-
-
 @unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
-class CtsCase(unittest.TestCase):
-    """One emulator per class, the firmware booted, the trace on. A
-    subclass sets ROLE (the UUT's power role) and SCENARIOS (name -> method
-    name returning a list of pd.Failure)."""
+class CtsCase(ScenarioCase):
+    """One emulator per class, the firmware booted, the trace on. A class
+    of it is made per role and revision (cts_class): ROLE (the UUT's power
+    role), REV, the scenarios of both."""
 
     ROLE = None
-    SCENARIOS = {}
     REV = 3     # the test condition: Rev3Chkd or Rev2
-    TAG = ""    # GAPS keys of this condition: scenario + TAG
+    GAPS = GAPS
+    GAP_PREFIXES = (("COMMON.CHECK.", ""), ("TEST.PD.PROT.", ""), ("TEST.PD.", ""), ("COMMON.PROC.", "proc_"))
 
     @property
     def n_retry(self):
@@ -405,17 +398,9 @@ class CtsCase(unittest.TestCase):
     def tearDownClass(cls):
         cls.emu.close()
 
-    def scenario(self, name):
-        """The failures of scenario `name`, run once per class."""
-        if name not in self.SCENARIOS:
-            raise unittest.SkipTest(f"{name} is not run at revision {self.REV}")
-        if name in FULL_SET and not FULL:
-            raise unittest.SkipTest("full CTS set only (F1EMU_CTS=full)")
-        if name not in self.results:
-            self.tester.reset(self.REV)
-            how = self.SCENARIOS[name]
-            self.results[name] = self.after_bring_up(how) if callable(how) else getattr(self, how)()
-        return self.results[name]
+    def run_scenario(self, sc):
+        self.tester.reset(self.REV)
+        return super().run_scenario(sc)
 
     def after_bring_up(self, fn):
         """The bring-up of the class's role, then fn(case, source), then the
@@ -497,59 +482,10 @@ class CtsCase(unittest.TestCase):
     def checks(self, mark, allow=()):
         return pd.Checker(self.vif, self.ROLE, self.REV, allow).run(self.tester.trace.events(mark))
 
-    def verify(self, name):
-        """Scenario `name` passes but for its own known gaps: GAPS entries
-        keyed with it (every test condition) or with it and the class's
-        condition tag (@rev2), each naming the check and, where one check
-        covers different faults, the cause. A gap the firmware shows in
-        several scenarios is listed for each."""
-        gaps = [check for (key, check, _) in gap_entries() if key == name or (self.TAG and key == name + self.TAG)]
-        bad = [f for f in self.scenario(name) if not pd.allowed(f, gaps)]
-        self.assertFalse(bad, "\n".join(map(repr, bad)))
 
+class SourceScenarios:
+    """The scenarios of the UUT as the source (methods of a CtsCase)."""
 
-def gap_entries():
-    """GAPS flat: (scenario, check, reason); a key lists one scenario or a
-    tuple of the scenarios showing that same fault."""
-    for (keys, check), reason in GAPS.items():
-        for key in (keys,) if isinstance(keys, str) else keys:
-            yield key, check, reason
-
-
-def _gap_test(name, check, reason):
-    @unittest.expectedFailure
-    def test(self):
-        hit = [f for f in self.scenario(name) if pd.allows(check, f)]
-        self.assertFalse(hit, f"{reason}:\n" + "\n".join(map(repr, hit)))
-    return test
-
-
-def with_gaps(cls):
-    """Adds a test_gap_* per GAPS entry of the class's scenarios (keyed
-    scenario + the class's TAG); gap tests of a parent class do not apply."""
-    for attr in dir(cls):
-        if attr.startswith("test_gap_") and attr not in cls.__dict__:
-            setattr(cls, attr, unittest.skip("a gap of another test condition")(lambda self: None))
-    for key, check, reason in gap_entries():
-        name = key[:len(key) - len(cls.TAG)] if cls.TAG and key.endswith(cls.TAG) else (None if cls.TAG else key)
-        if name in cls.SCENARIOS:
-            slug = (key + "_" + check.replace("COMMON.CHECK.", "").replace("TEST.PD.PROT.", "").replace("TEST.PD.", "")
-                    .replace("COMMON.PROC.", "proc_")).replace(".", "_").replace("#", "_").replace("/", "_").replace("@", "_").replace(":", "_")
-            setattr(cls, "test_gap_" + slug.lower(), _gap_test(name, check, reason))
-    return cls
-
-
-@with_gaps
-class UutSourceTest(CtsCase):
-    """The UUT as the source."""
-
-    ROLE = "source"
-    SCENARIOS = {"BU.1": "bu1", "SRC.2": "src2", "SRC.3": "src3", "SRC.4": "src4", "SRC.5": "src5",
-                 "SRC.6": "src6", "SRC.9": "src9", "SRC.10": "src10", "SRC.11": "src11", "SRC.13": "src13",
-                 "SRC.1": "src1", "SRC.7": "src7", "SRC.8": "src8", "SRC.12": "src12",
-                 "SRC3.1": "src3_1", "SRC3.2": "src3_2", "SRC3.6": "src3_6",
-                 "ALL.1/src": "all1", "ALL.2/src": "all2", "ALL.3/src": "all3", "ALL.4/src": "all4",
-                 "ALL.5/src": "all5", "ALL3.1/src": "all3_1"}
 
     def bu1(self):
         out, mark = self.tester.bring_up_source_uut(self.REV)
@@ -1599,7 +1535,6 @@ def sido_problems(vif, objs, caps):
     return bad
 
 
-
 def _src3_3(case, source):
     ans, _ = ask(case, source, "Get_Source_Cap_Extended")
     return [] if is_(ans, "Not_Supported", "Source_Capabilities_Extended") else [
@@ -1620,27 +1555,6 @@ def _src3_12(case, source):
             F("TEST.PD.PROT.SRC3.12#1", ans.t if ans else 0, f"{named(ans)} to FR_Swap, the port has no FR_Swap")]
     hr = first(fr, "uut", "Hard_Reset")
     return [] if hr else [F("TEST.PD.PROT.SRC3.12#1", 0, "no Hard Reset to FR_Swap without signalling")]
-
-
-# PD3 tests that run in both roles: name -> fn(case, source)
-PD3_BOTH = {"ALL3.2": all3_2, "ALL3.3": all3_3, "ALL3.4": all3_4, "ALL3.7": all3_7, "ALL3.8": all3_8,
-            "PORT3.1": port3_1, "PORT3.2": port3_2, "PORT3.3": port3_3, "PORT3.4": port3_4,
-            "PORT3.5": port3_5, "PORT3.6": port3_6}
-PD3_SRC = {"SRC3.3": _src3_3, "SRC3.12": _src3_12, "SRC3.14": "src3_14",
-           "SRC3.4": lambda c, s: alert(c, s, 1 << 29, ("Get_Status",), T["tSenderResponse"][0],
-                                        "TEST.PD.PROT.SRC3.4#1"),
-           "SRC3.5": lambda c, s: alert(c, s, 1 << 25 | 1 << 20, ("Get_Status", "Get_Battery_Status"),
-                                        T["tCtsAfterLastPoint"], "TEST.PD.PROT.SRC3.5#2"),
-           "SRC3.15": lambda c, s: ext_alert(c, s, 4, "TEST.PD.PROT.SRC3.15#1"),
-           **{k + "/src": v for k, v in PD3_BOTH.items()}}
-PD3_SNK = {"SNK3.1": _snk3_1, "SNK3.6": "snk3_6",
-           "SNK3.2": lambda c, s: alert(c, s, 1 << 27, ("Get_Status",), T["tReceiverResponse"],
-                                        "TEST.PD.PROT.SNK3.2#1"),
-           "SNK3.3": lambda c, s: alert(c, s, 1 << 25 | 1 << 20, ("Get_Battery_Status",), T["tReceiverResponse"],
-                                        "TEST.PD.PROT.SNK3.3#1"),
-           "SNK3.9": lambda c, s: ext_alert(c, s, 1, "TEST.PD.PROT.SNK3.9#1"),
-           **{k + "/snk": v for k, v in PD3_BOTH.items()}}
-FULL_SET.update(PD3_SRC, PD3_SNK)
 
 
 def _src3_14(self):
@@ -1670,20 +1584,9 @@ def _src3_14(self):
     return out
 
 
-UutSourceTest.src3_14 = _src3_14
+class SinkScenarios:
+    """The scenarios of the UUT as the sink (methods of a CtsCase)."""
 
-
-@with_gaps
-class UutSinkTest(CtsCase):
-    """The UUT as the sink."""
-
-    ROLE = "sink"
-    SCENARIOS = {"BU.2": "bu2", "SNK.3": "snk3", "SNK.4": "snk4", "SNK.5": "snk5", "SNK.6": "snk6",
-                 "SNK.7": "snk7", "SNK.8": "snk8", "SNK.9": "snk9", "SNK.12": "snk12", "SNK.13": "snk13",
-                 "SNK.14": "snk14", "SNK3.4": "snk3_4",
-                 "SNK.1": "snk1", "SNK.2": "snk2", "SNK.10": "snk10", "SNK.11": "snk11",
-                 "ALL.1/snk": "all1", "ALL.2/snk": "all2", "ALL.3/snk": "all3", "ALL.4/snk": "all4",
-                 "ALL.5/snk": "all5", "ALL3.1/snk": "all3_1"}
 
     def bu2(self):
         out, mark = self.tester.bring_up_sink_uut(self.REV)
@@ -2054,17 +1957,6 @@ class UutSinkTest(CtsCase):
         return out + all3_1_after_bring_up(self, mark, source=False)
 
 
-def _scenario_test(name):
-    def test(self):
-        self.verify(name)
-    return test
-
-
-def _add_scenario_tests(cls):
-    for name in cls.SCENARIOS:
-        setattr(cls, "test_" + name.lower().replace(".", "_").replace("/", "_"), _scenario_test(name))
-
-
 def _snk3_6(self):
     """Source_Capabilities with Specification Revision 11b from the start:
     the UUT's Request all the same (at its own revision)."""
@@ -2078,8 +1970,6 @@ def _snk3_6(self):
     self.emu.run(0.3)
     return out + self.checks(mark)
 
-
-UutSinkTest.snk3_6 = _snk3_6
 
 # --- PPS (SRC3.7-3.10 after BU.4, SNK3.5 after BU.5) --------------------------
 
@@ -2274,16 +2164,6 @@ def _snk3_5(self):
     return out + self.checks(mark)
 
 
-UutSourceTest.src3_7 = _src3_7
-UutSourceTest.src3_8 = _src3_8
-UutSourceTest.src3_9 = _src3_9
-UutSourceTest.src3_10 = lambda self: _src3_8(self, fixed_after=True)
-UutSinkTest.snk3_5 = _snk3_5
-PD3_SRC.update({"SRC3.7": "src3_7", "SRC3.8": "src3_8", "SRC3.9": "src3_9", "SRC3.10": "src3_10"})
-PD3_SNK.update({"SNK3.5": "snk3_5"})
-FULL_SET.update(PD3_SRC, PD3_SNK)
-
-
 # --- chunking (ALL3.5, ALL3.6) -------------------------------------------------
 
 def first_chunk(case, source):
@@ -2320,12 +2200,6 @@ def chunking(case, source, test):
             return [F(P + "#2", ans.t, "a chunk request" + ("" if has else ", the VIF has no chunking"))]
         return [F(P + "#2", ans.t, "a chunk request: the tester does not send further chunks yet")]
     return [F(P + "#2", ans.t if ans else chunk.end, f"{named(ans)} to the first chunk")]
-
-
-PD3_BOTH_CHUNK = {"ALL3.5": lambda c, s: chunking(c, s, "ALL3.5"), "ALL3.6": lambda c, s: chunking(c, s, "ALL3.6")}
-PD3_SRC.update({k + "/src": v for k, v in PD3_BOTH_CHUNK.items()})
-PD3_SNK.update({k + "/snk": v for k, v in PD3_BOTH_CHUNK.items()})
-FULL_SET.update(PD3_SRC, PD3_SNK)
 
 
 # --- structured VDMs (CTS 5.5, 5.6) --------------------------------------------
@@ -2517,16 +2391,6 @@ def _vdm_snk7(case, source):
                             + ("Not_Supported" if case.REV == 3 else "nothing"))]
 
 
-VDM_SRC = {"VDM.SRC.1": _vdm_src1, "VDM.SRC.2": _vdm_src2,
-           "VDM.SRC.3": lambda c, s: version_echo(c, s, "SRC.3")}
-VDM_SNK = {"VDM.SNK.1": _vdm_snk1, "VDM.SNK.2": _vdm_snk2, "VDM.SNK.5": _vdm_snk5, "VDM.SNK.6": _vdm_snk6,
-           "VDM.SNK.7": _vdm_snk7, "VDM.SNK.8": lambda c, s: version_echo(c, s, "SNK.8")}
-PD3_SRC.update(VDM_SRC)
-PD3_SNK.update(VDM_SNK)
-FULL_SET.update(PD3_SRC, PD3_SNK)
-
-
-
 # --- PHY: BIST (PD R3.2 6.4.3) ----------------------------------------------
 
 BIST_CARRIER, BIST_TEST_DATA = 0x5 << 28, 0xA << 28
@@ -2635,10 +2499,6 @@ def _phy_port1(case, source):
     if msgs:
         out.append(F(P + "#2", msgs[0].t, f"{msgs[0].name} to Get_Sink_Cap in BIST Test Data mode"))
     return out
-
-
-PHY_SRC = {"PHY.PORT.1/src": _phy_port1}
-PHY_SNK = {"PHY.ALL.1": _phy_all1, "PHY.ALL.7": _phy_all7, "PHY.PORT.1/snk": _phy_port1}
 
 
 # --- power supply: PS.SRC.2, PS.SRC.5, PS.SNK.2 (CTS chapter 6) -------------
@@ -2933,47 +2793,145 @@ def _ps_snk2(case, source):
     return out + ps_transitions(case, True, m, PS_SNK2, max_current=False)
 
 
-PS_SRC = {"PS.SRC.2": _ps_src2, "PS.SRC.5": "ps_src5"}
-PS_SNK = {"PS.SNK.2": _ps_snk2}
+# --- the scenarios ------------------------------------------------------------
+
+SRC, SNK, BOTH = "source", "sink", "both"
+REV3_ONLY = "rev3"  # not at revision 2.0 (a PD 3 message or procedure)
+FULL_ONLY = "full"  # the full set only
 
 
-def _add_pd3(cls, more):
-    """The PD3 tests of the full set join the class (a function: no test
-    class left in a module variable for unittest to find twice)."""
-    cls.SCENARIOS.update(more)
-    with_gaps(cls)
+def S(name, role, run, *flags):
+    """A line of SCENARIOS: the scenario, the UUT's role (BOTH: one of each,
+    named name/src and name/snk), what runs it (the name of a scenario
+    method of the role, fn(case), or after(fn)), REV3_ONLY, FULL_ONLY."""
+    return [Scenario(name if role != BOTH else name + ("/src" if r == SRC else "/snk"), run, full=FULL_ONLY in flags,
+                     role=r, revs=(3,) if REV3_ONLY in flags else (3, 2))
+            for r in ((SRC, SNK) if role == BOTH else (role,))]
 
 
-UutSourceTest.ps_src5 = ps_src5
-PD3_SRC.update(PHY_SRC | PS_SRC)
-PD3_SNK.update(PHY_SNK | PS_SNK)
-FULL_SET.update(PD3_SRC, PD3_SNK)
-_add_pd3(UutSourceTest, PD3_SRC)
-_add_pd3(UutSinkTest, PD3_SNK)
-_add_scenario_tests(UutSourceTest)
-_add_scenario_tests(UutSinkTest)
-
-REV3_ONLY = ("SRC3.", "SNK3.", "ALL3.", "PORT3.", "PHY.")
+def after(fn):
+    """A scenario that is fn(case, source) after the bring-up of the role."""
+    return lambda case: case.after_bring_up(fn)
 
 
-@full_only
-@with_gaps
-class UutSourceRev2Test(UutSourceTest):
-    """The UUT as the source, the tester at PD revision 2.0 (Rev2Src)."""
-
-    REV = 2
-    TAG = "@rev2"
-    SCENARIOS = {k: v for k, v in UutSourceTest.SCENARIOS.items() if not k.startswith(REV3_ONLY)}
+def alert_of(word, ok, window, check):
+    return after(lambda c, s: alert(c, s, word, ok, window, check))
 
 
-@full_only
-@with_gaps
-class UutSinkRev2Test(UutSinkTest):
-    """The UUT as the sink, the tester at PD revision 2.0 (Rev2Snk)."""
+SCENARIOS = [
+    # COMMON.PROC.BU.1/BU.2 and the PD 2 tests (CTS chapter 4)
+    S("BU.1", SRC, "bu1"),
+    S("BU.2", SNK, "bu2"),
+    S("SRC.1", SRC, "src1", FULL_ONLY),
+    S("SRC.2", SRC, "src2"),
+    S("SRC.3", SRC, "src3"),
+    S("SRC.4", SRC, "src4"),
+    S("SRC.5", SRC, "src5"),
+    S("SRC.6", SRC, "src6"),
+    S("SRC.7", SRC, "src7", FULL_ONLY),
+    S("SRC.8", SRC, "src8", FULL_ONLY),
+    S("SRC.9", SRC, "src9"),
+    S("SRC.10", SRC, "src10"),
+    S("SRC.11", SRC, "src11"),
+    S("SRC.12", SRC, "src12", FULL_ONLY),
+    S("SRC.13", SRC, "src13"),
+    S("SNK.1", SNK, "snk1", FULL_ONLY),
+    S("SNK.2", SNK, "snk2", FULL_ONLY),
+    S("SNK.3", SNK, "snk3"),
+    S("SNK.4", SNK, "snk4"),
+    S("SNK.5", SNK, "snk5"),
+    S("SNK.6", SNK, "snk6"),
+    S("SNK.7", SNK, "snk7"),
+    S("SNK.8", SNK, "snk8"),
+    S("SNK.9", SNK, "snk9"),
+    S("SNK.10", SNK, "snk10", FULL_ONLY),
+    S("SNK.11", SNK, "snk11", FULL_ONLY),
+    S("SNK.12", SNK, "snk12"),
+    S("SNK.13", SNK, "snk13"),
+    S("SNK.14", SNK, "snk14"),
+    S("ALL.1", BOTH, "all1"),
+    S("ALL.2", BOTH, "all2"),
+    S("ALL.3", BOTH, "all3"),
+    S("ALL.4", BOTH, "all4"),
+    S("ALL.5", BOTH, "all5"),
+    # PD 3 (CTS chapter 5)
+    S("SRC3.1", SRC, "src3_1", REV3_ONLY),
+    S("SRC3.2", SRC, "src3_2", REV3_ONLY),
+    S("SRC3.3", SRC, after(_src3_3), REV3_ONLY, FULL_ONLY),
+    S("SRC3.4", SRC, alert_of(1 << 29, ("Get_Status",), T["tSenderResponse"][0], "TEST.PD.PROT.SRC3.4#1"),
+      REV3_ONLY, FULL_ONLY),
+    S("SRC3.5", SRC, alert_of(1 << 25 | 1 << 20, ("Get_Status", "Get_Battery_Status"), T["tCtsAfterLastPoint"],
+                              "TEST.PD.PROT.SRC3.5#2"), REV3_ONLY, FULL_ONLY),
+    S("SRC3.6", SRC, "src3_6", REV3_ONLY),
+    S("SRC3.7", SRC, _src3_7, REV3_ONLY, FULL_ONLY),
+    S("SRC3.8", SRC, _src3_8, REV3_ONLY, FULL_ONLY),
+    S("SRC3.9", SRC, _src3_9, REV3_ONLY, FULL_ONLY),
+    S("SRC3.10", SRC, lambda case: _src3_8(case, fixed_after=True), REV3_ONLY, FULL_ONLY),
+    S("SRC3.12", SRC, after(_src3_12), REV3_ONLY, FULL_ONLY),
+    S("SRC3.14", SRC, _src3_14, REV3_ONLY, FULL_ONLY),
+    S("SRC3.15", SRC, after(lambda c, s: ext_alert(c, s, 4, "TEST.PD.PROT.SRC3.15#1")), REV3_ONLY, FULL_ONLY),
+    S("SNK3.1", SNK, after(_snk3_1), REV3_ONLY, FULL_ONLY),
+    S("SNK3.2", SNK, alert_of(1 << 27, ("Get_Status",), T["tReceiverResponse"], "TEST.PD.PROT.SNK3.2#1"),
+      REV3_ONLY, FULL_ONLY),
+    S("SNK3.3", SNK, alert_of(1 << 25 | 1 << 20, ("Get_Battery_Status",), T["tReceiverResponse"],
+                              "TEST.PD.PROT.SNK3.3#1"), REV3_ONLY, FULL_ONLY),
+    S("SNK3.4", SNK, "snk3_4", REV3_ONLY),
+    S("SNK3.5", SNK, _snk3_5, REV3_ONLY, FULL_ONLY),
+    S("SNK3.6", SNK, _snk3_6, REV3_ONLY, FULL_ONLY),
+    S("SNK3.9", SNK, after(lambda c, s: ext_alert(c, s, 1, "TEST.PD.PROT.SNK3.9#1")), REV3_ONLY, FULL_ONLY),
+    S("ALL3.1", BOTH, "all3_1", REV3_ONLY),
+    S("ALL3.2", BOTH, after(all3_2), REV3_ONLY, FULL_ONLY),
+    S("ALL3.3", BOTH, after(all3_3), REV3_ONLY, FULL_ONLY),
+    S("ALL3.4", BOTH, after(all3_4), REV3_ONLY, FULL_ONLY),
+    S("ALL3.5", BOTH, after(lambda c, s: chunking(c, s, "ALL3.5")), REV3_ONLY, FULL_ONLY),
+    S("ALL3.6", BOTH, after(lambda c, s: chunking(c, s, "ALL3.6")), REV3_ONLY, FULL_ONLY),
+    S("ALL3.7", BOTH, after(all3_7), REV3_ONLY, FULL_ONLY),
+    S("ALL3.8", BOTH, after(all3_8), REV3_ONLY, FULL_ONLY),
+    S("PORT3.1", BOTH, after(port3_1), REV3_ONLY, FULL_ONLY),
+    S("PORT3.2", BOTH, after(port3_2), REV3_ONLY, FULL_ONLY),
+    S("PORT3.3", BOTH, after(port3_3), REV3_ONLY, FULL_ONLY),
+    S("PORT3.4", BOTH, after(port3_4), REV3_ONLY, FULL_ONLY),
+    S("PORT3.5", BOTH, after(port3_5), REV3_ONLY, FULL_ONLY),
+    S("PORT3.6", BOTH, after(port3_6), REV3_ONLY, FULL_ONLY),
+    # structured VDMs (CTS 5.5, 5.6)
+    S("VDM.SRC.1", SRC, after(_vdm_src1), FULL_ONLY),
+    S("VDM.SRC.2", SRC, after(_vdm_src2), FULL_ONLY),
+    S("VDM.SRC.3", SRC, after(lambda c, s: version_echo(c, s, "SRC.3")), FULL_ONLY),
+    S("VDM.SNK.1", SNK, after(_vdm_snk1), FULL_ONLY),
+    S("VDM.SNK.2", SNK, after(_vdm_snk2), FULL_ONLY),
+    S("VDM.SNK.5", SNK, after(_vdm_snk5), FULL_ONLY),
+    S("VDM.SNK.6", SNK, after(_vdm_snk6), FULL_ONLY),
+    S("VDM.SNK.7", SNK, after(_vdm_snk7), FULL_ONLY),
+    S("VDM.SNK.8", SNK, after(lambda c, s: version_echo(c, s, "SNK.8")), FULL_ONLY),
+    # PHY (BIST) and the power supply (CTS chapter 6)
+    S("PHY.ALL.1", SNK, after(_phy_all1), REV3_ONLY, FULL_ONLY),
+    S("PHY.ALL.7", SNK, after(_phy_all7), REV3_ONLY, FULL_ONLY),
+    S("PHY.PORT.1", BOTH, after(_phy_port1), REV3_ONLY, FULL_ONLY),
+    S("PS.SRC.2", SRC, after(_ps_src2), FULL_ONLY),
+    S("PS.SRC.5", SRC, ps_src5, FULL_ONLY),
+    S("PS.SNK.2", SNK, after(_ps_snk2), FULL_ONLY),
+]
 
-    REV = 2
-    TAG = "@rev2"
-    SCENARIOS = {k: v for k, v in UutSinkTest.SCENARIOS.items() if not k.startswith(REV3_ONLY)}
+
+def full_only(test):
+    return unittest.skipUnless(FULL, "full CTS set only (F1EMU_CTS=full)")(test)
+
+
+def cts_class(name, role, rev, doc):
+    """The test class of a role at a revision, its scenarios from SCENARIOS.
+    At revision 2.0 the whole class is of the full set, its own gaps keyed
+    scenario@rev2."""
+    attrs = {"__doc__": doc, "__module__": __name__, "ROLE": role, "REV": rev, "TAG": "" if rev == 3 else "@rev2",
+             "SCENARIOS": {sc.name: sc for line in SCENARIOS for sc in line if sc.role == role and rev in sc.revs}}
+    cls = build(type(name, (SourceScenarios if role == SRC else SinkScenarios, CtsCase), attrs))
+    return cls if rev == 3 else full_only(cls)
+
+
+UutSourceTest = cts_class("UutSourceTest", SRC, 3, "The UUT as the source.")
+UutSinkTest = cts_class("UutSinkTest", SNK, 3, "The UUT as the sink.")
+UutSourceRev2Test = cts_class("UutSourceRev2Test", SRC, 2,
+                              "The UUT as the source, the tester at PD revision 2.0 (Rev2Src).")
+UutSinkRev2Test = cts_class("UutSinkRev2Test", SNK, 2, "The UUT as the sink, the tester at PD revision 2.0 (Rev2Snk).")
 
 
 if __name__ == "__main__":

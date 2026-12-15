@@ -13,7 +13,7 @@ charger draw from VBUS. USB data signalling is Linux's (not modelled);
 tDRP, dcSRC.DRP and tDRPTransition are the chip's toggle.
 
 As in test_cts.py, GAPS names what the firmware does instead of a check:
-the TD test lets it pass, its own test_gap_* fails as expected.
+the TD test lets it pass, its own test_gap_* fails as expected (runner.py).
 """
 
 import os
@@ -24,9 +24,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."
 
 from f1emu import Device, Emulator  # noqa: E402
 from f1emu import pd  # noqa: E402
+from runner import BUILD, FULL, Scenario, ScenarioCase, build  # noqa: E402
 
-BUILD = os.environ.get("F1EMU_BUILD")
-FULL = os.environ.get("F1EMU_CTS") == "full"
 FULL_SET = {"TD.4.7.2", "TD.4.7.3", "TD.4.7.4", "TD.4.7.6", "TD.4.8.1", "TD.4.8.2", "TD.4.8.3", "TD.4.9.3",
             "TD.4.9.4", "TD.4.9.5", "TD.4.10.2", "TD.4.10.4", "TD.4.10.5", "TD.4.10.6", "TD.4.11.1", "TD.4.11.2"}
 # TD 4.11.2: a 2S pack below its cut-off, the gauge at 0 %
@@ -207,11 +206,12 @@ class Cvs:
 
 
 @unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
-class TypeCCase(unittest.TestCase):
+class TypeCCase(ScenarioCase):
     """One emulator for the class, the firmware booted, the trace on, the
     tester in manual mode."""
 
-    SCENARIOS = {}
+    GAPS = GAPS
+    GAP_PREFIXES = (("TD.", ""),)
 
     @classmethod
     def setUpClass(cls):
@@ -227,25 +227,18 @@ class TypeCCase(unittest.TestCase):
     def tearDownClass(cls):
         cls.emu.close()
 
-    def scenario(self, name):
-        if name in FULL_SET and not FULL:
-            raise unittest.SkipTest("full set only (F1EMU_CTS=full)")
-        if name not in self.results:
-            self.tester.reset()
-            self.tester.set("cable", "passive")
-            self.tester.set("partner", "manual")
-            self.tester.set("dp", 0)
-            self.cvs = Cvs(self)
-            self.emu.run(0.75)
-            self.results[name] = getattr(self, self.SCENARIOS[name])()
-            self.cvs.disabled()
-            self.emu.run(0.75)
-        return self.results[name]
-
-    def verify(self, name):
-        gaps = [check for (key, check) in GAPS if key == name]
-        bad = [f for f in self.scenario(name) if not pd.allowed(f, gaps)]
-        self.assertFalse(bad, "\n".join(map(repr, bad)))
+    def run_scenario(self, sc):
+        """From the tester's disabled state (0.75 s) back to it (0.75 s)."""
+        self.tester.reset()
+        self.tester.set("cable", "passive")
+        self.tester.set("partner", "manual")
+        self.tester.set("dp", 0)
+        self.cvs = Cvs(self)
+        self.emu.run(0.75)
+        out = super().run_scenario(sc)
+        self.cvs.disabled()
+        self.emu.run(0.75)
+        return out
 
     def run_until(self, t_us):
         now = self.cvs.now()
@@ -503,37 +496,22 @@ class TypeCCase(unittest.TestCase):
         return fr[-1].data_role if fr else None
 
 
-def with_gaps(cls):
-    for (key, check), reason in GAPS.items():
-        if key in cls.SCENARIOS:
-            slug = (key + "_" + check.replace("TD.", "")).replace(".", "_").replace("#", "_").lower()
-
-            @unittest.expectedFailure
-            def test(self, key=key, check=check, reason=reason):
-                hit = [f for f in self.scenario(key) if pd.allows(check, f)]
-                self.assertFalse(hit, f"{reason}:\n" + "\n".join(map(repr, hit)))
-            setattr(cls, "test_gap_" + slug, test)
-    return cls
+def scenarios(names):
+    """name -> method name: the Scenario records, the full set's marked."""
+    return {n: Scenario(n, run, full=n in FULL_SET) for n, run in names.items()}
 
 
-def with_scenarios(cls):
-    for name in cls.SCENARIOS:
-        def test(self, name=name):
-            self.verify(name)
-        setattr(cls, "test_" + name.replace(".", "_").lower(), test)
-    return cls
-
-
-@with_gaps
-@with_scenarios
+@build
 class TypeCTest(TypeCCase):
     """The UUT, a DRP with Try.SNK (PUT_R, PUT_V), against the tester."""
 
-    SCENARIOS = {"TD.4.1.1": "td4_1_1", "TD.4.7.1": "td4_7_1", "TD.4.7.2": "td4_7_2", "TD.4.7.3": "td4_7_3",
-                 "TD.4.7.4": "td4_7_4", "TD.4.7.5": "td4_7_5", "TD.4.7.6": "td4_7_6", "TD.4.8.1": "td4_8_1",
-                 "TD.4.8.2": "td4_8_2", "TD.4.8.3": "td4_8_3", "TD.4.9.2": "td4_9_2", "TD.4.9.3": "td4_9_3",
-                 "TD.4.9.4": "td4_9_4", "TD.4.9.5": "td4_9_5", "TD.4.10.1": "td4_10_1", "TD.4.10.2": "td4_10_2",
-                 "TD.4.10.4": "td4_10_4", "TD.4.10.5": "td4_10_5", "TD.4.10.6": "td4_10_6", "TD.4.11.1": "td4_11_1"}
+    SCENARIOS = scenarios({
+        "TD.4.1.1": "td4_1_1", "TD.4.7.1": "td4_7_1", "TD.4.7.2": "td4_7_2", "TD.4.7.3": "td4_7_3",
+        "TD.4.7.4": "td4_7_4", "TD.4.7.5": "td4_7_5", "TD.4.7.6": "td4_7_6", "TD.4.8.1": "td4_8_1",
+        "TD.4.8.2": "td4_8_2", "TD.4.8.3": "td4_8_3", "TD.4.9.2": "td4_9_2", "TD.4.9.3": "td4_9_3",
+        "TD.4.9.4": "td4_9_4", "TD.4.9.5": "td4_9_5", "TD.4.10.1": "td4_10_1", "TD.4.10.2": "td4_10_2",
+        "TD.4.10.4": "td4_10_4", "TD.4.10.5": "td4_10_5", "TD.4.10.6": "td4_10_6", "TD.4.11.1": "td4_11_1",
+    })
 
     def td4_1_1(self):
         """Initial Voltage Test: no VBUS or VCONN with nothing attached, with
@@ -1324,8 +1302,7 @@ class TypeCTest(TypeCCase):
         return out
 
 
-@with_gaps
-@with_scenarios
+@build
 class TypeCDeadBatteryTest(TypeCCase):
     """TD 4.11.2, Sink Dead Battery Test: the board comes up from VBUS with
     a dead battery. Its own emulator: the tester is attached (Rp default, the
@@ -1333,7 +1310,7 @@ class TypeCDeadBatteryTest(TypeCCase):
     unpowered (its dead-battery Rd: hardware); the charger's input limit
     is IINDPM and, while EN_EXTILIM is on, its ILIM_HIZ pin's 440 mA."""
 
-    SCENARIOS = {"TD.4.11.2": "td4_11_2"}
+    SCENARIOS = scenarios({"TD.4.11.2": "td4_11_2"})
 
     @classmethod
     def setUpClass(cls):
@@ -1351,11 +1328,9 @@ class TypeCDeadBatteryTest(TypeCCase):
             cls.tester.set(name, value)
         Device(cls.emu).boot()
 
-    def scenario(self, name):
-        if name not in self.results:
-            self.cvs = Cvs(self)
-            self.results[name] = getattr(self, self.SCENARIOS[name])()
-        return self.results[name]
+    def run_scenario(self, sc):
+        self.cvs = Cvs(self)
+        return ScenarioCase.run_scenario(self, sc)
 
     def td4_11_2(self):
         P, out = "TD.4.11.2.V.", []
