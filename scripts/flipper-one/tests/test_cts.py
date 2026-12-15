@@ -315,6 +315,8 @@ class CtsCase(unittest.TestCase):
         source = self.ROLE == "source"
         out, mark = (self.tester.bring_up_source_uut if source else self.tester.bring_up_sink_uut)(self.REV)
         self.bring_up_mark = mark
+        if not self.tester.contract:
+            return out + self.checks(mark)  # the test steps need the contract
         out += fn(self, source)
         self.emu.run(0.1)
         return out + self.checks(mark)

@@ -971,6 +971,7 @@ class Tester:
         self.emu = emu
         self.vif = vif or Vif()
         self.trace = Trace(emu)
+        self.contract = False  # the last bring-up's explicit contract
 
     def set(self, name, value):
         self.emu.dev_set("pio", self.PIO_ADDR, name, value)
@@ -1012,14 +1013,31 @@ class Tester:
 
     @staticmethod
     def _contract(events):
-        """The tester's GoodCRC to PS_RDY after an Accept: an explicit contract."""
-        fr = [e for e in events if isinstance(e, Frame) and e.sop == "SOP" and e.crc_ok]
-        acc = False
-        for f in fr:
-            if f.name == "Accept":
-                acc = True
-            elif f.name == "PS_RDY" and acc:
+        """An explicit contract in events: a Request, the other side's Accept
+        to it and then its PS_RDY, each taken (the receiver's GoodCRC right
+        after it). A Reject or Wait to the Request, a Soft_Reset or a Hard
+        Reset in between, starts over."""
+        fr = [e for e in events if isinstance(e, Frame) and e.crc_ok and (e.sop in ("SOP", "HARD_RESET"))]
+        step, sink = 0, None
+        for i, f in enumerate(fr):
+            if f.sop == "HARD_RESET" or f.name == "Soft_Reset":
+                step = 0
+                continue
+            if f.name == "GoodCRC":
+                continue
+            nxt = fr[i + 1] if i + 1 < len(fr) else None
+            if nxt is None or nxt.name != "GoodCRC" or nxt.sender == f.sender:
+                continue  # not taken: as if never sent
+            if f.name == "Request":
+                step, sink = 1, f.sender
+            elif f.sender == sink and step:
+                continue
+            elif f.name == "Accept" and step == 1:
+                step = 2
+            elif f.name == "PS_RDY" and step == 2:
                 return True
+            elif f.name in ("Reject", "Wait") and step == 1:
+                step = 0
         return False
 
     def bring_up_source_uut(self, rev=3, rdo=None, proc="BU.1"):
@@ -1031,7 +1049,7 @@ class Tester:
         self.set("rdo", hex(rdo if rdo is not None else rdo_fixed(1, 100, no_suspend=True)))
         mark = self.trace.mark()
         self.set("partner", "snk")
-        self.wait(mark, self._contract, 2.0)
+        self.contract = self.wait(mark, self._contract, 2.0)
         ev = self.trace.events(mark)
         out = []
         vbus_t = next((e["t"] for e in ev if isinstance(e, dict) and e["ev"] == "vbus" and e["mv"] >= V_SAFE5V_MIN),
@@ -1063,21 +1081,29 @@ class Tester:
             out.append(Failure(f"COMMON.PROC.{proc}#3", ps.t if ps else ans.end,
                                "no PS_RDY within tSrcTransReq of the Accept"
                                + (f" ({(ps.t - gcrc.end) // 1000} ms)" if ps and gcrc else "")))
+        elif not self.contract:
+            out.append(Failure(f"COMMON.PROC.{proc}#3", ps.t, "no explicit contract (Request, Accept, PS_RDY, "
+                               "each taken)"))
         self.emu.run(T["tCtsAfterLastPoint"] / 1e6)
         return out, mark
 
     def bring_up_sink_uut(self, rev=3):
         """COMMON.PROC.BU.2: the tester a source at Rp default, one PDO of
         5 V 500 mA (Dual-Role Power, Unconstrained Power); SinkTxOk (Rp
-        3.0 A) once the contract is there. Returns (failures, mark)."""
+        3.0 A) once the contract is there. Returns (failures, mark);
+        `contract` says whether it is there. With no contract a failure of
+        step 10 (#10: the CTS numbers no check there, it is where the
+        procedure has the contract) and no SinkTxOk."""
         self.set("pdos", hex(fixed_src_pdo(5000, 500, drp=True, unconstrained=True)))
         mark = self.trace.mark()
         self.set("partner", "src")
-        self.wait(mark, self._contract, 2.0)
+        self.contract = self.wait(mark, self._contract, 2.0)
         fr = [e for e in self.trace.events(mark) if isinstance(e, Frame) and e.sop == "SOP"]
         out = []
         if not any(f.sender == "uut" and f.name == "Request" for f in fr):
             out.append(Failure("COMMON.PROC.BU.2#1", 0, "the UUT sent no Request"))
+        elif not self.contract:
+            out.append(Failure("COMMON.PROC.BU.2#10", 0, "no explicit contract (Request, Accept, PS_RDY, each taken)"))
         elif rev == 3:
             self.set("rp", "3.0")  # SinkTxOk
         self.emu.run(T["tCtsAfterLastPoint"] / 1e6)

@@ -120,5 +120,69 @@ class CheckerTest(unittest.TestCase):
         self.assertEqual(self.check(w, role="sink"), [])
 
 
+class ContractTest(unittest.TestCase):
+    """Tester._contract: one Request, the other side's Accept and PS_RDY,
+    each taken."""
+
+    @staticmethod
+    def sink_bring_up(upto=None):
+        w = Wire()
+        steps = [("partner", "Source_Capabilities", [pd.fixed_src_pdo(5000, 500)]),
+                 ("uut", "Request", [pd.rdo_fixed(1, 500)]), ("partner", "Accept", []), ("partner", "PS_RDY", [])]
+        for i, (sender, name, objs) in enumerate(steps[:upto]):
+            w.send(sender, name, i // 2, objs, source=sender == "partner", dfp=sender == "partner")
+        return w
+
+    def contract(self, w):
+        return pd.Tester._contract(w.ev)
+
+    def test_a_whole_exchange_is_one(self):
+        self.assertTrue(self.contract(self.sink_bring_up()))
+
+    def test_cut_after_the_request(self):
+        self.assertFalse(self.contract(self.sink_bring_up(upto=2)))
+
+    def test_an_accept_of_another_exchange(self):
+        w = Wire()
+        w.send("partner", "PR_Swap", 0, source=True, dfp=True)
+        w.send("uut", "Accept", 0, source=False, dfp=False)
+        w.send("partner", "PS_RDY", 1, source=True, dfp=True)
+        w.send("uut", "PS_RDY", 1, source=False, dfp=False)
+        self.assertFalse(self.contract(w))
+
+    def test_a_reset_between_accept_and_ps_rdy(self):
+        for reset in ("Soft_Reset", "HARD_RESET"):
+            w = self.sink_bring_up(upto=3)
+            if reset == "Soft_Reset":
+                w.send("partner", "Soft_Reset", 0, source=True, dfp=True)
+            else:
+                w.ev.append(pd.Frame({"t": w.t, "end": w.t + 200, "ev": "frame", "from": "partner",
+                                      "sop": "HARD_RESET", "hex": "", "crc_ok": True, "overlap": False}))
+                w.t += 1000
+            w.send("partner", "PS_RDY", 2, source=True, dfp=True)
+            self.assertFalse(self.contract(w), reset)
+
+    def test_a_ps_rdy_not_taken(self):
+        w = self.sink_bring_up()
+        w.ev.pop()  # the UUT's GoodCRC to PS_RDY
+        self.assertFalse(self.contract(w))
+
+    def test_accept_and_ps_rdy_from_the_requester(self):
+        w = self.sink_bring_up(upto=2)
+        w.send("uut", "Accept", 1, source=False, dfp=False)
+        w.send("uut", "PS_RDY", 2, source=False, dfp=False)
+        self.assertFalse(self.contract(w))
+
+    def test_a_reject_then_a_new_request(self):
+        w = self.sink_bring_up(upto=2)
+        w.send("partner", "Reject", 1, source=True, dfp=True)
+        w.send("partner", "PS_RDY", 2, source=True, dfp=True)
+        self.assertFalse(self.contract(w))
+        w.send("uut", "Request", 1, [pd.rdo_fixed(1, 100)], source=False, dfp=False)
+        w.send("partner", "Accept", 3, source=True, dfp=True)
+        w.send("partner", "PS_RDY", 4, source=True, dfp=True)
+        self.assertTrue(self.contract(w))
+
+
 if __name__ == "__main__":
     unittest.main()

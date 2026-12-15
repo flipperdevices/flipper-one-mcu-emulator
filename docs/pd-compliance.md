@@ -111,6 +111,10 @@ there: (scenario, check) and what the firmware does instead. The test lets
 that check pass; a `test_gap_*` test of its own fails as expected, and
 succeeds unexpectedly once the firmware is fixed: then the line goes, here
 and in [the gap list](pd-compliance-gaps.md).
+A bring-up's contract is one Request, the other side's Accept to it and its
+PS_RDY, each taken (a GoodCRC right after it); a Reject, Wait, Soft_Reset or
+Hard Reset in between starts over. Without it BU.2 fails (#10, its step 10)
+and BU.1 fails #3, and a scenario built on the bring-up stops there.
 `test_pd_decode.py` checks the decoders and the checker on hand-made traces,
 without the emulator.
 
