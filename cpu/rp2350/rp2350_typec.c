@@ -16,6 +16,11 @@
  *          stays a sink; it toggles again when that goes away
  *   ra     an e-marked cable with nothing on its far end: Ra on the VCONN pin
  *   audio  an audio adapter: Ra on both pins
+ *   manual the compliance tester: `cc1`/`cc2 open|Rd|Ra|default|1.5|3.0` set
+ *          the far end on our CC1/CC2 pins, `vbus <mV>` its VBUS (0: off),
+ *          `role src|snk|none` attaches the PD partner as that (`flip`
+ *          names the pin its frames use); it does nothing on its own, a
+ *          PR_Swap turns its terminations around
  * A USB host, a PC (mm_typec_plug_host, the USB host model's `usb attach`),
  * is a source whose USB 2.0 pins carry data; any other partner has none.
  * The cable: `flip 1` puts the partner's CC on our CC2 (default CC1), the
@@ -40,10 +45,10 @@
 #define MAX_LISTEN 4u
 #define V_OPEN_MV 3000u
 
-enum kind { P_NONE = 0, P_SRC, P_SNK, P_DRP, P_RA, P_AUDIO };
+enum kind { P_NONE = 0, P_SRC, P_SNK, P_DRP, P_RA, P_AUDIO, P_MANUAL };
 enum state { S_IDLE = 0, S_TOGGLING, S_ATTACH_WAIT, S_ATTACHED_SRC, S_ATTACHED_SNK };
 
-static const char *const k_kind[] = {"none", "src", "snk", "drp", "ra", "audio"};
+static const char *const k_kind[] = {"none", "src", "snk", "drp", "ra", "audio", "manual"};
 static const char *const k_term[] = {"open", "Rd", "Ra", "Rp-default", "Rp-1.5A", "Rp-3.0A"};
 
 static struct {
@@ -72,6 +77,10 @@ static struct {
     mm_bool hold;        /* a PD swap is under way: no detach */
     mm_bool host;        /* the partner is a USB host (a PC) */
     int vconn;           /* our VCONN switches, bit 0 CC1, bit 1 CC2 */
+    enum mm_typec_term man[2]; /* the manual partner on our CC1, CC2 */
+    mm_u32 tr_sink_ma;   /* the sink current limit last traced, + 1 (0: none yet) */
+    mm_bool tr_sink_ilim; /* and whether the ILIM pin limited it too */
+    mm_u32 tr_otg_mv;    /* our own VBUS (OTG) last traced, + 1 (0: none yet) */
     /* the CC wire for PD frames */
     mm_typec_pd_fn chip_fn;
     void *chip_ctx;
@@ -147,6 +156,7 @@ enum mm_typec_term mm_typec_remote(int cc)
 {
     int pin = cc - 1;
     if (pin < 0 || pin > 1 || g.kind == P_NONE) return MM_TYPEC_OPEN;
+    if (g.kind == P_MANUAL) return g.man[pin];
     if (pin == partner_pin()) return partner_cc();
     if (g.kind == P_AUDIO || g.kind == P_RA || g.emarker) return MM_TYPEC_RA;
     return MM_TYPEC_OPEN;
@@ -242,6 +252,7 @@ static void notify(mm_u64 t)
 static void pd_role_update(mm_u64 t)
 {
     int role = MM_PD_ROLE_NONE;
+    if (g.kind == P_MANUAL) return; /* `role` says */
     if (g.st == S_ATTACHED_SRC && g.src_powered) role = MM_PD_ROLE_SRC;
     else if (g.st == S_ATTACHED_SNK) role = MM_PD_ROLE_SNK;
     if (role == g.pd_role) return;
@@ -543,6 +554,24 @@ void mm_typec_partner_vconn(mm_u64 t)
     trace_cc(t);
 }
 
+void mm_typec_trace_otg(mm_u64 t, mm_u32 mv)
+{
+    if (g.trace == 0 || g.tr_otg_mv == mv + 1u) return;
+    g.tr_otg_mv = mv + 1u;
+    fprintf(g.trace, "{\"t\":%llu,\"ev\":\"otg\",\"mv\":%lu}\n", (unsigned long long)to_us(t), (unsigned long)mv);
+    fflush(g.trace);
+}
+
+void mm_typec_trace_sink(mm_u64 t, mm_u32 ma, mm_bool ilim)
+{
+    if (g.trace == 0 || (g.tr_sink_ma == ma + 1u && g.tr_sink_ilim == ilim)) return;
+    g.tr_sink_ma = ma + 1u;
+    g.tr_sink_ilim = ilim;
+    fprintf(g.trace, "{\"t\":%llu,\"ev\":\"sink\",\"ma\":%lu,\"ilim\":%s}\n", (unsigned long long)to_us(t),
+            (unsigned long)ma, ilim ? "true" : "false");
+    fflush(g.trace);
+}
+
 void mm_typec_bist_carrier(mm_u64 t, mm_bool on)
 {
     logf_t(t, "BIST Carrier Mode 2 %s%s", on ? "starts" : "stops", "");
@@ -554,7 +583,8 @@ void mm_typec_bist_carrier(mm_u64 t, mm_bool on)
 mm_bool mm_typec_cable_powered(void)
 {
     int vpin = 1 - partner_pin(); /* the plug's VCONN pin */
-    if (g.kind == P_NONE || !(g.emarker || g.kind == P_RA)) return MM_FALSE;
+    if (g.kind == P_NONE || !(g.emarker || g.kind == P_RA || (g.kind == P_MANUAL && g.man[vpin] == MM_TYPEC_RA)))
+        return MM_FALSE;
     if (g.vconn & (1 << vpin)) return MM_TRUE;
     return partner_vconn_on();
 }
@@ -609,6 +639,13 @@ void mm_typec_hold(mm_u64 t, mm_bool on)
 void mm_typec_partner_become(mm_u64 t, int role)
 {
     init_once();
+    if (g.kind == P_MANUAL) {
+        g.man[partner_pin()] = role == MM_PD_ROLE_SRC ? g.rp : MM_TYPEC_RD;
+        g.pd_role = role;
+        logf_t(t, "presents %s (PR_Swap)%s", k_term[g.man[partner_pin()]], "");
+        notify(t);
+        return;
+    }
     if (role == MM_PD_ROLE_SRC) {
         g.kind = P_SRC;
         g.st = S_ATTACHED_SRC;
@@ -634,6 +671,7 @@ static void plug(mm_u64 t, enum kind kind)
     g.kind = kind;
     g.st = S_IDLE;
     g.drp_rp = MM_FALSE;
+    g.man[0] = g.man[1] = MM_TYPEC_OPEN;
     pd_role_update(t); /* the partner unplugged forgets its PD state */
     logf_t(t, "plugged: %s%s", k_kind[kind], g.flip ? ", flipped" : "");
     if (kind == P_DRP) {
@@ -678,7 +716,7 @@ mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_
                 return MM_TRUE;
             }
         }
-        snprintf(err, err_len, "partner: none, src, snk, drp, ra or audio");
+        snprintf(err, err_len, "partner: none, src, snk, drp, ra, audio or manual");
         return MM_FALSE;
     }
     if (strcmp(name, "rp") == 0) {
@@ -691,6 +729,43 @@ mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_
         }
         logf_t(t, "advertises %s%s", k_term[g.rp], "");
         notify(t);
+        return MM_TRUE;
+    }
+    if (strcmp(name, "cc1") == 0 || strcmp(name, "cc2") == 0) {
+        static const char *const names[] = {"open", "Rd", "Ra", "default", "1.5", "3.0"};
+        for (i = 0; i < 6u; i++) {
+            if (strcmp(value, names[i]) == 0 && g.kind == P_MANUAL) {
+                g.man[name[2] - '1'] = (enum mm_typec_term)i;
+                logf_t(t, "%s: %s", name, k_term[i]);
+                notify(t);
+                return MM_TRUE;
+            }
+        }
+        snprintf(err, err_len, "%s: open, Rd, Ra, default, 1.5 or 3.0, with partner manual", name);
+        return MM_FALSE;
+    }
+    if (strcmp(name, "role") == 0) {
+        int role = strcmp(value, "src") == 0 ? MM_PD_ROLE_SRC : strcmp(value, "snk") == 0 ? MM_PD_ROLE_SNK
+                 : strcmp(value, "none") == 0 ? MM_PD_ROLE_NONE : -1;
+        if (role < 0 || g.kind != P_MANUAL) {
+            snprintf(err, err_len, "role: src, snk or none, with partner manual");
+            return MM_FALSE;
+        }
+        if (role != g.pd_role) {
+            g.pd_role = role;
+            mm_pd_partner_role(t, role);
+            trace_cc(t);
+        }
+        return MM_TRUE;
+    }
+    if (strcmp(name, "vbus") == 0 && g.kind == P_MANUAL) {
+        v = strtol(value, &end, 0);
+        if (end == value || *end != '\0' || v < 0) {
+            snprintf(err, err_len, "vbus: mV >= 0");
+            return MM_FALSE;
+        }
+        mm_rp2350_vbus_set_source(MM_RP2350_VBUS_PARTNER, (mm_u32)v);
+        logf_t(t, "VBUS %s mV%s", value, "");
         return MM_TRUE;
     }
     if (strcmp(name, "inject") == 0) {

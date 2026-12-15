@@ -59,6 +59,7 @@
 #include "rp2350/rp2350_pcal6416.h"
 #include "rp2350/rp2350_mmio.h"
 #include "rp2350/rp2350_timers.h"
+#include "rp2350/rp2350_typec.h"
 #include "rp2350/rp2350_vbus.h"
 
 #define NREG 0x49u
@@ -224,6 +225,16 @@ static void refresh(mm_u64 t)
         put16(0x3f, 512u); /* 50 % */
         put16(0x41, (mm_u16)(mm_i16)(g.tdie_c * 2));
     }
+
+    /* what the board may draw from VBUS at most: the input current limit
+     * while VBUS is there and the input is not in HIZ (a write in progress
+     * is not looked at: IINDPM is one value of two bytes); with EN_EXTILIM
+     * the ILIM_HIZ pin limits it too, a resistor on the board (not here) */
+    if (!g.drive)
+        mm_typec_trace_sink(t, (vbus_present() && !(g.r[0x0f] & 0x04u)) ? (mm_u32)get16(0x06) * 10u : 0u,
+                            (g.r[0x14] & 0x02u) ? MM_TRUE : MM_FALSE);
+    /* and what it puts on VBUS itself (OTG), apart from the partner's */
+    mm_typec_trace_otg(t, mm_rp2350_vbus_source(MM_RP2350_VBUS_OTG));
 
     if ((g.r[0x1b] != old0 || g.r[0x1c] != old1) && g.log != 0) {
         logf_head(t, "STAT");

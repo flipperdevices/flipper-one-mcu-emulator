@@ -43,7 +43,12 @@ tester: answers withheld, late or replaced, raw messages, GoodCRC faults,
 swaps left hanging. It takes VCONN_Swap both ways, VCONN on the trace's
 `partner_vconn`. As a source it takes a Request for a PPS APDO and
 sends extended and raw messages as the tests build them, raw ones on SOP',
-SOP'' and the Debug SOP* as well, and Cable Reset. A port that opens both CC pins for 5 ms during a swap is
+SOP'' and the Debug SOP* as well, and Cable Reset. `partner manual` makes it
+the Type-C tester: the test sets its terminations per pin, VBUS and PD role
+itself. The trace's `sink` event is the most the charger may draw from VBUS
+(BQ25798 IINDPM, 0 in HIZ or without VBUS; `ilim` while EN_EXTILIM lets its
+ILIM pin, a board resistor, limit it too), the `otg` event what the charger
+puts on VBUS itself. A port that opens both CC pins for 5 ms during a swap is
 taken to be in Error Recovery and the swap hold ends.
 
 Parameters for what is not known (`M33MU_FUSB302_*`):

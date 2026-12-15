@@ -17,8 +17,9 @@ unexpectedly, and the entry goes.
 DRP with Try.SNK, PD R3.1 v1.8, one fixed battery (2S1P).
 
 - Source, a Managed Capability port of 20 W (less when hot or low): 5 V 3 A,
-  9 V 2.22 A, PPS 5-11 V 2.2 A, as the Power Rules require for 20 W. Rp 1.5 A
-  before a contract.
+  9 V 2.22 A, PPS 5-11 V 2.2 A, as the Power Rules require for 20 W. 5 V 3 A
+  is guaranteed: Rp 3.0 A from the attach (as the 5 V PDO says), down to
+  1.5 A with new capabilities when hot or low.
 - Sink, about 20 W of charging, 12 V preferred: 5 V 3 A, 9 V 2.22 A,
   12 V 1.8 A, 15 V 1.66 A, 20 V 1.25 A, PPS 5-12 V 2 A; PDP 3/10/25 W
   (minimum, operational, maximum); runs from VBUS with an empty battery.
@@ -33,8 +34,6 @@ DRP with Try.SNK, PD R3.1 v1.8, one fixed battery (2S1P).
 - Not supported: multi-chunk extended messages (Not_Supported after
   tChunkingNotSupported), unchunked extended messages, security messages,
   EPR, FR_Swap, USB4, Data_Reset.
-
-Open: PD_Power_As_Source_Guaranteed is 7.5 W (the Rp level), to be confirmed.
 
 ## Which tests
 
@@ -79,8 +78,8 @@ Not taken:
   goes with the PROT tests.
 - EPR, FRS, USB4, VDM.CBL (cable plugs).
 
-The USB Type-C CTS (DRP toggling, Try.SNK, attach and detach timing) is a
-separate specification and not covered here.
+The USB Type-C functional tests (attach and detach, Try.SNK, Rp, VBUS and
+VCONN timing) are a separate specification: [typec-compliance.md](typec-compliance.md).
 
 Taken, but short of the CTS:
 

@@ -90,9 +90,9 @@
     <vif:Device_Speed value="1">USB 3.2 Gen 1x1</vif:Device_Speed>
     <vif:Device_Max_USB2_Speed value="2">High Speed</vif:Device_Max_USB2_Speed>
     <vif:Device_Contains_Captive_Retimer value="false" />
-    <!--;PD Source: a Managed Capability port, 20 W at most, less when hot or low-->
+    <!--;PD Source: a Managed Capability port, 20 W at most, less when hot or low; 5 V 3 A (Rp 3.0 A) guaranteed-->
     <vif:PD_Power_As_Source value="20000">20000 mW</vif:PD_Power_As_Source>
-    <vif:PD_Power_As_Source_Guaranteed value="7500">7500 mW</vif:PD_Power_As_Source_Guaranteed>
+    <vif:PD_Power_As_Source_Guaranteed value="15000">15000 mW</vif:PD_Power_As_Source_Guaranteed>
     <vif:EPR_Supported_As_Src value="false" />
     <vif:USB_Suspend_May_Be_Cleared value="true" />
     <vif:Sends_Pings value="false" />
