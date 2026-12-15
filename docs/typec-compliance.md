@@ -91,8 +91,8 @@ F1EMU_CTS=full F1EMU_BUILD=<fw build> python3 -m unittest discover -s scripts/fl
 
 Each TD runs once per class from a disconnected tester; its failures carry
 the TD's verification IDs (TD.4.7.5.V.12). `GAPS` in the test file works as
-in `test_cts.py`: the check is let pass, its own `test_gap_*` fails as
-expected until the firmware is fixed.
+in `test_cts.py`: an entry covers its own TD only, the check is let pass,
+its own `test_gap_*` fails as expected until the firmware is fixed.
 
 The tester: `partner manual`, then `cc1`/`cc2 open|Rd|Ra|default|1.5|3.0`
 (the far end on our CC1/CC2), `vbus <mV>`, `role src|snk|none` (the PD

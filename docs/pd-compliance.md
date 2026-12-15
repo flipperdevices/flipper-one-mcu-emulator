@@ -107,10 +107,17 @@ F1EMU_CTS=full F1EMU_BUILD=<fw build> python3 -m unittest discover -s scripts/fl
 `test_cts.py` has a class per UUT role. Its scenarios (a bring-up and what
 follows) run once per class; the procedure's checks and the common checks
 (`f1emu.pd.Checker`, CTS 3.1) give the failures. A gap is a line of `GAPS`
-there: (scenario, check) and what the firmware does instead. The test lets
-that check pass; a `test_gap_*` test of its own fails as expected, and
-succeeds unexpectedly once the firmware is fixed: then the line goes, here
-and in [the gap list](pd-compliance-gaps.md).
+there: (scenario, check) and what the firmware does instead. It covers that
+scenario only (with `@rev2`, that condition only); a fault the firmware
+shows in several scenarios has a line with a tuple of them, and a
+`test_gap_*` for each. Where one check covers
+different faults (COMMON.CHECK.PD.2#1: power role, data role, revision,
+MessageID, size), the checker gives one failure per cause and the gap names
+it: `COMMON.CHECK.PD.2#1:data_role`. The test lets that pass; a `test_gap_*`
+test of its own fails as expected, and succeeds unexpectedly once the
+firmware is fixed: then the line goes, here and in
+[the gap list](pd-compliance-gaps.md).
+
 A bring-up's contract is one Request, the other side's Accept to it and its
 PS_RDY, each taken (a GoodCRC right after it); a Reject, Wait, Soft_Reset or
 Hard Reset in between starts over. Without it BU.2 fails (#10, its step 10)

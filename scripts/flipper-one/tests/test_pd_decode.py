@@ -119,6 +119,30 @@ class CheckerTest(unittest.TestCase):
         w.send("uut", "Request", 0, [pd.rdo_fixed(1, 500, usb_comms=True, no_suspend=True)], source=False, dfp=False)
         self.assertEqual(self.check(w, role="sink"), [])
 
+    def test_one_failure_per_cause(self):
+        w = source_bring_up(accept_id=2)  # Accept with a skipped MessageID
+        fails = pd.Checker(pd.Vif(), "source").run(w.ev)
+        self.assertIn("COMMON.CHECK.PD.2#1:msg_id", [f.key for f in fails])
+
+
+class AllowsTest(unittest.TestCase):
+    """A known gap covers its check and, where the check has causes, only
+    the cause it names."""
+
+    def test_a_gap_with_a_cause(self):
+        role = pd.Failure("COMMON.CHECK.PD.2#1", 0, "", "data_role")
+        msg_id = pd.Failure("COMMON.CHECK.PD.2#1", 0, "", "msg_id")
+        self.assertTrue(pd.allows("COMMON.CHECK.PD.2#1:data_role", role))
+        self.assertFalse(pd.allows("COMMON.CHECK.PD.2#1:data_role", msg_id))
+        self.assertFalse(pd.allows("COMMON.CHECK.PD.2#1", msg_id))
+
+    def test_a_check_without_causes(self):
+        hr = pd.Failure("COMMON.CHECK.PD.5#2", 0, "")
+        self.assertTrue(pd.allows("COMMON.CHECK.PD.5#2", hr))
+        self.assertTrue(pd.allows("COMMON.CHECK.PD.5", hr))
+        self.assertFalse(pd.allows("COMMON.CHECK.PD.5#1", hr))
+        self.assertFalse(pd.allows("COMMON.CHECK.PD.5#2:x", hr))
+
 
 class ContractTest(unittest.TestCase):
     """Tester._contract: one Request, the other side's Accept and PS_RDY,

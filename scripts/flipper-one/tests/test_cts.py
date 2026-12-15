@@ -7,7 +7,7 @@ tests/flipper-one.vif.xml. See docs/pd-compliance.md.
 The tests describe the target device, not the firmware as it is. Where the
 firmware falls short, GAPS names the check and why: the CTS test lets that
 check pass, and a test_gap_* test of its own fails as expected until the
-firmware is fixed (then it succeeds unexpectedly: drop the line from GAPS).
+firmware is fixed (then it succeeds unexpectedly: drop the scenario from GAPS).
 
 Each scenario (a bring-up and what follows) runs once per class; its
 failures, procedure and common checks (f1emu.pd.Checker), are kept by name.
@@ -27,19 +27,48 @@ FULL = os.environ.get("F1EMU_CTS") == "full"
 # scenarios of the full set only (the core is the rest)
 FULL_SET = {"SRC.1", "SRC.7", "SRC.8", "SRC.12", "SNK.1", "SNK.2", "SNK.10", "SNK.11"}
 
-# (scenario, check) -> what the firmware does instead; each entry is a line of
-# docs/pd-compliance-gaps.md, kept in step. A scenario with @rev2 is a gap of
-# the revision 2.0 condition only.
+# (scenario or tuple of scenarios, check[:cause]) -> what the firmware does
+# instead; each entry is a line of docs/pd-compliance-gaps.md, kept in step.
+# A scenario with @rev2 is a gap of the revision 2.0 condition only.
 GAPS = {
-    ("BU.1", "COMMON.CHECK.PD.7#5"):
+    (
+        ("BU.1", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/src", "ALL.2/src@rev2",
+         "ALL.3/src", "ALL.3/src@rev2", "ALL.4/src", "ALL.4/src@rev2", "ALL.5/src", "ALL.5/src@rev2",
+         "ALL3.1/src", "ALL3.2/src", "ALL3.3/src", "ALL3.4/src", "ALL3.5/src", "ALL3.6/src", "ALL3.7/src",
+         "ALL3.8/src", "PHY.PORT.1/src", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src",
+         "PORT3.5/src", "PORT3.6/src", "PS.SNK.2", "PS.SNK.2@rev2", "PS.SRC.2", "PS.SRC.2@rev2", "PS.SRC.5",
+         "PS.SRC.5@rev2", "SNK.13", "SNK.13@rev2", "SNK.2", "SNK.2@rev2", "SRC.1", "SRC.10", "SRC.10@rev2",
+         "SRC.11", "SRC.11@rev2", "SRC.12", "SRC.12@rev2", "SRC.13", "SRC.13@rev2", "SRC.1@rev2", "SRC.2",
+         "SRC.2@rev2", "SRC.3", "SRC.3@rev2", "SRC.4", "SRC.4@rev2", "SRC.5", "SRC.5@rev2", "SRC.7",
+         "SRC.7@rev2", "SRC.8", "SRC.8@rev2", "SRC.9", "SRC.9@rev2", "SRC3.1", "SRC3.10", "SRC3.12", "SRC3.14",
+         "SRC3.15", "SRC3.2", "SRC3.3", "SRC3.4", "SRC3.5", "SRC3.6", "SRC3.7", "SRC3.8", "SRC3.9",
+         "VDM.SRC.1", "VDM.SRC.1@rev2", "VDM.SRC.2", "VDM.SRC.2@rev2", "VDM.SRC.3", "VDM.SRC.3@rev2"),
+        "COMMON.CHECK.PD.7#5",
+    ):
         "pd.c sets Dual-Role Power, USB Communications and Dual-Role Data in every source PDO, "
         "not only the first",
-    ("BU.1", "COMMON.CHECK.PD.7#7"):
+    (
+        ("BU.1", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/src", "ALL.2/src@rev2",
+         "ALL.3/src", "ALL.3/src@rev2", "ALL.4/src", "ALL.4/src@rev2", "ALL.5/src", "ALL.5/src@rev2",
+         "ALL3.1/src", "ALL3.2/src", "ALL3.3/src", "ALL3.4/src", "ALL3.5/src", "ALL3.6/src", "ALL3.7/src",
+         "ALL3.8/src", "PHY.PORT.1/src", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src",
+         "PORT3.5/src", "PORT3.6/src", "PS.SNK.2", "PS.SNK.2@rev2", "PS.SRC.2", "PS.SRC.2@rev2", "PS.SRC.5",
+         "PS.SRC.5@rev2", "SNK.13", "SNK.13@rev2", "SNK.2", "SNK.2@rev2", "SRC.1", "SRC.10", "SRC.10@rev2",
+         "SRC.11", "SRC.11@rev2", "SRC.12", "SRC.12@rev2", "SRC.13", "SRC.13@rev2", "SRC.1@rev2", "SRC.2",
+         "SRC.2@rev2", "SRC.3", "SRC.3@rev2", "SRC.4", "SRC.4@rev2", "SRC.5", "SRC.5@rev2", "SRC.7",
+         "SRC.7@rev2", "SRC.8", "SRC.8@rev2", "SRC.9", "SRC.9@rev2", "SRC3.1", "SRC3.10", "SRC3.12", "SRC3.14",
+         "SRC3.15", "SRC3.2", "SRC3.3", "SRC3.4", "SRC3.5", "SRC3.6", "SRC3.7", "SRC3.8", "SRC3.9",
+         "VDM.SRC.1", "VDM.SRC.1@rev2", "VDM.SRC.2", "VDM.SRC.2@rev2", "VDM.SRC.3", "VDM.SRC.3@rev2"),
+        "COMMON.CHECK.PD.7#7",
+    ):
         "pd.c advertises 5, 9 and 12 V at 3 A (PDP 36 W, no 15 V), not the VIF's 20 W "
         "(5 V 3 A, 9 V 2.22 A, PPS 5-11 V 2.2 A)",
     ("BU.1", "VIF.SrcPDOs"):
         "the source PDOs are not the VIF's (see COMMON.CHECK.PD.7#7)",
-    ("SRC.4", "COMMON.PROC.PD.18"):
+    (
+        ("SRC.4", "SRC.1", "SRC.1@rev2"),
+        "COMMON.PROC.PD.18",
+    ):
         "the source PDOs are not the VIF's, so the full capability procedure is due (the tester lacks it too)",
     ("SRC.4", "TEST.PD.PROT.SRC.4#2"):
         "pe_src_handle_request (ucsi_ppm_pe.c) does not check the requested current against the PDO: "
@@ -50,25 +79,64 @@ GAPS = {
     ("SRC3.2", "TEST.PD.PROT.SRC3.2#2"):
         "SrcSendCapabilities starts no SenderResponseTimer once the capabilities are acknowledged: it "
         "advertises again every 150 ms instead of a Hard Reset",
-    ("ALL.2/src", "COMMON.CHECK.PD.12#1"):
+    (
+        ("ALL.2/src", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/snk",
+         "ALL.2/snk@rev2", "ALL.2/src@rev2", "ALL.3/snk", "ALL.3/snk@rev2", "ALL.3/src", "ALL.3/src@rev2",
+         "ALL.4/snk", "ALL.4/snk@rev2", "ALL.4/src", "ALL.4/src@rev2", "PHY.PORT.1/snk", "PHY.PORT.1/src",
+         "SNK.1", "SNK.1@rev2", "SNK.8", "SNK.8@rev2", "SNK.9", "SNK.9@rev2", "SNK3.4", "SRC.12",
+         "SRC.12@rev2"),
+        "COMMON.CHECK.PD.12#1:count",
+    ):
         "pd.c sink PDOs: 5, 9, 12 and 15 V at 3 A, flags in every PDO, above Snk_SPR_Maximum_PDP, "
         "not the VIF's six",
-    ("ALL3.1/src", "COMMON.CHECK.PD.10#1"):
+    (
+        ("ALL.2/src", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/snk",
+         "ALL.2/snk@rev2", "ALL.2/src@rev2", "ALL.3/snk", "ALL.3/snk@rev2", "ALL.3/src", "ALL.3/src@rev2",
+         "ALL.4/snk", "ALL.4/snk@rev2", "ALL.4/src", "ALL.4/src@rev2", "PHY.PORT.1/snk", "PHY.PORT.1/src",
+         "SNK.1", "SNK.1@rev2", "SNK.8", "SNK.8@rev2", "SNK.9", "SNK.9@rev2", "SNK3.4", "SRC.12",
+         "SRC.12@rev2"),
+        "COMMON.CHECK.PD.12#1:power",
+    ):
+        "pd.c sink PDOs: 5, 9, 12 and 15 V at 3 A, flags in every PDO, above Snk_SPR_Maximum_PDP, "
+        "not the VIF's six",
+    (
+        ("ALL.2/src", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/snk",
+         "ALL.2/snk@rev2", "ALL.2/src@rev2", "ALL.3/snk", "ALL.3/snk@rev2", "ALL.3/src", "ALL.3/src@rev2",
+         "ALL.4/snk", "ALL.4/snk@rev2", "ALL.4/src", "ALL.4/src@rev2", "PHY.PORT.1/snk", "PHY.PORT.1/src",
+         "SNK.1", "SNK.1@rev2", "SNK.8", "SNK.8@rev2", "SNK.9", "SNK.9@rev2", "SNK3.4", "SRC.12",
+         "SRC.12@rev2"),
+        "COMMON.CHECK.PD.12#1:reserved",
+    ):
+        "pd.c sink PDOs: 5, 9, 12 and 15 V at 3 A, flags in every PDO, above Snk_SPR_Maximum_PDP, "
+        "not the VIF's six",
+    (
+        ("ALL3.1/src", "ALL3.1/snk"),
+        "COMMON.CHECK.PD.10#1:data_size",
+    ):
         "Status carries the 6-byte data block of PD R3.0 (SDB_LEN_R30), R3.1 has 7 (Power State Change)",
     ("SRC.6", "TEST.PD.PROT.SRC.6#2"):
         "Get_Sink_Cap in place of the Request is answered (Sink_Capabilities), no Soft_Reset",
     ("SRC.10", "TEST.PD.PROT.SRC.10#3"):
         "PSSourceOnTimer out in a PR_Swap: Hard Reset, not Error Recovery",
-    ("SRC.10", "COMMON.CHECK.PD.2#1"):
+    (
+        ("SRC.10", "SRC.10@rev2"),
+        "COMMON.CHECK.PD.2#1:data_role",
+    ):
         "a Hard Reset keeps the data role (pe_restart_after_hard_reset): a sink after PR_Swap stays DFP",
     ("SRC.11", "TEST.PD.PROT.SRC.11#1"):
         "an unexpected Accept in Ready is ignored, no Soft_Reset",
     ("SRC.13", "TEST.PD.PROT.SRC.13#3"):
         "PS_RDY of a PR_Swap not acknowledged: no Error Recovery, a Hard Reset after PSSourceOnTimer",
-    ("ALL.1/src", "TEST.PD.PROT.ALL.1#10"):
+    (
+        ("ALL.1/src", "ALL.1/snk", "ALL.1/snk@rev2"),
+        "TEST.PD.PROT.ALL.1#10",
+    ):
         "a GoodCRC with the wrong MessageID counts as delivered: the FUSB302 model raises I_TXSENT for any "
         "GoodCRC (the chip is not measured) and the firmware does not check it",
-    ("ALL.1/src", "TEST.PD.PROT.ALL.1#12"):
+    (
+        ("ALL.1/src", "ALL.1/snk", "ALL.1/snk@rev2"),
+        "TEST.PD.PROT.ALL.1#12",
+    ):
         "a message that comes in while ours waits for its GoodCRC is answered; the AMS cut short brings no "
         "Soft_Reset",
     ("ALL.4/src", "TEST.PD.PROT.ALL.4#5"):
@@ -82,24 +150,45 @@ GAPS = {
         "PSSourceOffTimer out in a PR_Swap: Hard Reset, not Error Recovery",
     ("SNK.13", "TEST.PD.PROT.SNK.13#6"):
         "as SRC.2: Source_Capabilities to Get_Source_Cap start no SenderResponseTimer",
-    ("ALL.2/src@rev2", "TEST.PD.PROT.ALL.2#5"):
+    (
+        ("ALL.2/src@rev2", "ALL.2/snk@rev2"),
+        "TEST.PD.PROT.ALL.2#5",
+    ):
         "nRetryCount is 2 at any revision (UCSI_PPM_TC_PD_RETRIES, N_RETRIES in CONTROL3): revision 2.0 wants 3",
-    ("ALL.2/src@rev2", "TEST.PD.PROT.ALL.2#15"):
+    (
+        ("ALL.2/src@rev2", "ALL.2/snk@rev2"),
+        "TEST.PD.PROT.ALL.2#15",
+    ):
         "nRetryCount is 2 at any revision, as ALL.2#5",
-    ("ALL.2/src@rev2", "TEST.PD.PROT.ALL.2#18"):
+    (
+        ("ALL.2/src@rev2", "ALL.2/snk@rev2"),
+        "TEST.PD.PROT.ALL.2#18",
+    ):
         "nRetryCount is 2 at any revision, as ALL.2#5 (the Soft_Reset)",
-    ("ALL.4/src@rev2", "COMMON.CHECK.PD.2#1"):
+    (
+        ("ALL.4/src@rev2", "PS.SRC.5@rev2"),
+        "COMMON.CHECK.PD.2#1:rev",
+    ):
         "after a Hard Reset the first Source_Capabilities keep revision 2.0, not the port's own highest",
     ("SRC.8", "TEST.PD.PROT.SRC.8#1"):
         "VCONN_Swap always gets Reject: VCONN_Swap is not implemented, the port never sources VCONN",
     ("SNK.11", "TEST.PD.PROT.SNK.11#2"):
         "VCONN_Swap always gets Reject, as SRC.8#1",
-    ("SRC3.3", "COMMON.CHECK.PD.3#1"):
+    (
+        ("SRC3.3", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src", "SNK3.1"),
+        "COMMON.CHECK.PD.3#1",
+    ):
         "the chip does not acknowledge Get_Source_Cap_Extended (FUSB302 model item 1): the firmware's own GoodCRC "
         "comes ~460 us after it, tTransmit is 195 us",
-    ("SRC3.3", "COMMON.CHECK.PD.10#1"):
+    (
+        ("SRC3.3", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src", "SNK3.1"),
+        "COMMON.CHECK.PD.10#1:data_size",
+    ):
         "Source_Capabilities_Extended has 24 bytes (SCEDB_LEN_R30), revision 3.1 has 25 (EPR Source PDP)",
-    ("SRC3.3", "COMMON.CHECK.PD.11#1"):
+    (
+        ("SRC3.3", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src", "SNK3.1"),
+        "COMMON.CHECK.PD.11#1:spr_pdp",
+    ):
         "SCEDB SPR Source PDP 36 W (the pd.c PDOs), the VIF says 20 W",
     ("SRC3.4", "TEST.PD.PROT.SRC3.4#1"):
         "Alert gets Not_Supported though the port offers a PPS APDO (Alert is required with PPS)",
@@ -115,15 +204,30 @@ GAPS = {
         "Get_Source_Info gets Not_Supported, as SRC3.14#2",
     ("SRC3.14", "TEST.PD.PROT.SRC3.14#5"):
         "Get_Source_Info gets Not_Supported, as SRC3.14#2",
-    ("ALL3.2/src", "TEST.PD.PROT.ALL3.2#2"):
+    (
+        ("ALL3.2/src", "ALL3.2/snk"),
+        "TEST.PD.PROT.ALL3.2#2",
+    ):
         "Get_Manufacturer_Info gets Not_Supported; the VIF has Manufacturer_Info_Supported_Port",
-    ("ALL3.8/src", "TEST.PD.PROT.ALL3.8#1"):
+    (
+        ("ALL3.8/src", "ALL3.8/snk"),
+        "TEST.PD.PROT.ALL3.8#1",
+    ):
         "Get_Revision gets Not_Supported; revision 3.1 requires Revision",
-    ("PORT3.1/src", "TEST.PD.PROT.PORT3.1#3"):
+    (
+        ("PORT3.1/src", "PORT3.1/snk"),
+        "TEST.PD.PROT.PORT3.1#3",
+    ):
         "Get_Battery_Status gets Not_Supported though there is a battery (VIF 1 fixed, SCEDB says 1)",
-    ("PORT3.2/src", "TEST.PD.PROT.PORT3.2#3"):
+    (
+        ("PORT3.2/src", "PORT3.2/snk"),
+        "TEST.PD.PROT.PORT3.2#3",
+    ):
         "Get_Battery_Status gets Not_Supported, as PORT3.1#3",
-    ("PORT3.3/src", "TEST.PD.PROT.PORT3.3#2"):
+    (
+        ("PORT3.3/src", "PORT3.3/snk"),
+        "TEST.PD.PROT.PORT3.3#2",
+    ):
         "Get_Battery_Cap gets Not_Supported though there is a battery",
     ("PORT3.1/snk", "TEST.PD.PROT.PORT3.1#1"):
         "Get_Sink_Cap_Extended gets Not_Supported; a port that can sink must send Sink_Capabilities_Extended",
@@ -142,10 +246,16 @@ GAPS = {
         "no PPS APDO offered, as SRC3.7",
     ("SRC3.10", "COMMON.PROC.BU.4"):
         "no PPS APDO offered, as SRC3.7",
-    ("ALL3.5/src", "TEST.PD.PROT.ALL3.5#2"):
+    (
+        ("ALL3.5/src", "ALL3.5/snk"),
+        "TEST.PD.PROT.ALL3.5#2",
+    ):
         "a chunk of a long extended message gets Not_Supported ~2 ms after it, not after the "
         "ChunkingNotSupportedTimer (tChunkingNotSupported, 40-50 ms)",
-    ("ALL3.6/src", "TEST.PD.PROT.ALL3.6#2"):
+    (
+        ("ALL3.6/src", "ALL3.6/snk"),
+        "TEST.PD.PROT.ALL3.6#2",
+    ):
         "Not_Supported to a chunk at once, as ALL3.5#2",
     ("VDM.SRC.1", "TEST.PD.VDM.SRC.1#2"):
         "Discover Identity gets a NAK (every structured VDM does); Responds_To_Discov_SOP_DFP is YES",
@@ -245,8 +355,6 @@ def full_only(test):
     return unittest.skipUnless(FULL, "full CTS set only (F1EMU_CTS=full)")(test)
 
 
-def _matches(check, allowed):
-    return any(check == a or check.startswith(a + "#") for a in allowed)
 
 
 @unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
@@ -390,20 +498,28 @@ class CtsCase(unittest.TestCase):
         return pd.Checker(self.vif, self.ROLE, self.REV, allow).run(self.tester.trace.events(mark))
 
     def verify(self, name):
-        """Scenario `name` passes but for the known gaps (any of them: a
-        gap shows wherever the firmware does that; its own test_gap_* looks
-        at the scenario GAPS names). A gap keyed with a condition tag
-        (@rev2) is one of that condition only."""
-        gaps = [check for (key, check) in GAPS
-                if "@" not in key or (self.TAG and key.endswith(self.TAG))]
-        bad = [f for f in self.scenario(name) if not _matches(f.check, gaps)]
+        """Scenario `name` passes but for its own known gaps: GAPS entries
+        keyed with it (every test condition) or with it and the class's
+        condition tag (@rev2), each naming the check and, where one check
+        covers different faults, the cause. A gap the firmware shows in
+        several scenarios is listed for each."""
+        gaps = [check for (key, check, _) in gap_entries() if key == name or (self.TAG and key == name + self.TAG)]
+        bad = [f for f in self.scenario(name) if not pd.allowed(f, gaps)]
         self.assertFalse(bad, "\n".join(map(repr, bad)))
+
+
+def gap_entries():
+    """GAPS flat: (scenario, check, reason); a key lists one scenario or a
+    tuple of the scenarios showing that same fault."""
+    for (keys, check), reason in GAPS.items():
+        for key in (keys,) if isinstance(keys, str) else keys:
+            yield key, check, reason
 
 
 def _gap_test(name, check, reason):
     @unittest.expectedFailure
     def test(self):
-        hit = [f for f in self.scenario(name) if _matches(f.check, (check,))]
+        hit = [f for f in self.scenario(name) if pd.allows(check, f)]
         self.assertFalse(hit, f"{reason}:\n" + "\n".join(map(repr, hit)))
     return test
 
@@ -414,11 +530,11 @@ def with_gaps(cls):
     for attr in dir(cls):
         if attr.startswith("test_gap_") and attr not in cls.__dict__:
             setattr(cls, attr, unittest.skip("a gap of another test condition")(lambda self: None))
-    for (key, check), reason in GAPS.items():
+    for key, check, reason in gap_entries():
         name = key[:len(key) - len(cls.TAG)] if cls.TAG and key.endswith(cls.TAG) else (None if cls.TAG else key)
         if name in cls.SCENARIOS:
             slug = (key + "_" + check.replace("COMMON.CHECK.", "").replace("TEST.PD.PROT.", "").replace("TEST.PD.", "")
-                    .replace("COMMON.PROC.", "proc_")).replace(".", "_").replace("#", "_").replace("/", "_").replace("@", "_")
+                    .replace("COMMON.PROC.", "proc_")).replace(".", "_").replace("#", "_").replace("/", "_").replace("@", "_").replace(":", "_")
             setattr(cls, "test_gap_" + slug.lower(), _gap_test(name, check, reason))
     return cls
 

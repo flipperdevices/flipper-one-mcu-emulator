@@ -432,14 +432,39 @@ class Vif:
 
 # --- the CTS common checks ----------------------------------------------------
 
+def allows(entry, f):
+    """Whether an allowed or known check, "<check>[:<cause>]", covers failure
+    f: the check itself or a check under it ("COMMON.CHECK.PD.5" covers
+    #1 and #2); a failure with a cause only when the entry names it."""
+    check, _, cause = entry.partition(":")
+    if f.check != check and not f.check.startswith(check + "#"):
+        return False
+    return cause == (f.cause or "")
+
+
+def allowed(f, entries):
+    return any(allows(a, f) for a in entries)
+
+
 class Failure:
-    def __init__(self, check, t, text):
-        self.check = check  # "COMMON.CHECK.PD.7#4"
+    """A check that failed: the CTS check ("COMMON.CHECK.PD.7#4"), when, what;
+    `cause` where one check covers different faults (the field that is
+    wrong: "msg_id", "data_role", ...), so a known one can be told apart
+    from a new one under the same check."""
+
+    def __init__(self, check, t, text, cause=None):
+        self.check = check
         self.t = t
         self.text = text
+        self.cause = cause
+
+    @property
+    def key(self):
+        """The check with its cause: what a known gap names."""
+        return f"{self.check}:{self.cause}" if self.cause else self.check
 
     def __repr__(self):
-        return f"{self.check} at {self.t} us: {self.text}"
+        return f"{self.key} at {self.t} us: {self.text}"
 
 
 # SPR normative fixed voltages by PDP (PD R3.2 table 3.1), mV
@@ -464,9 +489,18 @@ class Checker:
         self.allow = tuple(allow)
         self.failures = []
 
-    def fail(self, check, t, text):
-        if not any(check == a or check.startswith(a + "#") for a in self.allow):
-            self.failures.append(Failure(check, t, text))
+    def fail(self, check, t, text, cause=None):
+        f = Failure(check, t, text, cause)
+        if not allowed(f, self.allow):
+            self.failures.append(f)
+
+    def fail_each(self, check, t, prefix, bad):
+        """One failure of `check` per cause in bad, a list of (cause, text)."""
+        causes = {}
+        for cause, text in bad:
+            causes.setdefault(cause, []).append(text)
+        for cause, texts in causes.items():
+            self.fail(check, t, prefix + ", ".join(texts), cause)
 
     def run(self, events):
         self.source = self.role0 == "source"
@@ -546,21 +580,21 @@ class Checker:
                       f"tTransmit is {T['tTransmit']}")
         bad = []
         if nxt.ext:
-            bad.append("Extended set")
+            bad.append(("ext", "Extended set"))
         if nxt.msg_id != f.msg_id:
-            bad.append(f"MessageID {nxt.msg_id}, not {f.msg_id}")
+            bad.append(("msg_id", f"MessageID {nxt.msg_id}, not {f.msg_id}"))
         if nxt.power_role != self.source:
-            bad.append(f"Port Power Role {nxt.power_role}")
+            bad.append(("power_role", f"Port Power Role {nxt.power_role}"))
         if nxt.data_role != self.dfp:
-            bad.append(f"Port Data Role {nxt.data_role}")
+            bad.append(("data_role", f"Port Data Role {nxt.data_role}"))
         if f.rev == REV2 and nxt.rev != REV2:
-            bad.append(f"Specification Revision {nxt.rev} to a revision 2.0 message")
+            bad.append(("rev", f"Specification Revision {nxt.rev} to a revision 2.0 message"))
         if nxt.rev == 3:
-            bad.append("Specification Revision 11b")
+            bad.append(("rev", "Specification Revision 11b"))
         if nxt.ndo or len(nxt.payload):
-            bad.append("data after the header")
+            bad.append(("size", "data after the header"))
         if bad:
-            self.fail("COMMON.CHECK.PD.3#2", nxt.t, "GoodCRC to " + f.name + ": " + ", ".join(bad))
+            self.fail_each("COMMON.CHECK.PD.3#2", nxt.t, "GoodCRC to " + f.name + ": ", bad)
 
     def _uut_frame(self, f, nxt):
         if f.name == "GoodCRC":
@@ -603,49 +637,49 @@ class Checker:
                 self.source = not self.source  # the UUT's PS_RDY in a PR_Swap carries its new role
                 self.prs = None
             if f.name == "Request" and f.power_role != 0:
-                bad.append("Request with Port Power Role Source")
+                bad.append(("power_role", "Request with Port Power Role Source"))
             elif f.power_role != self.source:
-                bad.append(f"Port Power Role {f.power_role}, the UUT is a {'source' if self.source else 'sink'}")
+                bad.append(("power_role", f"Port Power Role {f.power_role}, the UUT is a {'source' if self.source else 'sink'}"))
             if f.data_role != self.dfp:
-                bad.append(f"Port Data Role {f.data_role}, the UUT is a {'DFP' if self.dfp else 'UFP'}")
+                bad.append(("data_role", f"Port Data Role {f.data_role}, the UUT is a {'DFP' if self.dfp else 'UFP'}"))
         else:
             if f.data_role:
-                bad.append("Port Data Role set on SOP'/SOP''")
+                bad.append(("data_role", "Port Data Role set on SOP'/SOP''"))
             if f.power_role:
-                bad.append("Cable Plug set by a port")
+                bad.append(("cable_plug", "Cable Plug set by a port"))
         if self.source and self.role0 == "source" and not self.tester_requested and sop == "SOP":
             if f.rev != REV3:
-                bad.append(f"Specification Revision {f.rev} before Revision Alignment, not 10b")
+                bad.append(("rev", f"Specification Revision {f.rev} before Revision Alignment, not 10b"))
         elif f.rev != self.rev:
-            bad.append(f"Specification Revision {f.rev}, the test runs at {self.rev}")
+            bad.append(("rev", f"Specification Revision {f.rev}, the test runs at {self.rev}"))
         # sizes
         n = len(f.payload)
         if not f.ext and n != 4 * f.ndo:
-            bad.append(f"{f.ndo} data objects but {n} bytes")
+            bad.append(("size", f"{f.ndo} data objects but {n} bytes"))
         if f.ext:
             eh = f.ext_header or 0
             if eh >> 15 and n != 4 * f.ndo:
-                bad.append(f"chunked: {f.ndo} data objects but {n} bytes")
+                bad.append(("size", f"chunked: {f.ndo} data objects but {n} bytes"))
             if not eh >> 15 and f.ndo:
-                bad.append("unchunked with data objects")
+                bad.append(("size", "unchunked with data objects"))
         if not f.ext and f.name in DATA_NDO and f.ndo != DATA_NDO[f.name]:
-            bad.append(f"{f.name} with {f.ndo} data objects")
+            bad.append(("size", f"{f.name} with {f.ndo} data objects"))
         # MessageID
         prev = self.prev.get(sop)
         retry = prev is not None and not self.acked.get(sop, False) and prev.raw == f.raw
         if f.name == "Soft_Reset" or sop in self.expect_zero:
             if f.msg_id != 0:
-                bad.append(f"MessageID {f.msg_id}, 0 expected")
+                bad.append(("msg_id", f"MessageID {f.msg_id}, 0 expected"))
         elif prev is not None and not retry:
             want = (prev.msg_id + 1) & 7
             if f.msg_id != want:
-                bad.append(f"MessageID {f.msg_id}, {want} expected after {prev.msg_id}")
+                bad.append(("msg_id", f"MessageID {f.msg_id}, {want} expected after {prev.msg_id}"))
         self.expect_zero.discard(sop)
         if not retry:
             self.prev[sop] = f
             self.acked[sop] = False
         if bad:
-            self.fail("COMMON.CHECK.PD.2#1", f.t, f"{f.name}: " + ", ".join(bad))
+            self.fail_each("COMMON.CHECK.PD.2#1", f.t, f"{f.name}: ", bad)
 
     def _check_ext(self, f):
         """COMMON.CHECK.PD.10."""
@@ -654,26 +688,26 @@ class Checker:
         chunked = eh >> 15 & 1
         # unchunked only when both ends say so; the partner model never does
         if not chunked:
-            bad.append("Chunked bit clear")
+            bad.append(("chunked", "Chunked bit clear"))
         if chunked:
             size = eh & 0x1FF
             body = f.payload[2:]
             if size <= 26 and any(body[size:]):
-                bad.append("padding not zero")
+                bad.append(("padding", "padding not zero"))
         if not chunked and (eh >> 11) & 0xF:
-            bad.append("Chunk Number set in an unchunked message")
+            bad.append(("chunk_number", "Chunk Number set in an unchunked message"))
         if eh >> 9 & 1:
-            bad.append("reserved bit 9 set")
+            bad.append(("reserved", "reserved bit 9 set"))
         size = eh & 0x1FF
         want = {"Source_Capabilities_Extended": 25, "Get_Battery_Status": 1, "Battery_Capabilities": 9}.get(f.name)
         if f.name == "Status":
             want = 7 if f.sop == "SOP" else 2
         if want is not None and size != want:
-            bad.append(f"Data Size {size}, {want} expected")
+            bad.append(("data_size", f"Data Size {size}, {want} expected"))
         if f.name == "Manufacturer_Info" and not 5 <= size <= 26:
-            bad.append(f"Data Size {size}")
+            bad.append(("data_size", f"Data Size {size}"))
         if bad:
-            self.fail("COMMON.CHECK.PD.10#1", f.t, f"{f.name}: " + ", ".join(bad))
+            self.fail_each("COMMON.CHECK.PD.10#1", f.t, f"{f.name}: ", bad)
 
     def _full_capability(self, words):
         """FULL CAPABILITY ONLY checks run (CTS table 8 and COMMON.CHECK.PD.7):
@@ -705,35 +739,35 @@ class Checker:
             return
         first, bad = p[0], []
         if first["kind"] != "fixed":
-            bad.append("not a fixed supply")
+            bad.append(("kind", "not a fixed supply"))
         else:
             if first["drp"] != vif.drp:
-                bad.append(f"Dual-Role Power {first['drp']}")
+                bad.append(("drp", f"Dual-Role Power {first['drp']}"))
             if not vif.get("USB_Suspend_May_Be_Cleared") and not first["usb_suspend"]:
-                bad.append("USB Suspend Supported clear, USB_Suspend_May_Be_Cleared is NO")
+                bad.append(("usb_suspend", "USB Suspend Supported clear, USB_Suspend_May_Be_Cleared is NO"))
             if first["unconstrained"] != bool(vif.get("Unconstrained_Power")):
-                bad.append(f"Unconstrained Power {first['unconstrained']}")
+                bad.append(("unconstrained", f"Unconstrained Power {first['unconstrained']}"))
             if first["usb_comms"] != bool(vif.get("USB_Comms_Capable")):
-                bad.append(f"USB Communications Capable {first['usb_comms']}")
+                bad.append(("usb_comms", f"USB Communications Capable {first['usb_comms']}"))
             if first["drd"] != bool(vif.get("DR_Swap_To_UFP_Supported") or vif.get("DR_Swap_To_DFP_Supported")):
-                bad.append(f"Dual-Role Data {first['drd']}")
+                bad.append(("drd", f"Dual-Role Data {first['drd']}"))
             if self.rev == REV3 and first["epr"] != bool(vif.get("EPR_Supported_As_Src")):
-                bad.append(f"EPR Mode Capable {first['epr']}")
+                bad.append(("epr", f"EPR Mode Capable {first['epr']}"))
             if self.rev == REV3 or not self.tester_requested:
                 if first["unchunked"] != bool(vif.get("Unchunked_Extended_Messages_Supported")):
-                    bad.append(f"Unchunked Extended Messages Supported {first['unchunked']}")
+                    bad.append(("unchunked", f"Unchunked Extended Messages Supported {first['unchunked']}"))
                 if first["reserved"]:
-                    bad.append("bit 22 set")
+                    bad.append(("reserved", "bit 22 set"))
             elif first["unchunked"] or first["epr"] or first["reserved"]:
-                bad.append("bits 24..22 set at revision 2.0")
+                bad.append(("reserved", "bits 24..22 set at revision 2.0"))
             if vif.src_pdos and first["peak"] != (vif.src_pdos[0] >> 20) & 3:
-                bad.append(f"Peak Current {first['peak']}")
+                bad.append(("peak", f"Peak Current {first['peak']}"))
             if first["mv"] != 5000:
-                bad.append(f"{first['mv']} mV")
+                bad.append(("voltage", f"{first['mv']} mV"))
             if full and vif.src_pdos and first["ma"] != min(3000, (vif.src_pdos[0] & 0x3FF) * 10):
-                bad.append(f"{first['ma']} mA, the VIF has {(vif.src_pdos[0] & 0x3FF) * 10}")
+                bad.append(("current", f"{first['ma']} mA, the VIF has {(vif.src_pdos[0] & 0x3FF) * 10}"))
         if bad:
-            self.fail("COMMON.CHECK.PD.7#4", t, "first PDO: " + ", ".join(bad))
+            self.fail_each("COMMON.CHECK.PD.7#4", t, "first PDO: ", bad)
         for i, (w, d) in enumerate(zip(words, p)):
             if i and d["kind"] == "fixed" and (w >> 22) & 0xFF:
                 self.fail("COMMON.CHECK.PD.7#5", t, f"PDO {i + 1}: bits 29..22 set")
@@ -801,42 +835,42 @@ class Checker:
         d = rdo(w, ref)
         bad = []
         if ref is None:
-            bad.append(f"Object Position {pos} of {len(caps)} PDOs")
+            bad.append(("position", f"Object Position {pos} of {len(caps)} PDOs"))
         if d["usb_comms"] != bool(vif.get("USB_Comms_Capable")):
-            bad.append(f"USB Communications Capable {d['usb_comms']}")
+            bad.append(("usb_comms", f"USB Communications Capable {d['usb_comms']}"))
         if d["no_suspend"] != bool(vif.get("No_USB_Suspend_May_Be_Set")):
-            bad.append(f"No USB Suspend {d['no_suspend']}")
+            bad.append(("no_suspend", f"No USB Suspend {d['no_suspend']}"))
         if self.rev == REV3:
             if d["unchunked"] != bool(vif.get("Unchunked_Extended_Messages_Supported")):
-                bad.append(f"Unchunked Extended Messages Supported {d['unchunked']}")
+                bad.append(("unchunked", f"Unchunked Extended Messages Supported {d['unchunked']}"))
             if d["epr"] and not vif.get("EPR_Supported_As_Snk"):
-                bad.append("EPR Mode Capable set")
+                bad.append(("epr", "EPR Mode Capable set"))
             if d["reserved21"]:
-                bad.append("bit 21 set")
+                bad.append(("reserved", "bit 21 set"))
         elif (w >> 20) & 0xF:
-            bad.append("bits 23..20 set at revision 2.0")
+            bad.append(("reserved", "bits 23..20 set at revision 2.0"))
         if ref is not None:
             r = pdo(ref)
             if d["giveback"]:
-                bad.append("bit 27 set")
+                bad.append(("reserved", "bit 27 set"))
             if d["kind"] == "pps":
                 if d["ma"] > r["ma"]:
-                    bad.append(f"PPS {d['ma']} mA above the APDO's {r['ma']}")
+                    bad.append(("current", f"PPS {d['ma']} mA above the APDO's {r['ma']}"))
                 if not r["min_mv"] <= d["mv"] <= r["max_mv"]:
-                    bad.append(f"PPS {d['mv']} mV outside {r['min_mv']}-{r['max_mv']}")
+                    bad.append(("voltage", f"PPS {d['mv']} mV outside {r['min_mv']}-{r['max_mv']}"))
                 if d["reserved"]:
-                    bad.append("bits 8..7 set")
+                    bad.append(("reserved", "bits 8..7 set"))
             elif d["kind"] in ("fixed", "variable"):
                 if d["op_ma"] > r["ma"]:
-                    bad.append(f"Operating Current {d['op_ma']} mA above the PDO's {r['ma']}")
+                    bad.append(("current", f"Operating Current {d['op_ma']} mA above the PDO's {r['ma']}"))
                 if self.rev == REV3 and d["max_ma"] != d["op_ma"]:
-                    bad.append(f"Maximum Operating Current {d['max_ma']} mA, not the Operating Current")
+                    bad.append(("max_current", f"Maximum Operating Current {d['max_ma']} mA, not the Operating Current"))
                 if self.rev == REV2 and d["max_ma"] > r["ma"] and not d["mismatch"]:
-                    bad.append("Maximum Operating Current above the PDO without Capability Mismatch")
+                    bad.append(("mismatch", "Maximum Operating Current above the PDO without Capability Mismatch"))
                 if d["reserved20"]:
-                    bad.append("bit 20 set")
+                    bad.append(("reserved", "bit 20 set"))
         if bad:
-            self.fail("COMMON.CHECK.PD.8#1", f.t, "Request: " + ", ".join(bad))
+            self.fail_each("COMMON.CHECK.PD.8#1", f.t, "Request: ", bad)
 
     def _check_snk_caps(self, f):
         """COMMON.CHECK.PD.12."""
@@ -846,56 +880,56 @@ class Checker:
         bad = []
         want = len(vif.snk_pdos) - (sum(1 for w in vif.snk_pdos if w >> 30 == 3) if self.rev == REV2 else 0)
         if not words:
-            bad.append("no PDOs")
+            bad.append(("count", "no PDOs"))
         elif len(words) != want:
-            bad.append(f"{len(words)} PDOs, the VIF has {want}")
+            bad.append(("count", f"{len(words)} PDOs, the VIF has {want}"))
         max_mw = (vif.get("Snk_SPR_Maximum_PDP") or 0) * 1000
         p = [pdo(w, source=False) for w in words]
         if p:
             first = p[0]
             if first["kind"] != "fixed":
-                bad.append("first PDO not fixed")
+                bad.append(("kind", "first PDO not fixed"))
             else:
                 if first["drp"] != vif.drp:
-                    bad.append(f"first PDO Dual-Role Power {first['drp']}")
+                    bad.append(("drp", f"first PDO Dual-Role Power {first['drp']}"))
                 if first["higher_cap"] != bool(vif.get("Higher_Capability_Set")):
-                    bad.append(f"Higher Capability {first['higher_cap']}")
+                    bad.append(("higher_cap", f"Higher Capability {first['higher_cap']}"))
                 if first["unconstrained"] != bool(vif.get("Unconstrained_Power")):
-                    bad.append(f"Unconstrained Power {first['unconstrained']}")
+                    bad.append(("unconstrained", f"Unconstrained Power {first['unconstrained']}"))
                 if first["usb_comms"] != bool(vif.get("USB_Comms_Capable")):
-                    bad.append(f"USB Communications Capable {first['usb_comms']}")
+                    bad.append(("usb_comms", f"USB Communications Capable {first['usb_comms']}"))
                 drd = bool(vif.get("DR_Swap_To_UFP_Supported") or vif.get("DR_Swap_To_DFP_Supported"))
                 if first["drd"] != drd:
-                    bad.append(f"Dual-Role Data {first['drd']}")
+                    bad.append(("drd", f"Dual-Role Data {first['drd']}"))
                 frs = vif.get("FR_Swap_Reqd_Type_C_Current_As_Initial_Source", 0) if self.rev == REV3 else 0
                 if first["frs"] != frs:
-                    bad.append(f"Fast Role Swap current {first['frs']}")
+                    bad.append(("frs", f"Fast Role Swap current {first['frs']}"))
                 if first["reserved"]:
-                    bad.append("first PDO bits 22..20 set")
+                    bad.append(("reserved", "first PDO bits 22..20 set"))
                 if first["mv"] != 5000:
-                    bad.append(f"first PDO {first['mv']} mV")
+                    bad.append(("voltage", f"first PDO {first['mv']} mV"))
         for i, (w, d) in enumerate(zip(words, p)):
             if i < len(vif.snk_pdos) and w >> 30 != vif.snk_pdos[i] >> 30:
-                bad.append(f"PDO {i + 1} is {d['kind']}, the VIF's is {pdo(vif.snk_pdos[i], False)['kind']}")
+                bad.append(("kind", f"PDO {i + 1} is {d['kind']}, the VIF's is {pdo(vif.snk_pdos[i], False)['kind']}"))
             if d["kind"] == "fixed":
                 if i and (w >> 20) & 0x3FF:
-                    bad.append(f"PDO {i + 1} bits 29..20 set")
+                    bad.append(("reserved", f"PDO {i + 1} bits 29..20 set"))
                 if d["ma"] > 5000:
-                    bad.append(f"PDO {i + 1} {d['ma']} mA above 5 A")
+                    bad.append(("current", f"PDO {i + 1} {d['ma']} mA above 5 A"))
                 if d["mv"] * d["ma"] > max_mw * 1000:
-                    bad.append(f"PDO {i + 1} {d['mv']} mV x {d['ma']} mA above Snk_SPR_Maximum_PDP {max_mw} mW")
+                    bad.append(("power", f"PDO {i + 1} {d['mv']} mV x {d['ma']} mA above Snk_SPR_Maximum_PDP {max_mw} mW"))
             elif d["kind"] == "pps":
                 if (w >> 25) & 0xF or (w >> 16) & 1 or (w >> 7) & 1:
-                    bad.append(f"PDO {i + 1} reserved PPS bits set")
+                    bad.append(("reserved", f"PDO {i + 1} reserved PPS bits set"))
                 if d["max_mv"] * d["ma"] > max_mw * 1000:
-                    bad.append(f"PDO {i + 1} {d['max_mv']} mV x {d['ma']} mA above Snk_SPR_Maximum_PDP")
+                    bad.append(("power", f"PDO {i + 1} {d['max_mv']} mV x {d['ma']} mA above Snk_SPR_Maximum_PDP"))
             elif d["kind"] in ("spr_avs", "epr_avs"):
-                bad.append(f"PDO {i + 1} is an AVS APDO")
+                bad.append(("kind", f"PDO {i + 1} is an AVS APDO"))
         fixed = [d["mv"] for d in p if d["kind"] == "fixed"]
         if fixed != sorted(fixed) or len(set(fixed)) != len(fixed):
-            bad.append(f"fixed voltages {fixed}")
+            bad.append(("order", f"fixed voltages {fixed}"))
         if bad:
-            self.fail("COMMON.CHECK.PD.12#1", t, "Sink_Capabilities: " + ", ".join(bad))
+            self.fail_each("COMMON.CHECK.PD.12#1", t, "Sink_Capabilities: ", bad)
 
     def _check_scedb(self, f):
         """COMMON.CHECK.PD.11."""
@@ -903,26 +937,26 @@ class Checker:
         s = scedb(f.data_block)
         bad = []
         if s["voltage_regulation"] & 3 > 1 or s["voltage_regulation"] >> 3:
-            bad.append(f"Voltage Regulation 0x{s['voltage_regulation']:02x}")
+            bad.append(("voltage_regulation", f"Voltage Regulation 0x{s['voltage_regulation']:02x}"))
         if s["compliance"] >> 3:
-            bad.append(f"Compliance 0x{s['compliance']:02x}")
+            bad.append(("compliance", f"Compliance 0x{s['compliance']:02x}"))
         if s["touch_current"] >> 3:
-            bad.append(f"Touch Current 0x{s['touch_current']:02x}")
+            bad.append(("touch_current", f"Touch Current 0x{s['touch_current']:02x}"))
         if s["touch_temp"] > 2:
-            bad.append(f"Touch Temp {s['touch_temp']}")
+            bad.append(("touch_temp", f"Touch Temp {s['touch_temp']}"))
         if not s["source_inputs"] & 1 and s["source_inputs"] & 2 or s["source_inputs"] >> 3:
-            bad.append(f"Source Inputs 0x{s['source_inputs']:02x}")
+            bad.append(("source_inputs", f"Source Inputs 0x{s['source_inputs']:02x}"))
         if s["batteries"] >> 4 != vif.get("Num_Swappable_Battery_Slots", 0) \
                 or s["batteries"] & 0xF != vif.get("Num_Fixed_Batteries", 0):
-            bad.append(f"Batteries 0x{s['batteries']:02x}")
+            bad.append(("batteries", f"Batteries 0x{s['batteries']:02x}"))
         if not vif.get("EPR_Supported_As_Src"):
             want = vif.get("PD_Power_As_Source", 0) // 1000
             if s["spr_pdp"] & 0x7F != want or s["spr_pdp"] >> 7:
-                bad.append(f"SPR Source PDP {s['spr_pdp']} W, PD_Power_As_Source is {want} W")
+                bad.append(("spr_pdp", f"SPR Source PDP {s['spr_pdp']} W, PD_Power_As_Source is {want} W"))
             if s["epr_pdp"]:
-                bad.append(f"EPR Source PDP {s['epr_pdp']}")
+                bad.append(("epr_pdp", f"EPR Source PDP {s['epr_pdp']}"))
         if bad:
-            self.fail("COMMON.CHECK.PD.11#1", f.t, "SCEDB: " + ", ".join(bad))
+            self.fail_each("COMMON.CHECK.PD.11#1", f.t, "SCEDB: ", bad)
 
     def _check_skedb(self, f):
         """COMMON.CHECK.PD.15."""
@@ -930,31 +964,31 @@ class Checker:
         s = skedb(f.data_block)
         bad = []
         if s["version"] != 1:
-            bad.append(f"SKEDB Version {s['version']}")
+            bad.append(("version", f"SKEDB Version {s['version']}"))
         if s["load_step"] & 3 > 1 or s["load_step"] >> 2:
-            bad.append(f"Load Step 0x{s['load_step']:02x}")
+            bad.append(("load_step", f"Load Step 0x{s['load_step']:02x}"))
         if s["compliance"] >> 3:
-            bad.append(f"Compliance 0x{s['compliance']:02x}")
+            bad.append(("compliance", f"Compliance 0x{s['compliance']:02x}"))
         if s["touch_temp"] > 3:
-            bad.append(f"Touch Temp {s['touch_temp']}")
+            bad.append(("touch_temp", f"Touch Temp {s['touch_temp']}"))
         if s["battery_info"] >> 4 != vif.get("Num_Swappable_Battery_Slots", 0) \
                 or s["battery_info"] & 0xF != vif.get("Num_Fixed_Batteries", 0):
-            bad.append(f"Battery Info 0x{s['battery_info']:02x}")
+            bad.append(("battery_info", f"Battery Info 0x{s['battery_info']:02x}"))
         modes = (bool(vif.get("Snk_PPS_Charging_Supported")) | bool(vif.get("Snk_VBUS_Powered")) << 1
                  | bool(vif.get("Snk_AC_Supply_Powered")) << 2 | bool(vif.get("Snk_Battery_Powered")) << 3
                  | bool(vif.get("Snk_Battery_Essentially_Unlimited")) << 4 | bool(vif.get("Snk_AVS_Supported")) << 5)
         if s["sink_modes"] != modes:
-            bad.append(f"Sink Modes 0x{s['sink_modes']:02x}, the VIF gives 0x{modes:02x}")
+            bad.append(("sink_modes", f"Sink Modes 0x{s['sink_modes']:02x}, the VIF gives 0x{modes:02x}"))
         for key, field in (("min_pdp", "Snk_SPR_Minimum_PDP"), ("op_pdp", "Snk_SPR_Operational_PDP"),
                            ("max_pdp", "Snk_SPR_Maximum_PDP")):
             if s[key] != vif.get(field):
-                bad.append(f"{field} {s[key]}, the VIF has {vif.get(field)}")
+                bad.append(("pdp", f"{field} {s[key]}, the VIF has {vif.get(field)}"))
         if not s["min_pdp"] <= s["op_pdp"] <= s["max_pdp"] <= 100:
-            bad.append("PDPs out of order")
+            bad.append(("order", "PDPs out of order"))
         if not vif.get("EPR_Supported_As_Snk") and (s["epr_min_pdp"] or s["epr_op_pdp"] or s["epr_max_pdp"]):
-            bad.append("EPR PDPs set")
+            bad.append(("epr_pdp", "EPR PDPs set"))
         if bad:
-            self.fail("COMMON.CHECK.PD.15#1", f.t, "SKEDB: " + ", ".join(bad))
+            self.fail_each("COMMON.CHECK.PD.15#1", f.t, "SKEDB: ", bad)
 
 
 # --- the tester ---------------------------------------------------------------

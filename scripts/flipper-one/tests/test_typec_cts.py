@@ -127,10 +127,6 @@ def is_rp(term):
     return term.startswith("Rp")
 
 
-def _matches(check, allowed):
-    return any(check == a or check.startswith(a + "#") for a in allowed)
-
-
 # --- the trace ---------------------------------------------------------------
 
 def events(case, mark, kind):
@@ -247,8 +243,8 @@ class TypeCCase(unittest.TestCase):
         return self.results[name]
 
     def verify(self, name):
-        gaps = [check for (key, check) in GAPS]
-        bad = [f for f in self.scenario(name) if not _matches(f.check, gaps)]
+        gaps = [check for (key, check) in GAPS if key == name]
+        bad = [f for f in self.scenario(name) if not pd.allowed(f, gaps)]
         self.assertFalse(bad, "\n".join(map(repr, bad)))
 
     def run_until(self, t_us):
@@ -514,7 +510,7 @@ def with_gaps(cls):
 
             @unittest.expectedFailure
             def test(self, key=key, check=check, reason=reason):
-                hit = [f for f in self.scenario(key) if _matches(f.check, (check,))]
+                hit = [f for f in self.scenario(key) if pd.allows(check, f)]
                 self.assertFalse(hit, f"{reason}:\n" + "\n".join(map(repr, hit)))
             setattr(cls, "test_gap_" + slug, test)
     return cls
