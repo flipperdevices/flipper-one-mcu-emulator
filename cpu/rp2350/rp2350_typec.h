@@ -80,12 +80,6 @@ void mm_typec_hold(mm_u64 t, mm_bool on);
 void mm_typec_partner_become(mm_u64 t, int role);
 /* The PD partner's VCONN changed (a VCONN_Swap, a Hard Reset). */
 void mm_typec_partner_vconn(mm_u64 t);
-/* the most the board may draw from VBUS now (mA), as its charger is set, and
- * whether its ILIM pin limits it as well (EN_EXTILIM): an event in the trace
- * when it changes */
-void mm_typec_trace_sink(mm_u64 t, mm_u32 ma, mm_bool ilim);
-/* the trace's otg event: what the charger puts on VBUS itself, mV */
-void mm_typec_trace_otg(mm_u64 t, mm_u32 mv);
 /* the chip's BIST Carrier Mode 2 starts or stops: an event in the trace */
 void mm_typec_bist_carrier(mm_u64 t, mm_bool on);
 

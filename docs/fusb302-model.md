@@ -5,7 +5,7 @@ I2C) on the Flipper One main bus, detailed enough to test the firmware's
 Type-C/PD/UCSI stack (`lib/usb` on the firmware branch `zlo/usb-controller`).
 
 Status (`cpu/rp2350/rp2350_fusb302.c`, `rp2350_typec.c`, `rp2350_vbus.c`,
-`rp2350_pd_partner.c`; tests in `scripts/flipper-one/tests/test_typec.py`):
+`rp2350_pd_partner.c`, `rp2350_trace.c`; tests in `scripts/flipper-one/tests/test_typec.py`):
 
 - stage 1: registers, interrupts, terminations, BC_LVL/COMP/VBUSOK, the
   TOGGLE state machine, a Type-C partner (source, sink, DRP, e-marked cable,
@@ -33,10 +33,12 @@ comes out of the wire model, where a transmission over a frame on the wire is
 a collision and overlapping frames reach nobody. Not modelled: cable plugs
 that retry or keep more state than MessageIDs, DisplayPort on our side.
 
-`M33MU_PD_TRACE=<file>` writes the wire as JSON lines: each frame (sender,
-SOP type, bytes, CRC, start and end, overlap), each change of the CC
-terminations or VCONN, VBUS in 50 mV steps, BIST Carrier Mode 2 (`bist`: on
-with TX_START while CONTROL1.BIST_MODE2 is set, off when it is cleared). The partner model's settings are
+`M33MU_PD_TRACE=<file>` writes the wire as JSON lines (`rp2350_trace.c`;
+the models report to it): each frame (sender, SOP type, bytes, CRC, start
+and end, overlap), each change of the CC terminations or VCONN, VBUS in
+50 mV steps, the charger's input limit (`sink`) and own VBUS (`otg`), BIST
+Carrier Mode 2 (`bist`: on with TX_START while CONTROL1.BIST_MODE2 is set,
+off when it is cleared). The partner model's settings are
 listed at the top of `rp2350_pd_partner.c`; `pdos 0x...` and `rdo 0x...` give
 whole data objects, and its fault rules and timers make it the compliance
 tester: answers withheld, late or replaced, raw messages, GoodCRC faults,
