@@ -50,6 +50,7 @@ class Linux:
         self.con_cap = 0
         self.status = {}
         self.partner = False
+        self.partner_pd = False     # con->partner_pd: partner PDOs registered
         self.partner_pdos = {"source": [], "sink": []}
         self.port_pdos = {"source": [], "sink": []}
         self.port_altmodes = []
@@ -245,6 +246,7 @@ class Linux:
             return "status"
         if self.status["connected"]:
             self.partner = True
+            self.pwr_opmode_change()
             if self.feature("CABLE_DETAILS"):
                 self.check_cable()
             if self.status["power_op_mode"] == "PD":
@@ -295,6 +297,8 @@ class Linux:
         """ucsi_register_altmodes: one mode at a time until an empty SVID."""
         if not self.feature("ALT_MODE_DETAILS"):
             return None
+        if recipient == 1 and self.partner_altmodes:
+            return None
         modes = self.port_altmodes if recipient == 0 else self.partner_altmodes
         limit = self.cap["alt_modes"] if recipient == 0 else 30
         i = 0
@@ -336,6 +340,9 @@ class Linux:
             self.cable = ("A", "B", "C", "other")[(s.data[3] >> 3) & 3]
 
     def register_partner_pdos(self):
+        if self.partner_pd:
+            return
+        self.partner_pd = True
         self.get_pdos("source", True)
         self.get_pdos("sink", True)
 
@@ -345,11 +352,23 @@ class Linux:
             return
         if self.status["connected"] and not prev:
             self.partner = True
+            self.pwr_opmode_change()
         elif not self.status["connected"]:
             self.unregister_partner()
 
+    def pwr_opmode_change(self):
+        """ucsi_pwr_opmode_change: in a PD contract, the source's PDOs now,
+        the partner's modes, PDOs and PD revision a second later."""
+        if self.status.get("power_op_mode") != "PD" or not self.partner:
+            return
+        now = self.emu.now()
+        self.tasks.append([now, lambda: self.get_pdos("source", True)])
+        for fn in (self.check_altmodes, self.register_partner_pdos, self.check_connector_capability):
+            self.tasks.append([now + PARTNER_TASK_DELAY, fn])
+
     def unregister_partner(self):
         self.partner = False
+        self.partner_pd = False
         self.partner_pdos = {"source": [], "sink": []}
         self.partner_altmodes = []
         self.cable = None
@@ -379,6 +398,8 @@ class Linux:
                     self.tasks.append([due, self.check_connector_capability])
             else:
                 self.unregister_partner()
+        if change & ((1 << U.CHANGE["POWER_OP_MODE"]) | (1 << U.CHANGE["NEGOTIATED_POWER_LEVEL"])):
+            self.pwr_opmode_change()
         if self.partner and change & (1 << U.CHANGE["PARTNER"]):
             if self.partner_altmodes:
                 self.send(U.GET_CURRENT_CAM | (1 << 16), 1)

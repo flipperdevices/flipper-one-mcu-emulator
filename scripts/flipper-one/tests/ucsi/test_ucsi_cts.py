@@ -28,6 +28,8 @@ from f1emu.ucsi_linux import Linux  # noqa: E402
 from runner import BUILD, Scenario, ScenarioCase, build  # noqa: E402
 
 F = pd.Failure
+VIF = pd.Vif()
+SRC_PDOS, SNK_PDOS = len(VIF.src_pdos), len(VIF.snk_pdos)
 
 # the DisplayPort mode of the VIF (SVID FF01, DFP_D, pin assignments C, D, E)
 DP_SVID, DP_VDO = 0xFF01, 0x1C46
@@ -229,6 +231,15 @@ def get_partner_sink_pdos(case):
                    f"the sink's PDOs: {[hex(p) for p in pdos]}", "content")
 
 
+def get_partner_source_pdos(case):
+    # ... and its source PDOs while we are the source: a Get_Source_Cap; a
+    # sink-only partner has none, an empty list rather than an Error
+    case.plug("snk")
+    case.status()
+    r = case.opm.command(U.GET_PDOS, 1 | (1 << 7) | (3 << 16) | (1 << 18))
+    case.completed("CMD.GET_PDOS.PARTNER_SOURCE", r)
+
+
 def get_current_cam(case):
     r = case.opm.current_cam(1)
     if case.completed("CMD.CURRENT_CAM", r, 1):
@@ -330,8 +341,9 @@ def message_in(case):
         length(name, case.opm.command(code, params), 0)
     # GET_PDOS hands over the PDOs there are: Linux takes Data Length / 4 for
     # their number and asks for more when it reads four
-    length("GET_PDOS.SOURCE", case.opm.command(U.GET_PDOS, 1 | (3 << 16) | (1 << 18)), 12)
-    length("GET_PDOS.SINK", case.opm.command(U.GET_PDOS, 1 | (3 << 16)), 16)
+    length("GET_PDOS.SOURCE", case.opm.command(U.GET_PDOS, 1 | (3 << 16) | (1 << 18)), 4 * min(SRC_PDOS, 4))
+    length("GET_PDOS.SINK", case.opm.command(U.GET_PDOS, 1 | (3 << 16)), 4 * min(SNK_PDOS, 4))
+    length("GET_PDOS.SINK", case.opm.command(U.GET_PDOS, 1 | (4 << 8) | (2 << 16)), 4 * max(SNK_PDOS - 4, 0))
     case.plug("src")
     case.status()
     length("GET_PDOS.PARTNER", case.opm.command(U.GET_PDOS, 1 | (1 << 7) | (3 << 16) | (1 << 18)), 8)
@@ -556,7 +568,8 @@ def linux_init(case):
     linux_steps(case, "LINUX.INIT", linux)
     case.check(not linux.status.get("connected"), "LINUX.INIT.STATUS", f"{linux.status}")
     case.check(linux.con_cap & 0x3F04 == 0x3F04, "LINUX.INIT.PORT", f"connector capability 0x{linux.con_cap:08x}")
-    case.check(len(linux.port_pdos["source"]) == 3 and len(linux.port_pdos["sink"]) == 4, "LINUX.INIT.PDOS",
+    case.check(len(linux.port_pdos["source"]) == SRC_PDOS and len(linux.port_pdos["sink"]) == SNK_PDOS,
+               "LINUX.INIT.PDOS",
                f"the port's PDOs as Linux has them: {linux.port_pdos}")
     case.check(linux.port_altmodes == [(DP_SVID, DP_VDO)], "LINUX.INIT.ALTMODES",
                f"the port's modes as Linux has them: {linux.port_altmodes}")
@@ -646,6 +659,7 @@ SCENARIOS = {sc.name: sc for sc in [
     S("CMD.SET_CCOM", set_ccom),
     S("CMD.GET_CURRENT_CAM", get_current_cam),
     S("CMD.GET_PDOS", get_partner_sink_pdos),
+    S("CMD.GET_PDOS_AS_SOURCE", get_partner_source_pdos),
     S("ALT.MODES", alternate_modes),
     S("CAP.GET_CAPABILITY", capability),
     S("UNSUP", unsupported),
@@ -670,47 +684,25 @@ SCENARIOS = {sc.name: sc for sc in [
 # (scenario, check) -> what the firmware does instead; each entry is a line
 # of docs/ucsi-compliance-gaps.md, kept in step
 GAPS = {
-    ("CAP.GET_CAPABILITY", "CAP.OPT.SET_CCOM"): "SET_CCOM works but is not claimed",
-    ("CAP.GET_CAPABILITY", "CAP.OPT.PDO_DETAILS"): "GET_PDOS works but is not claimed: Linux never reads a PDO",
-    ("CAP.GET_CAPABILITY", "CAP.OPT.CABLE_DETAILS"):
-        "GET_CABLE_PROPERTY works but is not claimed: Linux never reads the cable",
-    ("CAP.GET_CAPABILITY", "CAP.OPT.PD_RESET_NOTIFICATION"): "PD Reset Complete is raised but not claimed",
-    ("CAP.GET_CAPABILITY", "CAP.OPT.NEGOTIATED_POWER_LEVEL_CHANGE"):
-        "Negotiated Power Level Change is raised but not claimed",
-    ("CAP.GET_CAPABILITY", "CAP.ATTR.TYPEC_CURRENT"): "Type-C Current support not claimed",
     ("CAP.GET_CAPABILITY", "CAP.OPT.ALT_MODE_DETAILS"): "no Alternate Modes: the VIF's DisplayPort is missing",
     ("CAP.GET_CAPABILITY", "CAP.ALT_MODES"): "no Alternate Modes: the VIF's DisplayPort is missing",
-    ("CMD.GET_CONNECTOR_CAPABILITY", "CMD.CONCAP.USB3"): "USB3 not claimed, the VIF's port is USB 3.2 Gen 1",
     ("CMD.GET_CONNECTOR_CAPABILITY", "CMD.CONCAP.ALT_MODE"): "no Alternate Modes: the VIF's DisplayPort is missing",
-    ("CMD.GET_CONNECTOR_CAPABILITY", "CMD.CONCAP.PARTNER_PD_REV"): "Partner PD Revision always 0",
     ("ALT.MODES", "ALT.CONNECTOR"): "no Alternate Modes: GET_ALTERNATE_MODES is Not Supported",
     ("ALT.MODES", "ALT.PARTNER"): "no Alternate Modes: GET_ALTERNATE_MODES is Not Supported",
     ("ALT.MODES", "ALT.CAM_SUPPORTED"): "no Alternate Modes: GET_CAM_SUPPORTED is Not Supported",
     ("ALT.MODES", "ALT.CURRENT_CAM"): "no Alternate Modes: never in DisplayPort with a DisplayPort monitor",
     ("XPORT.CONNECTOR", "XPORT.CONNECTOR.GET_ALTERNATE_MODES"): "Not Supported, as ALT.CONNECTOR",
     ("XPORT.CONNECTOR", "XPORT.CONNECTOR.GET_CAM_SUPPORTED"): "Not Supported, as ALT.CAM_SUPPORTED",
-    ("XPORT.CONNECTOR", "XPORT.CONNECTOR.GET_CONNECTOR_CAPABILITY"): "the connector number is not checked",
-    ("XPORT.CONNECTOR", "XPORT.CONNECTOR.GET_CONNECTOR_STATUS"): "the connector number is not checked",
-    ("XPORT.CONNECTOR", "XPORT.CONNECTOR.GET_PDOS"): "the connector number is not checked",
-    ("XPORT.CONNECTOR", "XPORT.CONNECTOR.SET_UOR"): "the connector number is not checked",
-    ("XPORT.CONNECTOR", "XPORT.CONNECTOR.SET_PDR"): "the connector number is not checked",
-    ("XPORT.CONNECTOR", "XPORT.CONNECTOR.SET_CCOM"): "the connector number is not checked",
-    ("XPORT.CONNECTOR", "XPORT.CONNECTOR.SET_POWER_LEVEL:code"):
-        "the connector number is not checked: Invalid Parameters for the missing contract instead",
-    ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.SOURCE"):
-        "GET_PDOS pads with zero PDOs up to the count asked: Linux reads on for more",
-    ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.PARTNER"):
-        "GET_PDOS pads with zero PDOs up to the count asked: Linux reads on for more",
+    ("LINUX.INIT", "LINUX.INIT.ALTMODES"): "no Alternate Modes: Linux registers no DisplayPort",
+    ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.SOURCE"): "no PPS: the VIF's source and sink APDOs are missing",
+    ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.SINK"): "no PPS: the VIF's source and sink APDOs are missing",
+    ("LINUX.INIT", "LINUX.INIT.PDOS"): "no PPS: the VIF's source and sink APDOs are missing",
     ("XPORT.CCI_TEAR", "XPORT.CCI_TEAR"):
         "CCI is served byte by byte from an image updated between them: a read mixes two values",
-    ("NTFY.RESET", "NTFY.RESET:cci"): "the Connector Change Indicator goes into CCI with the notification off",
-    ("NTFY.PARTNER_CAPS", "NTFY.PARTNER_CAPS.CHANGE"):
-        "new Source_Capabilities raise no Supported Provider Capabilities Change",
-    ("NTFY.PARTNER_CAPS", "NTFY.PARTNER_CAPS.ENABLED"):
-        "new Source_Capabilities raise no Supported Provider Capabilities Change",
     ("CMD.GET_PDOS", "CMD.GET_PDOS.PARTNER_SINK"):
         "the partner's sink PDOs: an Error, the firmware never asks for them",
-    ("LINUX.INIT", "LINUX.INIT.ALTMODES"): "no Alternate Modes: Linux registers no DisplayPort",
+    ("CMD.GET_PDOS_AS_SOURCE", "CMD.GET_PDOS.PARTNER_SOURCE"):
+        "the partner's source PDOs as the source: an Error, the firmware never asks for them",
 }
 
 
@@ -719,15 +711,11 @@ def each(scenarios, check, reason):
     GAPS.update({(name, check.format(name)): reason for name in scenarios})
 
 
-each(("LINUX.INIT", "LINUX.INIT_ATTACHED", "LINUX.SINK", "LINUX.SOURCE"), "{}.PDOS",
-     "PDO_DETAILS not claimed: Linux reads no PDO")
-each(("LINUX.SINK", "LINUX.SOURCE"), "{}.CABLE", "CABLE_DETAILS not claimed: Linux registers no cable")
-each(("LINUX.SINK", "LINUX.SOURCE"), "{}.PD_REVISION", "Partner PD Revision always 0")
-each(("NTFY.ATTACH_SNK", "NTFY.ATTACH_SRC", "NTFY.DETACH", "NTFY.PR_SWAP", "NTFY.DR_SWAP", "NTFY.PARTNER_PR_SWAP",
-      "NTFY.PARTNER_DR_SWAP", "NTFY.RENEGOTIATION", "NTFY.HARD_RESET", "NTFY.PARTNER_CAPS", "NTFY.RP_CHANGE"),
-     "{}.DISABLED:cci",
-     "the Connector Change Indicator goes into CCI with the notification off")
-
+# Linux's partner tasks ask for both PDO lists of the partner
+each(("LINUX.INIT_ATTACHED", "LINUX.SINK", "LINUX.SOURCE", "LINUX.SWAPS", "LINUX.RECOVERY"), "{}.GET_PDOS:ECOMM",
+     "the partner's PDOs the firmware never asked for: an Error, as CMD.GET_PDOS.PARTNER_SINK")
+GAPS[("LINUX.RECOVERY", "LINUX.RELOAD.GET_PDOS:ECOMM")] = GAPS[("LINUX.SINK", "LINUX.SINK.GET_PDOS:ECOMM")]
+GAPS[("LINUX.SOURCE", "LINUX.SOURCE.PDOS")] = GAPS[("LINUX.SINK", "LINUX.SINK.GET_PDOS:ECOMM")]
 
 @build
 class UcsiCtsTest(UcsiCase):

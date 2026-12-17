@@ -51,6 +51,7 @@ what it does, it does what they claim, and the rest is Not Supported.
 | XPORT.CCI_TEAR | CCI read across its update, delay swept: never bytes of two values |
 | NTFY.COMMAND, NTFY.RESET | bit 0 gates Command Completed; PPM_RESET turns notifications off |
 | CMD.GET_PDOS | the partner's sink PDOs, as Linux asks for them |
+| CMD.GET_PDOS_AS_SOURCE | the partner's source PDOs while we are the source: a list, empty for a sink-only partner |
 | NTFY.\<event\> | attach as sink and source, detach, both swaps either way, renegotiation, Hard Reset, new Source_Capabilities, an Rp change: the change bit in GET_CONNECTOR_STATUS, the notification with that bit alone, nothing with none |
 
 | LINUX.INIT | `ucsi_init` with nothing plugged: every command through, the port's PDOs and DisplayPort mode as the driver keeps them |
@@ -62,7 +63,7 @@ what it does, it does what they claim, and the rest is Not Supported.
 LINUX scenarios drive `f1emu.ucsi_linux.Linux`: the command sequences of
 `ucsi.c` (kernel 7.4) over CPU_INTn, 0x0000, 0x0102 and CCI as
 `ucsi_flipper_one.c` reads them, the partner tasks one second after the
-attach. It follows the capabilities the PPM claims, so what is not claimed
+attach or after the contract's Power Operation Mode Change (`ucsi_pwr_opmode_change`). It follows the capabilities the PPM claims, so what is not claimed
 shows as what Linux does not learn.
 
 The core set runs attach, detach and our own swaps of NTFY; `F1EMU_CTS=full`
