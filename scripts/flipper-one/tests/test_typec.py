@@ -185,18 +185,18 @@ class TypeCTest(unittest.TestCase):
         self.assertIn("contract: 9000 mV 3000 mA", self.rtt()[mark:])
 
     def test_a_soft_reset_from_us_is_acknowledged(self):
-        # the partner's PHY sends the GoodCRC before its protocol layer resets
-        self.plug("src", seconds=1.5)
-        mark, fmark = len(self.rtt()), len(self.fusb_log())
-        self.set("inject", "SOP:8d00")  # Soft_Reset, id 0, as our side would send it
-        self.emu.run(0.5)
-        fusb = self.fusb_log()[fmark:]
-        self.assertIn("PD <-   SOP GoodCRC id=0", fusb)
-        self.assertLess(fusb.index("PD <-   SOP GoodCRC id=0"), fusb.index("PD <-   SOP Accept id=0"))
-        # the renegotiation runs inside the contract, which stays: no second
-        # "contract:" line, only the way back to Ready
-        self.assertIn("SnkWaitForPsRdy -> SnkReady", self.rtt()[mark:])
-        self.assertIn("PARTNER PD contract: 9000 mV", fusb[fusb.index("PD <-   SOP Accept id=0"):])
+        # our Request never gets a GoodCRC (first try and both retries): a
+        # transmission error, so we send Soft_Reset (PD R3.2 6.8.1); the
+        # partner's PHY sends the GoodCRC before its protocol layer resets,
+        # then Accept, new capabilities and a contract
+        mark = len(self.fusb_log())
+        log = self.plug("src", seconds=1.5, fault="rx:Request:no_goodcrc:3")
+        fusb = self.fusb_log()[mark:]
+        sr = fusb.index("PD ->   SOP Soft_Reset id=0")
+        self.assertIn("PD <-   SOP GoodCRC id=0", fusb[sr:])
+        self.assertLess(fusb.index("PD <-   SOP GoodCRC id=0", sr), fusb.index("PD <-   SOP Accept id=0", sr))
+        self.assertNotIn("Hard Reset", fusb)
+        self.assertIn("contract: 9000 mV 3000 mA", log)
 
     def test_a_sink_plugged_again_starts_pd_afresh(self):
         self.plug("snk")

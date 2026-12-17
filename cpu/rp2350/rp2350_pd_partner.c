@@ -564,6 +564,15 @@ static void on_receive_timeout(void *ctx, mm_u64 at)
     transmit_next(at);
 }
 
+void mm_pd_partner_vbus_taken(mm_u64 t)
+{
+    if (g.st != ST_SRC_HARD_RESET) return;
+    /* the tester owns VBUS from here: its off, tSrcRecover and on again
+     * would undo what the test set */
+    mm_rp2350_ev_cancel(&g.ev_policy);
+    logf_pd(t, "Hard Reset VBUS cycle stopped: %s", "the tester set VBUS");
+}
+
 void mm_pd_partner_sent(mm_u64 t, const struct mm_pd_frame *f)
 {
     mm_u16 h = mm_pd_header(f);

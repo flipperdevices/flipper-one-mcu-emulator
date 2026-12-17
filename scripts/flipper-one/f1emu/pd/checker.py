@@ -80,6 +80,8 @@ class Checker:
         self.source = self.role0 == "source"
         self.dfp = self.source
         self.tester_requested = False      # a Request from the tester since attach or Hard Reset
+        self.aligned = not self.source     # Revision Alignment done: a source's runs to the tester's Request
+        self.detached = False              # the UUT's CC open (Error Recovery, detach): a new session follows
         self.last_caps = None              # the last Source_Capabilities either way (words)
         self.prev = {}                     # sop -> the UUT's last frame (not GoodCRC)
         self.acked = {}                    # sop -> it got its GoodCRC
@@ -87,9 +89,15 @@ class Checker:
         self.prs = None                    # PR_Swap accepted: who sent the Accept
         self.drs_accept = None             # the UUT's DR_Swap Accept waiting for its GoodCRC
         self.last_partner = None
-        frames = [e for e in events if isinstance(e, Frame)]
+        frames = [e for e in events if isinstance(e, Frame) or e.get("ev") == "cc"]
+        cc_t = [e["t"] for e in frames if not isinstance(e, Frame)]
+        cc_i = 0
         for i, f in enumerate(frames):
-            nxt = frames[i + 1] if i + 1 < len(frames) else None
+            if not isinstance(f, Frame):
+                cc_i += 1
+                self._cc(f, cc_t[cc_i] - f["t"] if cc_i < len(cc_t) else None)
+                continue
+            nxt = next((e for e in frames[i + 1:] if isinstance(e, Frame)), None)
             if f.signal:
                 self._reset_signal(f)
             elif f.sender == "partner":
@@ -100,6 +108,29 @@ class Checker:
 
     # roles, MessageIDs, swaps
 
+    def _cc(self, e, lasts):
+        """The UUT's CC open for tDRPTransition or longer (lasts, us; None:
+        to the end) ends the session (Error Recovery, detach); the next one
+        starts afresh: MessageIDs from 0, the roles of its attach (Rp:
+        source and DFP, Rd: sink and UFP), no Revision Alignment yet."""
+        ours = e["ours"]
+        if ours == ["open", "open"] and (lasts is None or lasts >= 1000):
+            if not self.detached:
+                self.detached = True
+                self.expect_zero = {"SOP", "SOP1", "SOP2"}
+                self.prev.clear()
+                self.acked.clear()
+                self.prs = None
+                self.drs_accept = None
+                self.last_partner = None
+                self.last_caps = None
+                self.tester_requested = False
+            return
+        if self.detached:
+            self.source = any(x.startswith("Rp") for x in ours)
+            self.dfp = self.source
+            self.aligned = not self.source
+
     def _reset_signal(self, f):
         if f.sop == "HARD_RESET":
             if f.sender == "uut":
@@ -108,6 +139,7 @@ class Checker:
             self.prev.clear()
             self.dfp = self.source
             self.tester_requested = False
+            self.aligned = not self.source
             self.prs = None
         else:
             if f.sender == "uut":
@@ -124,6 +156,7 @@ class Checker:
                 self.expect_zero.add("SOP")
             if f.name == "Request":
                 self.tester_requested = True
+                self.aligned = True
             if f.name == "Source_Capabilities":
                 self.last_caps = f.objects
             if f.name == "Accept" and self._pending_swap(f) == "PR_Swap":
@@ -171,6 +204,7 @@ class Checker:
             self.fail_each("COMMON.CHECK.PD.3#2", nxt.t, "GoodCRC to " + f.name + ": ", bad)
 
     def _uut_frame(self, f, nxt):
+        self.detached = False
         if f.name == "GoodCRC":
             return  # checked against the frame it answers
         if not f.crc_ok and not f.overlap:
@@ -221,7 +255,7 @@ class Checker:
                 bad.append(("data_role", "Port Data Role set on SOP'/SOP''"))
             if f.power_role:
                 bad.append(("cable_plug", "Cable Plug set by a port"))
-        if self.source and self.role0 == "source" and not self.tester_requested and sop == "SOP":
+        if self.source and not self.aligned and sop == "SOP":
             if f.rev != REV3:
                 bad.append(("rev", f"Specification Revision {f.rev} before Revision Alignment, not 10b"))
         elif f.rev != self.rev:

@@ -687,6 +687,7 @@ mm_bool mm_typec_set(const char *name, const char *value, char *err, size_t err_
             return MM_FALSE;
         }
         mm_rp2350_vbus_set_source(MM_RP2350_VBUS_PARTNER, (mm_u32)v);
+        mm_pd_partner_vbus_taken(t);
         logf_t(t, "VBUS %s mV%s", value, "");
         return MM_TRUE;
     }
