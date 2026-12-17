@@ -193,7 +193,10 @@ class TypeCTest(unittest.TestCase):
         fusb = self.fusb_log()[fmark:]
         self.assertIn("PD <-   SOP GoodCRC id=0", fusb)
         self.assertLess(fusb.index("PD <-   SOP GoodCRC id=0"), fusb.index("PD <-   SOP Accept id=0"))
-        self.assertIn("contract: 9000 mV 3000 mA", self.rtt()[mark:])
+        # the renegotiation runs inside the contract, which stays: no second
+        # "contract:" line, only the way back to Ready
+        self.assertIn("SnkWaitForPsRdy -> SnkReady", self.rtt()[mark:])
+        self.assertIn("PARTNER PD contract: 9000 mV", fusb[fusb.index("PD <-   SOP Accept id=0"):])
 
     def test_a_sink_plugged_again_starts_pd_afresh(self):
         self.plug("snk")
