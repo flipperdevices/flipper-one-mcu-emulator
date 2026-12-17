@@ -52,6 +52,7 @@ class TypeCTest(unittest.TestCase):
         self.set("pd", 1)
         self.set("pdos", "5000:3000,9000:3000")
         self.set("req", 1)
+        self.set("rdo", "0x0")
         self.set("fault", "clear")
         self.emu.run(0.5)
         self.mark = len(self.rtt())
@@ -145,6 +146,21 @@ class TypeCTest(unittest.TestCase):
         log = self.plug("snk")
         self.assertIn("contract: 5000 mV 3000 mA, we are source/DFP", log)
         self.assertIn("PARTNER PD contract: 5000 mV", self.fusb_log()[mark:])
+
+    def test_a_request_for_a_pdo_we_lack_gets_reject_and_no_hard_reset(self):
+        # before any contract a Reject leaves us waiting for a new Request
+        # (PE_SRC_Wait_New_Capabilities, no timer): the SenderResponse timer
+        # the advertisement's GoodCRC started must not end in a Hard Reset
+        mark = self.trace.mark()
+        self.plug("snk", rdo=hex((7 << 28) | (1 << 25) | (10 << 10) | 10))
+        rej = self.trace.frames(mark, "uut", "Reject")
+        self.assertTrue(rej)
+        after = [f.name for f in self.trace.frames(mark, "uut") if f.t > rej[0].end and f.name != "GoodCRC"]
+        self.assertEqual(after, [])  # no Hard Reset, no new capabilities for the rest of the second
+        self.set("rdo", "0x0")
+        self.set("send", "Request")
+        self.emu.run(0.5)
+        self.assertIn("contract: 5000 mV 3000 mA, we are source/DFP", self.since())
 
     def test_a_request_in_src_ready_renegotiates(self):
         # PE_SRC_Ready takes a Request too: the sink changes its mind
