@@ -277,6 +277,10 @@ class Emulator:
         """Drive GPIO n from outside: 0, 1, or None to let it go."""
         self.gdb.must(f"gpio {n} {'z' if level is None else int(bool(level))}")
 
+    def pin(self, n):
+        """The level of GPIO n now, 0 or 1, whoever drives it."""
+        return int(self.gdb.must(f"gpio {n}").strip())
+
     def leds(self):
         """The WS2812 LED chains: [(powered, [0xRRGGBB, ...])], chain 1 first."""
         chains = []

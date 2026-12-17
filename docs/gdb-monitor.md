@@ -122,6 +122,7 @@ Targets add commands for their device models. The RP2350 profile
 | `dev list` | one line per I2C device model: `<bus> <addr> <name>` (bus `i2c0`, `i2c1` or `pio`) |
 | `dev <bus> <addr> set <name> <value>` | set a physical input of the model at that point of virtual time; a PCAL6416A takes `ext <0..0xffff>` (all port pins) or `p<0|1>_<0..7> 0|1` (one pin) |
 | `gpio <n> 0|1|z` | drive GPIOn from outside, or let it go (`z`) |
+| `gpio <n>` | the level of GPIOn now, `0` or `1`, whoever drives it |
 | `i2c1 <command>` | queue a command for the I2C1 master in live mode (`M33MU_I2C1_MASTER=live`), script syntax of `rp2350_i2c1_master.c`; prints `line=<n>`, the number its `RESULT` line carries |
 | `i2c1` | `idle` or `busy`, then the last 16 `RESULT` lines of the live I2C1 master, newest first (the host model queues its transfers there too) |
 | `host` | the host CPU model (`M33MU_HOST=1`): phase, CPUSTATE, interrupts handled, the input registers it read |

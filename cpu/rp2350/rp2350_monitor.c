@@ -39,6 +39,7 @@
 #include "rp2350/rp2350_models.h"
 #include "rp2350/rp2350_adc.h"
 #include "rp2350/rp2350_bootrom.h"
+#include "rp2350/rp2350_pads.h"
 
 static const char *const k_bus_names[MM_RP2350_I2C_BUSES] = {"i2c0", "i2c1", "pio"};
 
@@ -82,9 +83,14 @@ static int cmd_gpio(const char *args, char *out, size_t out_len)
 {
     unsigned n;
     char level[4];
-    if (sscanf(args, "%u %3s", &n, level) != 2 || n > 47u ||
+    int got = sscanf(args, "%u %3s", &n, level);
+    if (got == 1 && n <= 47u) {
+        snprintf(out, out_len, "%u\n", (unsigned)((mm_rp2350_pads_levels() >> n) & 1u));
+        return 1;
+    }
+    if (got != 2 || n > 47u ||
         (strcmp(level, "0") != 0 && strcmp(level, "1") != 0 && strcmp(level, "z") != 0)) {
-        snprintf(out, out_len, "gpio <0..47> 0|1|z");
+        snprintf(out, out_len, "gpio <0..47> [0|1|z]");
         return -1;
     }
     mm_rp2350_gpio_set_external(n, level[0] == 'z' ? -1 : (level[0] - '0'));
