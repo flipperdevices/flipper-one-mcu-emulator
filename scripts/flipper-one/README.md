@@ -71,6 +71,9 @@ opm.set_pdos(1, [fixed_pdo(5000, 3000)], source=True)  # our source PDOs (from f
 if opm.set_sink_path(1, enable=False).error:  # our draw from VBUS off
     print(opm.error_status(1))                # GET_ERROR_STATUS of the failed command
 opm.cancel()                                  # CANCEL: completes, nothing is ever Busy
+print(opm.capability_fields())                # GET_CAPABILITY, decoded
+opm.control(U.GET_CAPABILITY)                 # CONTROL only, no wait (U = f1emu.ucsi)
+print(opm.int_line())                         # CPU_INTn (GPIO42) low: an interrupt pending
 ```
 
 The USB PD wire as a compliance tester sees it (`env={"M33MU_PD_TRACE":

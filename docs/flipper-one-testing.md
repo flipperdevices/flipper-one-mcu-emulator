@@ -15,7 +15,8 @@ Reference, one source each:
   `f1emu` API and command line;
 - [fusb302-model.md](fusb302-model.md): what the USB-C PD model reproduces;
 - [pd-compliance.md](pd-compliance.md): the USB PD compliance tests and the
-  port's VIF.
+  port's VIF;
+- [ucsi-compliance.md](ucsi-compliance.md): the UCSI tests.
 
 ## Set up
 
