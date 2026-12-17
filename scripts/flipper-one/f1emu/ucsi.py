@@ -183,7 +183,8 @@ class Ucsi:
         return int.from_bytes(bytes.fromhex(m.group(1)), "little")
 
     def set_reg16(self, address, value):
-        line = self.emu.i2c1(f"write {ADDR:02x} {address >> 8:02x} {address & 0xff:02x} {value & 0xff:02x} {value >> 8:02x}")
+        line = self.emu.i2c1(f"write {ADDR:02x} {address >> 8:02x} {address & 0xff:02x} "
+                             f"{value & 0xff:02x} {value >> 8:02x}")
         if "-> OK" not in line:
             raise UcsiError(f"write 0x{address:04x}: {line}")
 

@@ -47,8 +47,21 @@ what it does, it does what they claim, and the rest is Not Supported.
 | XPORT.INTERRUPT | GPIO42 and status 0x0000 follow 0x0102, read to clear; ACK_CC_CI interrupts; the mask 0x0182 |
 | XPORT.CCI_TEAR | CCI read across its update, delay swept: never bytes of two values |
 | NTFY.COMMAND, NTFY.RESET | bit 0 gates Command Completed; PPM_RESET turns notifications off |
+| CMD.GET_PDOS | the partner's sink PDOs, as Linux asks for them |
 | NTFY.\<event\> | attach as sink and source, detach, both swaps either way, renegotiation, Hard Reset, new Source_Capabilities, an Rp change: the change bit in GET_CONNECTOR_STATUS, the notification with that bit alone, nothing with none |
+
+| LINUX.INIT | `ucsi_init` with nothing plugged: every command through, the port's PDOs and DisplayPort mode as the driver keeps them |
+| LINUX.INIT_ATTACHED | `ucsi_init` with a source plugged: the partner, its PDOs |
+| LINUX.SINK, LINUX.SOURCE | a partner plugged after init: the connector change work and the partner tasks (status, PDOs, cable, PD revision), then the detach |
+| LINUX.SWAPS | `ucsi_dr_swap` and `ucsi_pr_swap` both ways, each finished by its notification |
+| LINUX.RECOVERY | `ucsi_role_cmd` after a timeout (PPM_RESET, notifications, CONNECTOR_RESET), then the driver reloaded with the partner there |
+
+LINUX scenarios drive `f1emu.ucsi_linux.Linux`: the command sequences of
+`ucsi.c` (kernel 7.4) over CPU_INTn, 0x0000, 0x0102 and CCI as
+`ucsi_flipper_one.c` reads them, the partner tasks one second after the
+attach. It follows the capabilities the PPM claims, so what is not claimed
+shows as what Linux does not learn.
 
 The core set runs attach, detach and our own swaps of NTFY; `F1EMU_CTS=full`
 adds the rest. The helpers are `f1emu.Ucsi` (`control`, `capability_fields`,
-`alternate_modes`, `int_line`, `mask_alert`) and `Emulator.pin`.
+`alternate_modes`, `int_line`, `mask_alert`), `f1emu.ucsi_linux` and `Emulator.pin`.

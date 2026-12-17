@@ -76,6 +76,10 @@ opm.control(U.GET_CAPABILITY)                 # CONTROL only, no wait (U = f1emu
 print(opm.int_line())                         # CPU_INTn (GPIO42) low: an interrupt pending
 ```
 
+`f1emu.ucsi_linux.Linux(opm)` is the OPM as Linux's ucsi driver: `init()`,
+`wait_events(seconds)`, `dr_swap(role)`, `pr_swap(role)`; what it sent is in
+`steps`, what it learned in `status`, `partner_pdos`, `cable`.
+
 The USB PD wire as a compliance tester sees it (`env={"M33MU_PD_TRACE":
 "pd.trace"}`), see [PD compliance](../../docs/pd-compliance.md):
 

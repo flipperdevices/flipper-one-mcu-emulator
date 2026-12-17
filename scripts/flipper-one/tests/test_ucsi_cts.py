@@ -22,6 +22,7 @@ from f1emu import Device, Emulator, Ucsi, UcsiError  # noqa: E402
 from f1emu import pd  # noqa: E402
 from f1emu import ucsi as U  # noqa: E402
 from f1emu.ucsi import fixed_pdo  # noqa: E402
+from f1emu.ucsi_linux import Linux  # noqa: E402
 from runner import BUILD, Scenario, ScenarioCase, build  # noqa: E402
 
 F = pd.Failure
@@ -212,6 +213,18 @@ def set_ccom(case):
     case.plug("src")
     st = case.opm.connector_status(1)
     case.check(st["connected"] and not st["provider"], "CMD.SET_CCOM.DRP", f"DRP again, to a source: {st}")
+
+
+def get_partner_sink_pdos(case):
+    # ucsi_register_partner_pdos asks for the partner's sink PDOs too: a
+    # Get_Sink_Cap to the partner, its answer
+    case.plug("snk")
+    case.status()
+    r = case.opm.command(U.GET_PDOS, 1 | (1 << 7) | (3 << 16))
+    if case.completed("CMD.GET_PDOS.PARTNER_SINK", r):
+        pdos = [struct.unpack_from("<I", r.data, i)[0] for i in range(0, len(r.data) - 3, 4)]
+        case.check(pdos[:1] and pdos[0] >> 10 & 0x3FF == 100, "CMD.GET_PDOS.PARTNER_SINK",
+                   f"the sink's PDOs: {[hex(p) for p in pdos]}", "content")
 
 
 def get_current_cam(case):
@@ -517,11 +530,120 @@ def ntfy_event(name):
     return run
 
 
+# --- Linux's ucsi driver, step by step ---------------------------------------------
+
+def linux_steps(case, name, linux):
+    """Every command the driver sent went through."""
+    for st in linux.steps:
+        case.check(not st.err, f"{name}.{st.name}", repr(st), st.err.split("(")[0] if st.err else None)
+    linux.steps = []
+
+
+def linux_partner(case, name, linux, provider):
+    st = linux.status
+    case.check(linux.partner and st.get("connected"), f"{name}.PARTNER", f"no partner: {st}")
+    case.check(st.get("provider") == provider, f"{name}.PARTNER", f"provider {st.get('provider')}", "role")
+    case.check(st.get("power_op_mode") == "PD", f"{name}.PARTNER", f"{st.get('power_op_mode')}", "opmode")
+    case.check(st.get("partner_type") == ("UFP" if provider else "DFP"), f"{name}.PARTNER",
+               f"partner {st.get('partner_type')}", "data_role")
+
+
+def linux_init(case):
+    linux = Linux(case.opm)
+    case.check(linux.init() is None, "LINUX.INIT", "ucsi_init failed")
+    linux_steps(case, "LINUX.INIT", linux)
+    case.check(not linux.status.get("connected"), "LINUX.INIT.STATUS", f"{linux.status}")
+    case.check(linux.con_cap & 0x3F04 == 0x3F04, "LINUX.INIT.PORT", f"connector capability 0x{linux.con_cap:08x}")
+    case.check(len(linux.port_pdos["source"]) == 3 and len(linux.port_pdos["sink"]) == 4, "LINUX.INIT.PDOS",
+               f"the port's PDOs as Linux has them: {linux.port_pdos}")
+    case.check(linux.port_altmodes == [(DP_SVID, DP_VDO)], "LINUX.INIT.ALTMODES",
+               f"the port's modes as Linux has them: {linux.port_altmodes}")
+    linux.unregister()
+
+
+def linux_init_attached(case):
+    case.plug("src")
+    linux = Linux(case.opm)
+    case.check(linux.init() is None, "LINUX.INIT_ATTACHED", "ucsi_init failed")
+    linux.wait_events(3.0)
+    linux_steps(case, "LINUX.INIT_ATTACHED", linux)
+    linux_partner(case, "LINUX.INIT_ATTACHED", linux, provider=False)
+    case.check([p >> 10 & 0x3FF for p in linux.partner_pdos["source"]] == [100, 180], "LINUX.INIT_ATTACHED.PDOS",
+               f"the source's PDOs as Linux has them: {linux.partner_pdos}")
+    linux.unregister()
+
+
+def linux_attach(provider):
+    name = "LINUX." + ("SOURCE" if provider else "SINK")
+
+    def run(case):
+        linux = Linux(case.opm)
+        case.check(linux.init() is None, name, "ucsi_init failed")
+        case.set("partner", "snk" if provider else "src")
+        linux.wait_events(3.0)
+        linux_steps(case, name, linux)
+        linux_partner(case, name, linux, provider)
+        role = "sink" if provider else "source"
+        case.check(len(linux.partner_pdos[role]) >= 1, f"{name}.PDOS",
+                   f"the partner's {role} PDOs as Linux has them: {linux.partner_pdos}")
+        case.check(linux.cable == "C", f"{name}.CABLE", f"the cable as Linux has it: {linux.cable}")
+        case.check((linux.con_cap >> 27) & 3 == 2, f"{name}.PD_REVISION",
+                   f"partner PD revision {(linux.con_cap >> 27) & 3}")
+        case.set("partner", "none")
+        linux.wait_events(1.5)
+        linux_steps(case, name, linux)
+        case.check(not linux.partner and not linux.status.get("connected"), f"{name}.DETACH", f"{linux.status}")
+        linux.unregister()
+    return run
+
+
+def linux_swaps(case):
+    linux = Linux(case.opm)
+    case.check(linux.init() is None, "LINUX.SWAPS", "ucsi_init failed")
+    case.set("partner", "src")
+    linux.wait_events(3.0)
+    for kind, role, provider, partner in (("dr", "host", False, "UFP"), ("dr", "device", False, "DFP"),
+                                          ("pr", "source", True, "DFP"), ("pr", "sink", False, "DFP")):
+        check = f"LINUX.SWAPS.{kind.upper()}_{role.upper()}"
+        err = (linux.dr_swap if kind == "dr" else linux.pr_swap)(role)
+        case.check(err is None, check, f"{err}")
+        linux.wait_events(0.5)
+        st = linux.status
+        case.check(st.get("provider") == provider and st.get("partner_type") == partner, check, f"{st}", "state")
+    linux_steps(case, "LINUX.SWAPS", linux)
+    linux.unregister()
+
+
+def linux_recovery(case):
+    # ucsi_role_cmd after a timeout: PPM_RESET, notifications, CONNECTOR_RESET;
+    # the partner comes back and Linux hears it
+    linux = Linux(case.opm)
+    case.check(linux.init() is None, "LINUX.RECOVERY", "ucsi_init failed")
+    case.set("partner", "src")
+    linux.wait_events(3.0)
+    linux.steps = []
+    case.check(linux.reset_ppm() is None, "LINUX.RECOVERY", "PPM_RESET")
+    linux.send(U.SET_NOTIFICATION_ENABLE | (linux.ntfy << 16))
+    linux.send(U.CONNECTOR_RESET | (1 << 16))
+    linux.wait_events(4.0)
+    linux_steps(case, "LINUX.RECOVERY", linux)
+    linux_partner(case, "LINUX.RECOVERY", linux, provider=False)
+    # the driver reloaded: unregister, init with the partner there
+    linux.unregister()
+    linux = Linux(case.opm)
+    case.check(linux.init() is None, "LINUX.RELOAD", "ucsi_init failed")
+    linux.wait_events(4.0)
+    linux_steps(case, "LINUX.RELOAD", linux)
+    linux_partner(case, "LINUX.RELOAD", linux, provider=False)
+    linux.unregister()
+
+
 S = Scenario
 SCENARIOS = {sc.name: sc for sc in [
     S("CMD.GET_CONNECTOR_CAPABILITY", get_connector_capability),
     S("CMD.SET_CCOM", set_ccom),
     S("CMD.GET_CURRENT_CAM", get_current_cam),
+    S("CMD.GET_PDOS", get_partner_sink_pdos),
     S("ALT.MODES", alternate_modes),
     S("CAP.GET_CAPABILITY", capability),
     S("UNSUP", unsupported),
@@ -534,6 +656,12 @@ SCENARIOS = {sc.name: sc for sc in [
     S("XPORT.CCI_TEAR", cci_tear),
     S("NTFY.COMMAND", ntfy_command),
     S("NTFY.RESET", ntfy_reset),
+    S("LINUX.INIT", linux_init),
+    S("LINUX.INIT_ATTACHED", linux_init_attached),
+    S("LINUX.SINK", linux_attach(False)),
+    S("LINUX.SOURCE", linux_attach(True)),
+    S("LINUX.SWAPS", linux_swaps),
+    S("LINUX.RECOVERY", linux_recovery),
 ] + [S(f"NTFY.{name}", ntfy_event(name), full=name not in ("ATTACH_SNK", "DETACH", "DR_SWAP", "PR_SWAP"))
      for name in EVENTS]}
 
@@ -571,17 +699,35 @@ GAPS = {
         "GET_PDOS pads with zero PDOs up to the count asked: Linux reads on for more",
     ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.PARTNER"):
         "GET_PDOS pads with zero PDOs up to the count asked: Linux reads on for more",
-    ("XPORT.CCI_TEAR", "XPORT.CCI_TEAR"): "CCI is served byte by byte from an image updated between them: a read mixes two values",
+    ("XPORT.CCI_TEAR", "XPORT.CCI_TEAR"):
+        "CCI is served byte by byte from an image updated between them: a read mixes two values",
     ("NTFY.RESET", "NTFY.RESET:cci"): "the Connector Change Indicator goes into CCI with the notification off",
-    ("NTFY.PARTNER_CAPS", "NTFY.PARTNER_CAPS.CHANGE"): "new Source_Capabilities raise no Supported Provider Capabilities Change",
-    ("NTFY.PARTNER_CAPS", "NTFY.PARTNER_CAPS.ENABLED"): "new Source_Capabilities raise no Supported Provider Capabilities Change",
-    ("NTFY.RP_CHANGE", "NTFY.RP_CHANGE.CHANGE"): "an Rp change of a Type-C source raises no Power Operation Mode Change",
-    ("NTFY.RP_CHANGE", "NTFY.RP_CHANGE.ENABLED"): "an Rp change of a Type-C source raises no Power Operation Mode Change",
+    ("NTFY.PARTNER_CAPS", "NTFY.PARTNER_CAPS.CHANGE"):
+        "new Source_Capabilities raise no Supported Provider Capabilities Change",
+    ("NTFY.PARTNER_CAPS", "NTFY.PARTNER_CAPS.ENABLED"):
+        "new Source_Capabilities raise no Supported Provider Capabilities Change",
+    ("NTFY.RP_CHANGE", "NTFY.RP_CHANGE.CHANGE"):
+        "an Rp change of a Type-C source raises no Power Operation Mode Change",
+    ("NTFY.RP_CHANGE", "NTFY.RP_CHANGE.ENABLED"):
+        "an Rp change of a Type-C source raises no Power Operation Mode Change",
+    ("CMD.GET_PDOS", "CMD.GET_PDOS.PARTNER_SINK"):
+        "the partner's sink PDOs: an Error, the firmware never asks for them",
+    ("LINUX.INIT", "LINUX.INIT.ALTMODES"): "no Alternate Modes: Linux registers no DisplayPort",
 }
-GAPS.update({(name, f"{name}.DISABLED:cci"): "the Connector Change Indicator goes into CCI with the notification off"
-             for name in ("NTFY.ATTACH_SNK", "NTFY.ATTACH_SRC", "NTFY.DETACH", "NTFY.PR_SWAP", "NTFY.DR_SWAP",
-                          "NTFY.PARTNER_PR_SWAP", "NTFY.PARTNER_DR_SWAP", "NTFY.RENEGOTIATION", "NTFY.HARD_RESET",
-                          "NTFY.PARTNER_CAPS")})
+
+
+def each(scenarios, check, reason):
+    """One gap in several scenarios, the check named after each."""
+    GAPS.update({(name, check.format(name)): reason for name in scenarios})
+
+
+each(("LINUX.INIT", "LINUX.INIT_ATTACHED", "LINUX.SINK", "LINUX.SOURCE"), "{}.PDOS",
+     "PDO_DETAILS not claimed: Linux reads no PDO")
+each(("LINUX.SINK", "LINUX.SOURCE"), "{}.CABLE", "CABLE_DETAILS not claimed: Linux registers no cable")
+each(("LINUX.SINK", "LINUX.SOURCE"), "{}.PD_REVISION", "Partner PD Revision always 0")
+each(("NTFY.ATTACH_SNK", "NTFY.ATTACH_SRC", "NTFY.DETACH", "NTFY.PR_SWAP", "NTFY.DR_SWAP", "NTFY.PARTNER_PR_SWAP",
+      "NTFY.PARTNER_DR_SWAP", "NTFY.RENEGOTIATION", "NTFY.HARD_RESET", "NTFY.PARTNER_CAPS"), "{}.DISABLED:cci",
+     "the Connector Change Indicator goes into CCI with the notification off")
 
 
 @build
