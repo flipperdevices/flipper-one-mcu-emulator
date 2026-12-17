@@ -1,7 +1,7 @@
 """UCSI from the host's side: an OPM on I2C1 (f1emu.Ucsi) against the PD stack
 and the FUSB302 model.
 
-    F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -v
+    F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests/ucsi -v
 
 Needs a firmware with the UCSI PD stack exposed on the I2C slave (VERSION
 reads non-zero); skipped otherwise. One emulator serves the class; every test
@@ -12,7 +12,9 @@ import os
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))  # f1emu
+sys.path.insert(0, os.path.join(HERE, ".."))  # runner, gaps
 
 from f1emu import Device, Emulator, Ucsi, UcsiError  # noqa: E402
 from f1emu.ucsi import fixed_pdo  # noqa: E402

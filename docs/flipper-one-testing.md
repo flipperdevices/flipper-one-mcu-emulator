@@ -48,6 +48,9 @@ F1EMU_BUILD=<firmware>/build/f2-release \
     python3 -m unittest discover -s scripts/flipper-one/tests -v
 ```
 
+The UCSI tests are a run of their own, `-s scripts/flipper-one/tests/ucsi`
+([ucsi-compliance.md](ucsi-compliance.md)).
+
 Without `F1EMU_BUILD` only the tests of the tools themselves run. A test
 skips itself when the firmware lacks what it checks (an older branch without
 the PD stack or the host service).
@@ -55,7 +58,7 @@ the PD stack or the host service).
 A test marked `expectedFailure` shows a known firmware problem; the comment
 at the top of the test says which. When the firmware is fixed it starts to pass, and
 unittest reports it as an unexpected success: drop the mark then. List them
-with `grep -n -A3 expectedFailure scripts/flipper-one/tests/*.py`.
+with `grep -rn -A3 expectedFailure scripts/flipper-one/tests`.
 
 ## Write a test
 
@@ -100,7 +103,7 @@ with Emulator(f"{build}/flipperone-mcu-firmware.uf2", f"{build}/partition_table.
 | Control and Main Expander (PCAL6416A) | `dev_set("i2c0" or "pio", 0x20, "p0_2", 0)`: a pin from outside | `test_f1emu.py` |
 | Charger BQ25798, fuel gauge BQ28Z620 | `dev_set("pio", 0x6b, "vbus", 5000)`, `dev_set("pio", 0x55, "soc", 42)` | `test_f1emu.py` |
 | Power monitors INA4230, INA219 | `dev_set("pio", 0x40, "ch1_vshunt", 10000)` | `test_f1emu.py` |
-| USB-C port: FUSB302B and what is plugged in | `dev_set("pio", 0x22, "partner", "src")`; see [fusb302-model.md](fusb302-model.md) | `test_typec.py`, `test_dp.py`, `test_ucsi.py` |
+| USB-C port: FUSB302B and what is plugged in | `dev_set("pio", 0x22, "partner", "src")`; see [fusb302-model.md](fusb302-model.md) | `test_typec.py`, `test_dp.py`, `ucsi/test_ucsi.py` |
 | Upper USB ports (HD3SS3220, two power switches) | `dev_set("pio", 0x47, "attach", "snk")` | `test_upports.py` |
 | Haptics DRV2605L | `dev_set("i2c0", 0x5a, "fail", 1)` | `test_f1emu.py` |
 | Trackpad IQS7211E | `dev_set("i2c0", 0x56, "touch", "100,200")`, `"release"` | `test_iqs7211e.py` |
@@ -108,7 +111,7 @@ with Emulator(f"{build}/flipperone-mcu-firmware.uf2", f"{build}/partition_table.
 | Power LED, display backlight (PWM) | read back: `emu.power_led()`, `emu.backlight()` | `test_pwm.py` |
 | 3.5 mm jack, ADC | `emu.jack("plug", "headset")`, `emu.adc(7, 1200)` | `test_jack.py` |
 | Display panel | read back: `dev.screenshot()`, the last frame sent to it | `test_f1emu.py` |
-| Host CPU (RK3576 running Linux) | `emu.host("poweroff")`, `emu.host("frame", "index")`, `emu.i2c1(...)` | `test_host.py`, `test_frames.py`, `test_ucsi.py` |
+| Host CPU (RK3576 running Linux) | `emu.host("poweroff")`, `emu.host("frame", "index")`, `emu.i2c1(...)` | `test_host.py`, `test_frames.py`, `ucsi/test_ucsi.py` |
 | A PC on the USB port | `emu.usb("attach 1")`, `Device(emu, port=USB)` | `test_usb.py` |
 | BOOTSEL | `emu.gdb.must("bootsel")`; `emu.gdb.must("reset")` leaves it | `test_bootsel.py` |
 

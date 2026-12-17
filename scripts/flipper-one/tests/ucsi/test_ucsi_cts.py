@@ -1,7 +1,7 @@
 """UCSI 3.0 over the MCU's I2C slave against the target device: what an OPM
 (Linux's ucsi driver) may rely on. See docs/ucsi-compliance.md.
 
-    F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -p test_ucsi_cts.py -v
+    F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests/ucsi -p test_ucsi_cts.py -v
     F1EMU_CTS=full ...    # the full set, not only the core one
 
 The target is the port of tests/flipper-one.vif.xml (a DRP, USB 3.2 Gen 1,
@@ -16,7 +16,9 @@ import struct
 import sys
 import unittest
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.join(HERE, "..", ".."))  # f1emu
+sys.path.insert(0, os.path.join(HERE, ".."))  # runner, gaps
 
 from f1emu import Device, Emulator, Ucsi, UcsiError  # noqa: E402
 from f1emu import pd  # noqa: E402

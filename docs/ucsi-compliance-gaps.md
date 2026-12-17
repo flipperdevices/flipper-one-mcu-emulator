@@ -2,7 +2,7 @@
 
 What the [UCSI tests](ucsi-compliance.md) find the firmware doing short of
 the target. Each line is a `GAPS` entry in
-`scripts/flipper-one/tests/test_ucsi_cts.py` and fails as expected in its
+`scripts/flipper-one/tests/ucsi/test_ucsi_cts.py` and fails as expected in its
 `test_gap_*` test; when the test succeeds unexpectedly, the firmware is fixed
 and both lines go.
 

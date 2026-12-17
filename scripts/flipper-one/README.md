@@ -96,7 +96,8 @@ UART1, through the USB host model (`env={"M33MU_USBHOST": "1"}`,
 `emu.usb("attach 1")` first). Each other model has its call on `Emulator`:
 `host`, `usb`, `jack`, `adc`, `leds`, `power_led`, `backlight`.
 
-Tests: `python3 -m unittest discover -s scripts/flipper-one/tests -v`; with
+Tests: `python3 -m unittest discover -s scripts/flipper-one/tests -v`, the
+UCSI ones apart with `-s scripts/flipper-one/tests/ucsi`; with
 `F1EMU_BUILD=<fw build>` they boot the image and check the firmware against
 every model ([the guide](../../docs/flipper-one-testing.md#run-the-tests)).
 

@@ -1,6 +1,6 @@
 # UCSI tests
 
-`scripts/flipper-one/tests/test_ucsi_cts.py` checks the MCU's UCSI 3.0 PPM
+`scripts/flipper-one/tests/ucsi/test_ucsi_cts.py` checks the MCU's UCSI 3.0 PPM
 from the host's side, over the I2C slave (0x69, the register file at 0x0500,
 the interrupt register 0x0102, CPU_INTn on GPIO42), as Linux's `ucsi` driver
 uses it (`drivers/usb/typec/ucsi/ucsi.c` with `ucsi_flipper_one.c`).
@@ -8,9 +8,12 @@ uses it (`drivers/usb/typec/ucsi/ucsi.c` with `ucsi_flipper_one.c`).
 cover the interface itself. Gaps are listed in
 [ucsi-compliance-gaps.md](ucsi-compliance-gaps.md).
 
+Both files sit in `tests/ucsi/`, a run of their own: the main
+`discover -s scripts/flipper-one/tests` does not go into it.
+
 ```sh
 F1EMU_BUILD=<firmware>/build/f2-release \
-    python3 -m unittest discover -s scripts/flipper-one/tests -p test_ucsi_cts.py -v
+    python3 -m unittest discover -s scripts/flipper-one/tests/ucsi -v
 F1EMU_CTS=full ...    # every notification event, not only the core ones
 ```
 
