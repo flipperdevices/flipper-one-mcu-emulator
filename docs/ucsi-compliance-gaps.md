@@ -19,6 +19,6 @@ and both lines go.
 | CCI is served byte by byte from an image the PD worker updates in between: a read can mix two values (Command Completed with the old Data Length) | `applications/services/i2c_intercom/i2c_registers.c` (regions), `lib/usb_v2/src/usb_pd.c` | XPORT.CCI_TEAR |
 | The Connector Change Indicator goes into CCI with the notification off (after PPM_RESET too) | `ucsi_ppm_cmd.c` `ucsi_ppm_notify_connector_change` | NTFY.*.DISABLED:cci, NTFY.RESET:cci |
 | New Source_Capabilities raise no Supported Provider Capabilities Change | `ucsi_ppm_pe.c` | NTFY.PARTNER_CAPS.CHANGE, .ENABLED |
-| An Rp change of a Type-C source raises no Power Operation Mode Change (Type-C current is not reported at all, see `test_ucsi.py` `test_type_c_only_source`) | `ucsi_ppm_cmd.c` `handle_get_connector_status`, `ucsi_ppm_tc.c` | NTFY.RP_CHANGE.CHANGE, .ENABLED |
+| An Rp change of a Type-C source raises no Power Operation Mode Change (the current Type-C mode is reported, `test_ucsi.py` `test_type_c_only_source`) | `ucsi_ppm_cmd.c` `handle_get_connector_status`, `ucsi_ppm_tc.c` | NTFY.RP_CHANGE.CHANGE, .ENABLED |
 
 Seen on firmware 01fd7d3, 2026-12-17.

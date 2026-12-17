@@ -133,11 +133,9 @@ class UcsiTest(unittest.TestCase):
         self.assertEqual(st["power_op_mode"], "PD")
         self.assertEqual(st["partner_type"], "UFP")
 
-    @unittest.expectedFailure
     def test_type_c_only_source(self):
-        # the firmware takes 3 A from Rp ("sink limit: 3000 mA (type-c only)")
-        # but GET_CONNECTOR_STATUS only knows PD and USB default
-        # (handle_get_connector_status in lib/usb/src/ucsi_ppm_cmd.c)
+        # without PD the sink limit comes from Rp, and GET_CONNECTOR_STATUS
+        # says so
         st = self.plug("src", seconds=2.0, pd=0, rp="3.0")
         self.assertEqual(st["power_op_mode"], "Type-C 3A")
 
