@@ -21,11 +21,9 @@ firmware no longer shows that fault there: the scenario leaves the entry.
 | Sink PDOs the VIF's fixed five without its PPS APDO | `pd.c` PDOs | COMMON.CHECK.PD.12#1:count | `test_gap_all_2_src_pd_12_1_count` and the like; the revision 3 scenarios that get the UUT's Sink_Capabilities (13) |
 | Status carries the 6-byte data block of PD R3.0, R3.1 has 7 (Power State Change) | `ucsi_ppm_pe.c` `SDB_LEN_R30` | COMMON.CHECK.PD.10#1:data_size | `test_gap_all3_1_src_pd_10_1_data_size`; ALL3.1/snk |
 | A GoodCRC with the wrong MessageID counts as delivered (the model's I_TXSENT takes any GoodCRC; the chip is not measured; the firmware does not check) | FUSB302 model / PRL | TEST.PD.PROT.ALL.1#10 | `test_gap_all_1_src_all_1_10`; ALL.1/snk, ALL.1/snk@rev2 |
-| PR_Swap: PSSourceOffTimer out gives Hard Reset, not Error Recovery | `ucsi_ppm_pe.c`, PrSwapSnkWaitSourceOff | TEST.PD.PROT.SNK.12#2 | `test_gap_snk_12_snk_12_2` |
 | VCONN_Swap always gets Reject: not implemented, the port never sources VCONN (full set) | `ucsi_ppm_pe.c` VCONN_Swap, `ucsi_ppm_phy.c` | TEST.PD.PROT.SRC.8#1, SNK.11#2 | `test_gap_src_8_src_8_1`, `test_gap_snk_11_snk_11_2` |
 | The chip does not acknowledge Get_Source_Cap_Extended; the software GoodCRC comes ~460 us late (tTransmit 195 us) | FUSB302 (model item 1), `ucsi_ppm_prl.c` | COMMON.CHECK.PD.3#1 | `test_gap_src3_3_pd_3_1`; SNK3.1, PORT3.1-3.4/src |
 | Source_Capabilities_Extended has 24 bytes, revision 3.1 has 25 | `ucsi_ppm_pe.c` `SCEDB_LEN_R30` | COMMON.CHECK.PD.10#1:data_size | `test_gap_src3_3_pd_10_1_data_size`; SNK3.1, PORT3.1-3.4/src |
-| SCEDB SPR Source PDP 19 W, the VIF's 20 W: 9 V at 2.22 A truncated to whole watts | `ucsi_ppm_pe.c` `scedb_spr_pdp_watts` | COMMON.CHECK.PD.11#1:spr_pdp | `test_gap_src3_3_pd_11_1_spr_pdp`; SNK3.1, PORT3.1-3.4/src |
 | Alert gets Not_Supported, though PPS (offered as a source, asked for as a sink) requires Alert | `ucsi_ppm_pe.c` | TEST.PD.PROT.SRC3.4#1, SRC3.5#2, SNK3.2#1, SNK3.3#1 | `test_gap_src3_4_src3_4_1` and the like |
 | Get_Source_Info gets Not_Supported; PDOs that change (Has_Invariant_PDOs NO) require Source_Info | `ucsi_ppm_pe.c` | TEST.PD.PROT.SRC3.14#2, #3, #5 | `test_gap_src3_14_*` |
 | Get_Manufacturer_Info gets Not_Supported; the VIF supports it | `ucsi_ppm_pe.c` | TEST.PD.PROT.ALL3.2#2 | `test_gap_all3_2_src_all3_2_2`; ALL3.2/snk |

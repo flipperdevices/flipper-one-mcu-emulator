@@ -54,8 +54,6 @@ GAPS = {
     ):
         "a GoodCRC with the wrong MessageID counts as delivered: the FUSB302 model raises I_TXSENT for any "
         "GoodCRC (the chip is not measured) and the firmware does not check it",
-    ("SNK.12", "TEST.PD.PROT.SNK.12#2"):
-        "PSSourceOffTimer out in a PR_Swap: Hard Reset, not Error Recovery",
     ("SRC.8", "TEST.PD.PROT.SRC.8#1"):
         "VCONN_Swap always gets Reject: VCONN_Swap is not implemented, the port never sources VCONN",
     ("SNK.11", "TEST.PD.PROT.SNK.11#2"):
@@ -71,11 +69,6 @@ GAPS = {
         "COMMON.CHECK.PD.10#1:data_size",
     ):
         "Source_Capabilities_Extended has 24 bytes (SCEDB_LEN_R30), revision 3.1 has 25 (EPR Source PDP)",
-    (
-        ("SRC3.3", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src", "SNK3.1"),
-        "COMMON.CHECK.PD.11#1:spr_pdp",
-    ):
-        "SCEDB SPR Source PDP 19 W (9 V at 2.22 A truncated to whole watts), the VIF says 20 W",
     ("SRC3.4", "TEST.PD.PROT.SRC3.4#1"):
         "Alert gets Not_Supported though the port offers a PPS APDO (Alert is required with PPS)",
     ("SRC3.5", "TEST.PD.PROT.SRC3.5#2"):
