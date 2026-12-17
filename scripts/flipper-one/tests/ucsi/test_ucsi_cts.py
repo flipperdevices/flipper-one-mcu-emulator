@@ -697,25 +697,8 @@ GAPS = {
     ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.SOURCE"): "no PPS: the VIF's source and sink APDOs are missing",
     ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.SINK"): "no PPS: the VIF's source and sink APDOs are missing",
     ("LINUX.INIT", "LINUX.INIT.PDOS"): "no PPS: the VIF's source and sink APDOs are missing",
-    ("XPORT.CCI_TEAR", "XPORT.CCI_TEAR"):
-        "CCI is served byte by byte from an image updated between them: a read mixes two values",
-    ("CMD.GET_PDOS", "CMD.GET_PDOS.PARTNER_SINK"):
-        "the partner's sink PDOs: an Error, the firmware never asks for them",
-    ("CMD.GET_PDOS_AS_SOURCE", "CMD.GET_PDOS.PARTNER_SOURCE"):
-        "the partner's source PDOs as the source: an Error, the firmware never asks for them",
 }
 
-
-def each(scenarios, check, reason):
-    """One gap in several scenarios, the check named after each."""
-    GAPS.update({(name, check.format(name)): reason for name in scenarios})
-
-
-# Linux's partner tasks ask for both PDO lists of the partner
-each(("LINUX.INIT_ATTACHED", "LINUX.SINK", "LINUX.SOURCE", "LINUX.SWAPS", "LINUX.RECOVERY"), "{}.GET_PDOS:ECOMM",
-     "the partner's PDOs the firmware never asked for: an Error, as CMD.GET_PDOS.PARTNER_SINK")
-GAPS[("LINUX.RECOVERY", "LINUX.RELOAD.GET_PDOS:ECOMM")] = GAPS[("LINUX.SINK", "LINUX.SINK.GET_PDOS:ECOMM")]
-GAPS[("LINUX.SOURCE", "LINUX.SOURCE.PDOS")] = GAPS[("LINUX.SINK", "LINUX.SINK.GET_PDOS:ECOMM")]
 
 @build
 class UcsiCtsTest(UcsiCase):
