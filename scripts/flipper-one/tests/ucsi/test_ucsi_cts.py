@@ -708,10 +708,6 @@ GAPS = {
         "new Source_Capabilities raise no Supported Provider Capabilities Change",
     ("NTFY.PARTNER_CAPS", "NTFY.PARTNER_CAPS.ENABLED"):
         "new Source_Capabilities raise no Supported Provider Capabilities Change",
-    ("NTFY.RP_CHANGE", "NTFY.RP_CHANGE.CHANGE"):
-        "an Rp change of a Type-C source raises no Power Operation Mode Change",
-    ("NTFY.RP_CHANGE", "NTFY.RP_CHANGE.ENABLED"):
-        "an Rp change of a Type-C source raises no Power Operation Mode Change",
     ("CMD.GET_PDOS", "CMD.GET_PDOS.PARTNER_SINK"):
         "the partner's sink PDOs: an Error, the firmware never asks for them",
     ("LINUX.INIT", "LINUX.INIT.ALTMODES"): "no Alternate Modes: Linux registers no DisplayPort",
@@ -728,7 +724,8 @@ each(("LINUX.INIT", "LINUX.INIT_ATTACHED", "LINUX.SINK", "LINUX.SOURCE"), "{}.PD
 each(("LINUX.SINK", "LINUX.SOURCE"), "{}.CABLE", "CABLE_DETAILS not claimed: Linux registers no cable")
 each(("LINUX.SINK", "LINUX.SOURCE"), "{}.PD_REVISION", "Partner PD Revision always 0")
 each(("NTFY.ATTACH_SNK", "NTFY.ATTACH_SRC", "NTFY.DETACH", "NTFY.PR_SWAP", "NTFY.DR_SWAP", "NTFY.PARTNER_PR_SWAP",
-      "NTFY.PARTNER_DR_SWAP", "NTFY.RENEGOTIATION", "NTFY.HARD_RESET", "NTFY.PARTNER_CAPS"), "{}.DISABLED:cci",
+      "NTFY.PARTNER_DR_SWAP", "NTFY.RENEGOTIATION", "NTFY.HARD_RESET", "NTFY.PARTNER_CAPS", "NTFY.RP_CHANGE"),
+     "{}.DISABLED:cci",
      "the Connector Change Indicator goes into CCI with the notification off")
 
 
