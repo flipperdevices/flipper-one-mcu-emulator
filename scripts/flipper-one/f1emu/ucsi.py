@@ -22,7 +22,10 @@ import struct
 
 ADDR = 0x69
 BASE = 0x0500
+STATUS = 0x0000          # bit 1: the UCSI interrupt register has a bit set
 UCSI_INTERRUPT = 0x0102
+UCSI_INTERRUPT_MASK = 0x0182
+INT_GPIO = 42            # CPU_INTn, low while STATUS is not 0
 CCI, CONTROL, MESSAGE_IN, MESSAGE_OUT = 0x04, 0x08, 0x10, 0x110
 
 # CCI bits (UCSI 3.0 table 4-3)
@@ -43,15 +46,54 @@ ACK_CC_CI = 0x04
 SET_NOTIFICATION_ENABLE = 0x05
 GET_CAPABILITY = 0x06
 GET_CONNECTOR_CAPABILITY = 0x07
+SET_CCOM = 0x08
 SET_UOR = 0x09
 SET_PDR = 0x0B
+GET_ALTERNATE_MODES = 0x0C
+GET_CAM_SUPPORTED = 0x0D
+GET_CURRENT_CAM = 0x0E
+SET_NEW_CAM = 0x0F
 GET_PDOS = 0x10
 GET_CABLE_PROPERTY = 0x11
 GET_CONNECTOR_STATUS = 0x12
 GET_ERROR_STATUS = 0x13
 SET_POWER_LEVEL = 0x14
+GET_PD_MESSAGE = 0x15
+GET_ATTENTION_VDO = 0x16
+GET_CAM_CS = 0x18
+LPM_FW_UPDATE_REQUEST = 0x19
+SECURITY_REQUEST = 0x1A
+SET_RETIMER_MODE = 0x1B
 SET_SINK_PATH = 0x1C
 SET_PDOS = 0x1D
+READ_POWER_LEVEL = 0x1E
+CHUNKING_SUPPORT = 0x1F
+SET_USB = 0x21
+GET_LPM_PPM_INFO = 0x22
+
+# GET_CAPABILITY bmOptionalFeatures (UCSI 3.0 table 6-14)
+OPT = {"SET_CCOM": 0, "SET_POWER_LEVEL": 1, "ALT_MODE_DETAILS": 2, "ALT_MODE_OVERRIDE": 3, "PDO_DETAILS": 4,
+       "CABLE_DETAILS": 5, "EXTERNAL_SUPPLY_NOTIFICATION": 6, "PD_RESET_NOTIFICATION": 7, "GET_PD_MESSAGE": 8,
+       "GET_ATTENTION_VDO": 9, "FW_UPDATE_REQUEST": 10, "NEGOTIATED_POWER_LEVEL_CHANGE": 11, "SECURITY_REQUEST": 12,
+       "SET_RETIMER_MODE": 13, "CHUNKING": 14}
+# bmAttributes
+ATTR = {"DISABLED_STATE": 0, "BATTERY_CHARGING": 1, "USB_PD": 2, "TYPEC_CURRENT": 6, "POWER_AC": 8, "POWER_OTHER": 10,
+        "POWER_VBUS": 14}
+# SET_NOTIFICATION_ENABLE bits (UCSI 3.0 table 6-24), the same as the
+# GET_CONNECTOR_STATUS change bits from 1 to 15; Sink Path Status Change is
+# bit 13 of the change field and bit 16 here
+NTFY = {"COMMAND_COMPLETED": 0, "EXTERNAL_SUPPLY": 1, "POWER_OP_MODE": 2, "ATTENTION": 3, "FW_UPDATE_REQUEST": 4,
+        "PROVIDER_CAPS": 5, "NEGOTIATED_POWER_LEVEL": 6, "PD_RESET": 7, "CAM": 8, "BATTERY_CHARGING": 9,
+        "SECURITY_REQUEST": 10, "PARTNER": 11, "POWER_DIRECTION": 12, "SET_RETIMER_MODE": 13, "CONNECT": 14,
+        "ERROR": 15, "SINK_PATH": 16}
+CHANGE = {"EXTERNAL_SUPPLY": 1, "POWER_OP_MODE": 2, "ATTENTION": 3, "FW_UPDATE_REQUEST": 4, "PROVIDER_CAPS": 5,
+          "NEGOTIATED_POWER_LEVEL": 6, "PD_RESET": 7, "CAM": 8, "BATTERY_CHARGING": 9, "SECURITY_REQUEST": 10,
+          "PARTNER": 11, "POWER_DIRECTION": 12, "SINK_PATH": 13, "CONNECT": 14, "ERROR": 15}
+# GET_ERROR_STATUS Error Information (UCSI 3.0 table 6-48)
+ERR = {"UNRECOGNIZED_COMMAND": 0, "NONEXISTENT_CONNECTOR": 1, "INVALID_PARAMETERS": 2, "INCOMPATIBLE_PARTNER": 3,
+       "CC_COMMUNICATION": 4, "DEAD_BATTERY": 5, "CONTRACT_NEGOTIATION": 6, "OVERCURRENT": 7, "UNDEFINED": 8,
+       "PARTNER_REJECTED_SWAP": 9, "HARD_RESET": 10, "POLICY_CONFLICT": 11, "SWAP_REJECTED": 12,
+       "REVERSE_CURRENT": 13, "SINK_PATH_REJECTED": 14}
 
 POWER_OP_MODES = {1: "USB default", 2: "BC", 3: "PD", 4: "Type-C 1.5A", 5: "Type-C 3A", 6: "Type-C 5A"}
 PARTNER_TYPES = {1: "DFP", 2: "UFP", 3: "powered cable", 4: "powered cable + UFP", 5: "debug accessory",
@@ -132,6 +174,27 @@ class Ucsi:
             raise UcsiError(f"read 0x{a:04x}: {line}")
         return bool(int.from_bytes(bytes.fromhex(m.group(1)), "little") & 1)
 
+    def reg16(self, address):
+        """A 16-bit register of the intercom map (not of the UCSI window)."""
+        line = self.emu.i2c1(f"write_read {ADDR:02x} {address >> 8:02x} {address & 0xff:02x} : 2")
+        m = re.search(r"-> OK read: ([0-9a-f ]+)$", line)
+        if not m:
+            raise UcsiError(f"read 0x{address:04x}: {line}")
+        return int.from_bytes(bytes.fromhex(m.group(1)), "little")
+
+    def set_reg16(self, address, value):
+        line = self.emu.i2c1(f"write {ADDR:02x} {address >> 8:02x} {address & 0xff:02x} {value & 0xff:02x} {value >> 8:02x}")
+        if "-> OK" not in line:
+            raise UcsiError(f"write 0x{address:04x}: {line}")
+
+    def mask_alert(self, masked=True):
+        """The UCSI bit of the interrupt mask register 0x0182."""
+        self.set_reg16(UCSI_INTERRUPT_MASK, int(masked))
+
+    def int_line(self):
+        """CPU_INTn (GPIO42): True while it is low, an interrupt pending."""
+        return self.emu.pin(INT_GPIO) == 0
+
     def wait_alert(self, timeout=1.0):
         waited = 0.0
         while not self.alert():
@@ -169,6 +232,10 @@ class Ucsi:
             self.emu.run(self.poll)
             waited += self.poll
 
+    def control(self, code, params=0, length=0):
+        """Write CONTROL and go on: no wait for the PPM."""
+        self.write(CONTROL, struct.pack("<Q", code | (length << 8) | (params << 16)))
+
     def command(self, code, params=0, data_out=b"", ack=True, timeout=1.0):
         """Run a command: MESSAGE_OUT, CONTROL, wait for Command Completed,
         read MESSAGE_IN, then ACK_CC_CI unless ack is False. params are the
@@ -201,6 +268,44 @@ class Ucsi:
 
     def capability(self):
         return self.command(GET_CAPABILITY)
+
+    def capability_fields(self):
+        """GET_CAPABILITY, decoded."""
+        r = self.capability()
+        if r.error or len(r.data) < 16:
+            raise UcsiError(f"GET_CAPABILITY: {r}")
+        d = r.data
+        return {
+            "attributes": int.from_bytes(d[0:4], "little"),
+            "connectors": d[4] & 0x7F,
+            "optional": int.from_bytes(d[5:8], "little"),
+            "alt_modes": d[8],
+            "bcd_bc": int.from_bytes(d[10:12], "little"),
+            "bcd_pd": int.from_bytes(d[12:14], "little"),
+            "bcd_typec": int.from_bytes(d[14:16], "little"),
+        }
+
+    def connector_capability(self, connector=1):
+        """GET_CONNECTOR_CAPABILITY: the raw Result; bits() decodes its data."""
+        return self.command(GET_CONNECTOR_CAPABILITY, connector)
+
+    def set_ccom(self, connector=1, rp=False, rd=False, drp=False, disabled=False):
+        """SET_CCOM: the CC operation modes the OPM accepts."""
+        mode = int(rp) | (int(rd) << 1) | (int(drp) << 2) | (int(disabled) << 3)
+        return self.command(SET_CCOM, connector | (mode << 7))
+
+    def current_cam(self, connector=1):
+        return self.command(GET_CURRENT_CAM, connector)
+
+    def alternate_modes(self, connector=1, recipient=0, offset=0, count=1):
+        """GET_ALTERNATE_MODES: [(svid, mode VDO)]; recipient 0 the
+        connector, 1 SOP, 2 SOP', 3 SOP''. The connector number sits at
+        bit 24 in this one command (Linux UCSI_GET_ALTMODE_*)."""
+        r = self.command(GET_ALTERNATE_MODES, recipient | (connector << 8) | (offset << 16) | ((count - 1) << 24))
+        if r.error or r.not_supported:
+            return r, []
+        modes = [struct.unpack_from("<HI", r.data, i) for i in range(0, len(r.data) - 5, 6)]
+        return r, [m for m in modes if m[0]]
 
     def connector_status(self, connector=1):
         """GET_CONNECTOR_STATUS, decoded."""
