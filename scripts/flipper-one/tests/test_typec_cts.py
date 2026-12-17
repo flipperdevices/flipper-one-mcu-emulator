@@ -77,10 +77,6 @@ GAPS = {
         "Rp default: 500 mA, as TD.4.10.1.V.2",
     ("TD.4.7.2", "TD.4.7.2.V.9"):
         "Discover Identity gets a NAK, as TD.4.7.1.V.11",
-    ("TD.4.7.2", "TD.4.7.2.V.16"):
-        "AttachWait.SRC: Rp on the detected CC only, not on both",
-    ("TD.4.7.2", "TD.4.7.2.V.17"):
-        "Attached.SRC after tCCDebounce with the partner's VBUS still there: our VBUS on, no vSafe0V check",
     ("TD.4.7.2", "TD.4.7.2.V.20"):
         "no Try.SNK, as TD.4.7.5.V.4",
     ("TD.4.7.3", "TD.4.7.3.V.4"):
@@ -91,8 +87,6 @@ GAPS = {
         "no Try.SNK, as TD.4.7.5.V.4",
     ("TD.4.8.3", "TD.4.8.3.V.2"):
         "no Try.SNK, as TD.4.7.5.V.4",
-    ("TD.4.8.3", "TD.4.8.3.V.6"):
-        "Rp 1.5 A, as TD.4.9.2.V.4",
     ("TD.4.8.3", "TD.4.8.3.V.8"):
         "no VCONN, as TD.4.7.5.V.12",
     ("TD.4.8.3", "TD.4.8.3.V.9"):
@@ -111,8 +105,6 @@ GAPS = {
         "Rp default: 500 mA, as TD.4.10.1.V.2",
     ("TD.4.11.2", "TD.4.11.2.V.5"):
         "the charger setup clears EN_EXTILIM before it sets IINDPM: 0.1 ms at the POR 3 A, twice at boot",
-    ("TD.4.9.2", "TD.4.9.2.V.4"):
-        "Rp 1.5 A until a contract; the 5 V PDO says 3 A, so Rp 3.0 A from the attach",
 }
 
 F = pd.Failure

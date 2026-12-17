@@ -30,145 +30,32 @@ from runner import BUILD, FULL, Scenario, ScenarioCase, build  # noqa: E402
 # instead; each entry is a line of docs/pd-compliance-gaps.md, kept in step.
 # A scenario with @rev2 is a gap of the revision 2.0 condition only.
 GAPS = {
-    (
-        ("BU.1", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/src", "ALL.2/src@rev2",
-         "ALL.3/src", "ALL.3/src@rev2", "ALL.4/src", "ALL.4/src@rev2", "ALL.5/src", "ALL.5/src@rev2",
-         "ALL3.1/src", "ALL3.2/src", "ALL3.3/src", "ALL3.4/src", "ALL3.5/src", "ALL3.6/src", "ALL3.7/src",
-         "ALL3.8/src", "PHY.PORT.1/src", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src",
-         "PORT3.5/src", "PORT3.6/src", "PS.SNK.2", "PS.SNK.2@rev2", "PS.SRC.2", "PS.SRC.2@rev2", "PS.SRC.5",
-         "PS.SRC.5@rev2", "SNK.13", "SNK.13@rev2", "SNK.2", "SNK.2@rev2", "SRC.1", "SRC.10", "SRC.10@rev2",
-         "SRC.11", "SRC.11@rev2", "SRC.12", "SRC.12@rev2", "SRC.13", "SRC.13@rev2", "SRC.1@rev2", "SRC.2",
-         "SRC.2@rev2", "SRC.3", "SRC.3@rev2", "SRC.4", "SRC.4@rev2", "SRC.5", "SRC.5@rev2", "SRC.7",
-         "SRC.7@rev2", "SRC.8", "SRC.8@rev2", "SRC.9", "SRC.9@rev2", "SRC3.1", "SRC3.10", "SRC3.12", "SRC3.14",
-         "SRC3.15", "SRC3.2", "SRC3.3", "SRC3.4", "SRC3.5", "SRC3.6", "SRC3.7", "SRC3.8", "SRC3.9",
-         "VDM.SRC.1", "VDM.SRC.1@rev2", "VDM.SRC.2", "VDM.SRC.2@rev2", "VDM.SRC.3", "VDM.SRC.3@rev2"),
-        "COMMON.CHECK.PD.7#5",
-    ):
-        "pd.c sets Dual-Role Power, USB Communications and Dual-Role Data in every source PDO, "
-        "not only the first",
-    (
-        ("BU.1", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/src", "ALL.2/src@rev2",
-         "ALL.3/src", "ALL.3/src@rev2", "ALL.4/src", "ALL.4/src@rev2", "ALL.5/src", "ALL.5/src@rev2",
-         "ALL3.1/src", "ALL3.2/src", "ALL3.3/src", "ALL3.4/src", "ALL3.5/src", "ALL3.6/src", "ALL3.7/src",
-         "ALL3.8/src", "PHY.PORT.1/src", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src",
-         "PORT3.5/src", "PORT3.6/src", "PS.SNK.2", "PS.SNK.2@rev2", "PS.SRC.2", "PS.SRC.2@rev2", "PS.SRC.5",
-         "PS.SRC.5@rev2", "SNK.13", "SNK.13@rev2", "SNK.2", "SNK.2@rev2", "SRC.1", "SRC.10", "SRC.10@rev2",
-         "SRC.11", "SRC.11@rev2", "SRC.12", "SRC.12@rev2", "SRC.13", "SRC.13@rev2", "SRC.1@rev2", "SRC.2",
-         "SRC.2@rev2", "SRC.3", "SRC.3@rev2", "SRC.4", "SRC.4@rev2", "SRC.5", "SRC.5@rev2", "SRC.7",
-         "SRC.7@rev2", "SRC.8", "SRC.8@rev2", "SRC.9", "SRC.9@rev2", "SRC3.1", "SRC3.10", "SRC3.12", "SRC3.14",
-         "SRC3.15", "SRC3.2", "SRC3.3", "SRC3.4", "SRC3.5", "SRC3.6", "SRC3.7", "SRC3.8", "SRC3.9",
-         "VDM.SRC.1", "VDM.SRC.1@rev2", "VDM.SRC.2", "VDM.SRC.2@rev2", "VDM.SRC.3", "VDM.SRC.3@rev2"),
-        "COMMON.CHECK.PD.7#7",
-    ):
-        "pd.c advertises 5, 9 and 12 V at 3 A (PDP 36 W, no 15 V), not the VIF's 20 W "
-        "(5 V 3 A, 9 V 2.22 A, PPS 5-11 V 2.2 A)",
     ("BU.1", "VIF.SrcPDOs"):
-        "the source PDOs are not the VIF's (see COMMON.CHECK.PD.7#7)",
+        "the source PDOs are the VIF's without the PPS APDO (pd.c: 5 V 3 A, 9 V 2.22 A)",
     (
         ("SRC.4", "SRC.1", "SRC.1@rev2"),
         "COMMON.PROC.PD.18",
     ):
         "the source PDOs are not the VIF's, so the full capability procedure is due (the tester lacks it too)",
-    ("SRC.4", "TEST.PD.PROT.SRC.4#2"):
-        "pe_src_handle_request (ucsi_ppm_pe.c) does not check the requested current against the PDO: "
-        "a Request for 200 % gets Accept",
-    ("SRC.2", "TEST.PD.PROT.SRC.2#2"):
-        "Source_Capabilities sent in answer to Get_Source_Cap start no SenderResponseTimer: no Request, "
-        "no Hard Reset",
-    ("SRC3.2", "TEST.PD.PROT.SRC3.2#2"):
-        "SrcSendCapabilities starts no SenderResponseTimer once the capabilities are acknowledged: it "
-        "advertises again every 150 ms instead of a Hard Reset",
     (
-        ("ALL.2/src", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/snk",
-         "ALL.2/snk@rev2", "ALL.2/src@rev2", "ALL.3/snk", "ALL.3/snk@rev2", "ALL.3/src", "ALL.3/src@rev2",
-         "ALL.4/snk", "ALL.4/snk@rev2", "ALL.4/src", "ALL.4/src@rev2", "PHY.PORT.1/snk", "PHY.PORT.1/src",
-         "SNK.1", "SNK.1@rev2", "SNK.8", "SNK.8@rev2", "SNK.9", "SNK.9@rev2", "SNK3.4", "SRC.12",
-         "SRC.12@rev2"),
+        ("ALL.2/src", "ALL.1/snk", "ALL.1/src", "ALL.2/snk", "ALL.3/snk", "ALL.3/src", "ALL.4/snk", "ALL.4/src",
+         "PHY.PORT.1/snk", "PHY.PORT.1/src", "SNK.1", "SNK3.4", "SRC.12"),
         "COMMON.CHECK.PD.12#1:count",
     ):
-        "pd.c sink PDOs: 5, 9, 12 and 15 V at 3 A, flags in every PDO, above Snk_SPR_Maximum_PDP, "
-        "not the VIF's six",
-    (
-        ("ALL.2/src", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/snk",
-         "ALL.2/snk@rev2", "ALL.2/src@rev2", "ALL.3/snk", "ALL.3/snk@rev2", "ALL.3/src", "ALL.3/src@rev2",
-         "ALL.4/snk", "ALL.4/snk@rev2", "ALL.4/src", "ALL.4/src@rev2", "PHY.PORT.1/snk", "PHY.PORT.1/src",
-         "SNK.1", "SNK.1@rev2", "SNK.8", "SNK.8@rev2", "SNK.9", "SNK.9@rev2", "SNK3.4", "SRC.12",
-         "SRC.12@rev2"),
-        "COMMON.CHECK.PD.12#1:power",
-    ):
-        "pd.c sink PDOs: 5, 9, 12 and 15 V at 3 A, flags in every PDO, above Snk_SPR_Maximum_PDP, "
-        "not the VIF's six",
-    (
-        ("ALL.2/src", "ALL.1/snk", "ALL.1/snk@rev2", "ALL.1/src", "ALL.1/src@rev2", "ALL.2/snk",
-         "ALL.2/snk@rev2", "ALL.2/src@rev2", "ALL.3/snk", "ALL.3/snk@rev2", "ALL.3/src", "ALL.3/src@rev2",
-         "ALL.4/snk", "ALL.4/snk@rev2", "ALL.4/src", "ALL.4/src@rev2", "PHY.PORT.1/snk", "PHY.PORT.1/src",
-         "SNK.1", "SNK.1@rev2", "SNK.8", "SNK.8@rev2", "SNK.9", "SNK.9@rev2", "SNK3.4", "SRC.12",
-         "SRC.12@rev2"),
-        "COMMON.CHECK.PD.12#1:reserved",
-    ):
-        "pd.c sink PDOs: 5, 9, 12 and 15 V at 3 A, flags in every PDO, above Snk_SPR_Maximum_PDP, "
-        "not the VIF's six",
+        "pd.c sink PDOs: the VIF's fixed five without the PPS APDO, the VIF has six",
     (
         ("ALL3.1/src", "ALL3.1/snk"),
         "COMMON.CHECK.PD.10#1:data_size",
     ):
         "Status carries the 6-byte data block of PD R3.0 (SDB_LEN_R30), R3.1 has 7 (Power State Change)",
-    ("SRC.6", "TEST.PD.PROT.SRC.6#2"):
-        "Get_Sink_Cap in place of the Request is answered (Sink_Capabilities), no Soft_Reset",
-    ("SRC.10", "TEST.PD.PROT.SRC.10#3"):
-        "PSSourceOnTimer out in a PR_Swap: Hard Reset, not Error Recovery",
-    (
-        ("SRC.10", "SRC.10@rev2"),
-        "COMMON.CHECK.PD.2#1:data_role",
-    ):
-        "a Hard Reset keeps the data role (pe_restart_after_hard_reset): a sink after PR_Swap stays DFP",
-    ("SRC.11", "TEST.PD.PROT.SRC.11#1"):
-        "an unexpected Accept in Ready is ignored, no Soft_Reset",
-    ("SRC.13", "TEST.PD.PROT.SRC.13#3"):
-        "PS_RDY of a PR_Swap not acknowledged: no Error Recovery, a Hard Reset after PSSourceOnTimer",
     (
         ("ALL.1/src", "ALL.1/snk", "ALL.1/snk@rev2"),
         "TEST.PD.PROT.ALL.1#10",
     ):
         "a GoodCRC with the wrong MessageID counts as delivered: the FUSB302 model raises I_TXSENT for any "
         "GoodCRC (the chip is not measured) and the firmware does not check it",
-    (
-        ("ALL.1/src", "ALL.1/snk", "ALL.1/snk@rev2"),
-        "TEST.PD.PROT.ALL.1#12",
-    ):
-        "a message that comes in while ours waits for its GoodCRC is answered; the AMS cut short brings no "
-        "Soft_Reset",
-    ("ALL.4/src", "TEST.PD.PROT.ALL.4#5"):
-        "a Hard Reset as the source sends capabilities at once (pe_restart_after_hard_reset): VBUS does not go "
-        "through vSafe0V",
-    ("SNK.8", "TEST.PD.PROT.SNK.8#2"):
-        "Get_Sink_Cap in place of the Accept is answered (Sink_Capabilities), no Soft_Reset",
-    ("SNK.9", "TEST.PD.PROT.SNK.9#2"):
-        "Get_Sink_Cap during the power transition is answered; the Hard Reset comes only with PSTransitionTimer",
     ("SNK.12", "TEST.PD.PROT.SNK.12#2"):
         "PSSourceOffTimer out in a PR_Swap: Hard Reset, not Error Recovery",
-    ("SNK.13", "TEST.PD.PROT.SNK.13#6"):
-        "as SRC.2: Source_Capabilities to Get_Source_Cap start no SenderResponseTimer",
-    (
-        ("ALL.2/src@rev2", "ALL.2/snk@rev2"),
-        "TEST.PD.PROT.ALL.2#5",
-    ):
-        "nRetryCount is 2 at any revision (UCSI_PPM_TC_PD_RETRIES, N_RETRIES in CONTROL3): revision 2.0 wants 3",
-    (
-        ("ALL.2/src@rev2", "ALL.2/snk@rev2"),
-        "TEST.PD.PROT.ALL.2#15",
-    ):
-        "nRetryCount is 2 at any revision, as ALL.2#5",
-    (
-        ("ALL.2/src@rev2", "ALL.2/snk@rev2"),
-        "TEST.PD.PROT.ALL.2#18",
-    ):
-        "nRetryCount is 2 at any revision, as ALL.2#5 (the Soft_Reset)",
-    (
-        ("ALL.4/src@rev2", "PS.SRC.5@rev2"),
-        "COMMON.CHECK.PD.2#1:rev",
-    ):
-        "after a Hard Reset the first Source_Capabilities keep revision 2.0, not the port's own highest",
     ("SRC.8", "TEST.PD.PROT.SRC.8#1"):
         "VCONN_Swap always gets Reject: VCONN_Swap is not implemented, the port never sources VCONN",
     ("SNK.11", "TEST.PD.PROT.SNK.11#2"):
@@ -188,7 +75,7 @@ GAPS = {
         ("SRC3.3", "PORT3.1/src", "PORT3.2/src", "PORT3.3/src", "PORT3.4/src", "SNK3.1"),
         "COMMON.CHECK.PD.11#1:spr_pdp",
     ):
-        "SCEDB SPR Source PDP 36 W (the pd.c PDOs), the VIF says 20 W",
+        "SCEDB SPR Source PDP 19 W (9 V at 2.22 A truncated to whole watts), the VIF says 20 W",
     ("SRC3.4", "TEST.PD.PROT.SRC3.4#1"):
         "Alert gets Not_Supported though the port offers a PPS APDO (Alert is required with PPS)",
     ("SRC3.5", "TEST.PD.PROT.SRC3.5#2"):
@@ -237,7 +124,7 @@ GAPS = {
     ("PORT3.4/snk", "TEST.PD.PROT.PORT3.4#1"):
         "Get_Sink_Cap_Extended gets Not_Supported, as PORT3.1#1",
     ("SRC3.7", "COMMON.PROC.BU.4"):
-        "no PPS APDO in Source_Capabilities (pd.c: fixed 5, 9, 12 V), the VIF has PPS 5-11 V: the PPS tests "
+        "no PPS APDO in Source_Capabilities (pd.c: fixed 5 and 9 V), the VIF has PPS 5-11 V: the PPS tests "
         "SRC3.7-3.10 stop at the bring-up",
     ("SRC3.8", "COMMON.PROC.BU.4"):
         "no PPS APDO offered, as SRC3.7",
@@ -245,17 +132,6 @@ GAPS = {
         "no PPS APDO offered, as SRC3.7",
     ("SRC3.10", "COMMON.PROC.BU.4"):
         "no PPS APDO offered, as SRC3.7",
-    (
-        ("ALL3.5/src", "ALL3.5/snk"),
-        "TEST.PD.PROT.ALL3.5#2",
-    ):
-        "a chunk of a long extended message gets Not_Supported ~2 ms after it, not after the "
-        "ChunkingNotSupportedTimer (tChunkingNotSupported, 40-50 ms)",
-    (
-        ("ALL3.6/src", "ALL3.6/snk"),
-        "TEST.PD.PROT.ALL3.6#2",
-    ):
-        "Not_Supported to a chunk at once, as ALL3.5#2",
     ("VDM.SRC.1", "TEST.PD.VDM.SRC.1#2"):
         "Discover Identity gets a NAK (every structured VDM does); Responds_To_Discov_SOP_DFP is YES",
     ("VDM.SRC.1", "TEST.PD.VDM.SRC.1#4"):
@@ -264,27 +140,10 @@ GAPS = {
         "Discover Identity gets a NAK; Responds_To_Discov_SOP_UFP is YES",
     ("VDM.SNK.1", "TEST.PD.VDM.SNK.1#7"):
         "Attention gets a NAK, as VDM.SRC.1#4",
-    ("VDM.SNK.7@rev2", "TEST.PD.VDM.SNK.7#1"):
-        "an unstructured VDM gets Reject at revision 2.0, where it is ignored",
-    ("PS.SRC.5", "TEST.PD.PS.SRC.5#2"):
-        "a Hard Reset as the source keeps VBUS on (pe_restart_after_hard_reset sends capabilities again): no vSafe0V, no tSrcRecover",
-    ("PS.SRC.5", "TEST.PD.PS.SRC.5#8"):
-        "VBUS stays at the contract's voltage after a Hard Reset, as PS.SRC.5#2",
-    ("PS.SRC.5", "TEST.PD.PS.SRC.5#9"):
-        "no vSafe0V after a Hard Reset, as PS.SRC.5#2",
-    ("PS.SRC.5@rev2", "TEST.PD.PS.SRC.5#2"):
-        "no VBUS cycle on Hard Reset, as at revision 3",
-    ("PS.SRC.5@rev2", "TEST.PD.PS.SRC.5#8"):
-        "no VBUS cycle on Hard Reset, as at revision 3",
-    ("PS.SRC.5@rev2", "TEST.PD.PS.SRC.5#9"):
-        "no VBUS cycle on Hard Reset, as at revision 3",
     ("PS.SRC.2", "TEST.PD.PS.SRC.2#20"):
         "the PDOs are not the VIF's and Get_Source_Info gets Not_Supported: COMMON.PROC.PD.18 Check 1 fails",
     ("PS.SNK.2", "TEST.PD.PS.SNK.2#14"):
         "after PR_Swap as PS.SRC.2#20",
-    ("PS.SRC.2@rev2", "TEST.PD.PS.SRC.2#3"):
-        "pe_src_handle_request sets the supply with the Accept, not tSrcTransition after it: VBUS moves before "
-        "the Accept is on the wire",
     ("PS.SRC.2@rev2", "TEST.PD.PS.SRC.2#6"):
         "stepping down, VBUS is left to decay (VBUS_PD_EN off): 5.3-5.5 V at tSrcReady",
     ("PS.SRC.2@rev2", "TEST.PD.PS.SRC.2#7"):
@@ -301,9 +160,6 @@ GAPS = {
         "no BIST: after BIST Test Data the UUT still answers Get_Sink_Cap",
     ("PHY.PORT.1/snk", "TEST.PD.PHY.PORT.1#2"):
         "no BIST, as PHY.PORT.1/src",
-    ("SNK.14", "TEST.PD.PROT.SNK.14#1"):
-        "the first Source_Capabilities 1 ms after VBUS get a GoodCRC (AUTO_CRC on) long before the policy "
-        "engine answers: the Request comes about 760 ms later",
 }
 
 
@@ -1981,7 +1837,8 @@ def run_to(case, t_us):
 def pps_bring_up(case):
     """COMMON.PROC.BU.4: BU.1 with a Request for the PPS APDO, 5 V 1 A.
     Returns (failures, mark, the APDO's position or None: no PPS, the test
-    stops)."""
+    stops there, unchecked: the tester asked for the VIF's APDO before it
+    saw the capabilities, a Request the CTS tester does not send)."""
     vpos = next((i + 1 for i, w in enumerate(case.vif.src_caps) if pd.pdo(w)["kind"] == "pps"), 1)
     out, mark = case.tester.bring_up_source_uut(case.REV, pd.rdo_pps(vpos, 5000, 1000, no_suspend=True), "BU.4")
     caps = first(case.tester.trace.frames(mark), "uut", "Source_Capabilities")
@@ -2039,7 +1896,7 @@ def last_request_goodcrc(case, mark):
 def _src3_7(self):
     out, mark, pos = pps_bring_up(self)
     if pos is None:
-        return out + self.checks(mark)
+        return out
     ans, _ = ask(self, True, "Get_PPS_Status")
     if not is_(ans, "PPS_Status"):
         return out + [F("TEST.PD.PROT.SRC3.7#1", ans.t if ans else 0, f"{named(ans)} to Get_PPS_Status")] \
@@ -2067,7 +1924,7 @@ def _src3_8(self, fixed_after=False):
     P = "TEST.PD.PROT." + test
     out, mark, pos = pps_bring_up(self)
     if pos is None:
-        return out + self.checks(mark)
+        return out
     g = last_request_goodcrc(self, mark)
     run_to(self, g.end + T["tPPSRequest"])
     out += no_hard_reset(self, mark, g.end, g.end + T["tPPSRequest"], P + "#1")
@@ -2087,7 +1944,7 @@ def _src3_9(self):
     within tPPSTimeout."""
     out, mark, pos = pps_bring_up(self)
     if pos is None:
-        return out + self.checks(mark)
+        return out
     for _ in range(3):
         g = last_request_goodcrc(self, mark)
         run_to(self, g.end + T["tPPSRequest"])

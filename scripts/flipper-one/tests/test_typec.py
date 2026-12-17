@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 
-from f1emu import Device, Emulator, codec  # noqa: E402
+from f1emu import Device, Emulator, codec, pd  # noqa: E402
 
 BUILD = os.environ.get("F1EMU_BUILD")
 
@@ -25,8 +25,9 @@ class TypeCTest(unittest.TestCase):
     def setUpClass(cls):
         cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
                            os.path.join(BUILD, "partition_table.uf2"),
-                           env={"M33MU_FUSB302_LOG": "fusb302.log"}).start()
+                           env={"M33MU_FUSB302_LOG": "fusb302.log", "M33MU_PD_TRACE": "pd.trace"}).start()
         cls.dev = Device(cls.emu)
+        cls.trace = pd.Trace(cls.emu)
         cls.dev.boot()
         if "[UcsiTc]" not in cls.rtt():
             cls.emu.close()
@@ -126,8 +127,8 @@ class TypeCTest(unittest.TestCase):
 
     def test_contract_as_sink(self):
         log = self.plug("src", seconds=1.5)
-        self.assertIn("contract: 9000 mV 3000 mA, we are sink/UFP", log)
-        self.assertIn("sink limit: 3000 mA (pd contract)", log)
+        self.assertIn("contract: 9000 mV 2220 mA, we are sink/UFP", log)
+        self.assertIn("sink limit: 2220 mA (pd contract)", log)
 
     def test_a_charger_plugged_across_a_power_cycle(self):
         # the board loses power with a charger in: the charger sees it go and
@@ -137,7 +138,7 @@ class TypeCTest(unittest.TestCase):
         self.mark = len(self.rtt())
         self.dev.boot()
         self.emu.run(1.5)
-        self.assertIn("contract: 9000 mV 3000 mA, we are sink/UFP", self.since())
+        self.assertIn("contract: 9000 mV 2220 mA, we are sink/UFP", self.since())
 
     def test_contract_as_source(self):
         mark = len(self.fusb_log())
@@ -155,7 +156,7 @@ class TypeCTest(unittest.TestCase):
         log = self.rtt()[mark:]
         self.assertIn("SrcReady -> SrcTransitionSupply", log)
         self.assertIn("supply 9000 mV", log)
-        self.assertIn("contract: 9000 mV 3000 mA, we are source/DFP", log)
+        self.assertIn("contract: 9000 mV 2220 mA, we are source/DFP", log)
         self.assertIn("PARTNER PD contract: 9000 mV", self.fusb_log()[fmark:])
 
     def test_lost_source_capabilities_with_a_contract_mean_soft_reset(self):
@@ -182,7 +183,7 @@ class TypeCTest(unittest.TestCase):
         fusb = self.fusb_log()[fmark:]
         self.assertIn("(I_HARDRST)", fusb)
         self.assertLess(fusb.index("(I_HARDRST)"), fusb.index("SW_RESET"))
-        self.assertIn("contract: 9000 mV 3000 mA", self.rtt()[mark:])
+        self.assertIn("contract: 9000 mV 2220 mA", self.rtt()[mark:])
 
     def test_a_soft_reset_from_us_is_acknowledged(self):
         # our Request never gets a GoodCRC (first try and both retries): a
@@ -196,7 +197,7 @@ class TypeCTest(unittest.TestCase):
         self.assertIn("PD <-   SOP GoodCRC id=0", fusb[sr:])
         self.assertLess(fusb.index("PD <-   SOP GoodCRC id=0", sr), fusb.index("PD <-   SOP Accept id=0", sr))
         self.assertNotIn("Hard Reset", fusb)
-        self.assertIn("contract: 9000 mV 3000 mA", log)
+        self.assertIn("contract: 9000 mV 2220 mA", log)
 
     def test_a_sink_plugged_again_starts_pd_afresh(self):
         self.plug("snk")
@@ -209,9 +210,14 @@ class TypeCTest(unittest.TestCase):
 
     def test_sink_detach_at_rp_3a(self):
         # at Rp 3.0 A a live Rd already reads as BC_LVL 3, so the detach is
-        # the comparator's (docs/fusb302-model.md, item 24)
-        log = self.plug("snk")
-        self.assertIn("source rp -> 3.0A", log)
+        # the comparator's (docs/fusb302-model.md, item 24); the 5 V PDO is
+        # 3 A, so our Rp is 3.0 A once the toggle (Rp default, Rd) settles
+        mark = self.trace.mark()
+        self.plug("snk")
+        cc = [e["ours"] for e in self.trace.events(mark) if isinstance(e, dict) and e["ev"] == "cc"]
+        settled = cc[max(i for i, ours in enumerate(cc) if "Rd" in ours) + 1:]
+        rps = {t for ours in settled for t in ours if t.startswith("Rp")}
+        self.assertEqual(rps, {"Rp-3.0A"})
         self.set("partner", "none")
         self.emu.run(0.5)
         self.assertIn("Attached.SRC -> Unattached (src detach: comp above mdac)", self.since())
@@ -230,7 +236,7 @@ class TypeCTest(unittest.TestCase):
         self.plug("snk")
         self.set("send", "PR_Swap")
         self.emu.run(1.0)
-        self.assertRegex(self.since(), r"contract: 9000 mV 3000 mA, we are sink/DFP")
+        self.assertRegex(self.since(), r"contract: 9000 mV 2220 mA, we are sink/DFP")
 
     def test_dr_swap_asked_by_the_partner(self):
         self.plug("src", seconds=1.5)
@@ -244,13 +250,13 @@ class TypeCTest(unittest.TestCase):
     def test_a_lost_goodcrc_is_retried(self):
         log = self.plug("src", seconds=1.5, fault="rx:Request:no_goodcrc:1")
         self.assertIn("SOP Request id=0 ndo=1 (retry)", self.fusb_log())
-        self.assertIn("contract: 9000 mV 3000 mA", log)
+        self.assertIn("contract: 9000 mV 2220 mA", log)
 
     def test_a_bad_crc_gets_no_goodcrc(self):
         mark = len(self.fusb_log())
         log = self.plug("src", seconds=1.5, fault="tx:Source_Capabilities:bad_crc:1")
         self.assertIn("Source_Capabilities id=0 ndo=2 (bad CRC)", self.fusb_log()[mark:])
-        self.assertIn("contract: 9000 mV 3000 mA", log)
+        self.assertIn("contract: 9000 mV 2220 mA", log)
 
     def test_a_reject_without_contract_waits_for_capabilities(self):
         # PD R3.2 8.3.3.3.4: no contract to fall back on, so Wait_for_Capabilities;
