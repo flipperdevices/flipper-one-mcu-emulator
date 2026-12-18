@@ -443,7 +443,9 @@ def interrupt(case):
 
 def cci_tear(case):
     # CCI read across its update: every read one value or the other, as a
-    # 4-byte register of one transfer should be
+    # 4-byte register of one transfer should be; the connector change
+    # indicator (bits 1-7) is left out, an earlier scenario's unread change
+    # rides on both
     o = case.opm
     control = struct.pack("<Q", U.GET_CONNECTOR_STATUS | (1 << 16))
     write = "write 69 05 08 " + " ".join(f"{b:02x}" for b in control)
@@ -452,7 +454,7 @@ def cci_tear(case):
         case.emu.gdb.must("i2c1 " + write)
         case.emu.gdb.must(f"i2c1 delay_us {delay}")
         line = case.emu.i2c1("write_read 69 05 04 : 4")
-        seen.add(int.from_bytes(bytes.fromhex(line.split("read: ")[1]), "little"))
+        seen.add(int.from_bytes(bytes.fromhex(line.split("read: ")[1]), "little") & ~0xFE)
         o.wait_cci(U.COMMAND_COMPLETED)
         o.ack(command=True)
     bad = sorted(hex(v) for v in seen - {U.ACK_COMMAND, U.COMMAND_COMPLETED | (19 << 8)})
