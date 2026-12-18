@@ -227,13 +227,15 @@ class TypeCTest(unittest.TestCase):
     def test_sink_detach_at_rp_3a(self):
         # at Rp 3.0 A a live Rd already reads as BC_LVL 3, so the detach is
         # the comparator's (docs/fusb302-model.md, item 24); the 5 V PDO is
-        # 3 A, so our Rp is 3.0 A once the toggle (Rp default, Rd) settles
+        # 3 A, so our Rp is 3.0 A once the toggle (Rp default, Rd) settles and
+        # at the detach; 1.5 A (SinkTxNG) only while an AMS of ours is under way
         mark = self.trace.mark()
         self.plug("snk")
         cc = [e["ours"] for e in self.trace.events(mark) if isinstance(e, dict) and e["ev"] == "cc"]
-        settled = cc[max(i for i, ours in enumerate(cc) if "Rd" in ours) + 1:]
-        rps = {t for ours in settled for t in ours if t.startswith("Rp")}
-        self.assertEqual(rps, {"Rp-3.0A"})
+        settled = [[t for t in ours if t.startswith("Rp")] for ours in
+                   cc[max(i for i, ours in enumerate(cc) if "Rd" in ours) + 1:]]
+        self.assertEqual(settled[0][0], "Rp-3.0A")
+        self.assertEqual(settled[-1], ["Rp-3.0A"])
         self.set("partner", "none")
         self.emu.run(0.5)
         self.assertIn("Attached.SRC -> Unattached (src detach: comp above mdac)", self.since())
