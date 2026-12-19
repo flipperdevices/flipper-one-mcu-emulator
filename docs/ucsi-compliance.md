@@ -51,6 +51,8 @@ what it does, it does what they claim, and the rest is Not Supported.
 | XPORT.CCI_TEAR | CCI read across its update, delay swept: never bytes of two values |
 | NTFY.COMMAND, NTFY.RESET | bit 0 gates Command Completed; PPM_RESET turns notifications off |
 | CMD.GET_PDOS | the partner's sink PDOs, as Linux asks for them |
+| PWR.SINK_LIMIT.\<answer\> | Sink Caps under the contract's current: the charger keeps to them at once, the Request after Accepted, Rejected or held back by SinkTxNG |
+| PWR.SINK_REQUEST | Wait to our Request: the same Request again after tSinkRequest, also with the same Sink Caps set again meanwhile |
 | CMD.GET_PDOS_AS_SOURCE | the partner's source PDOs while we are the source: a list, empty for a sink-only partner |
 | NTFY.\<event\> | attach as sink and source, detach, both swaps either way, renegotiation, Hard Reset, new Source_Capabilities, an Rp change: the change bit in GET_CONNECTOR_STATUS, the notification with that bit alone, nothing with none |
 

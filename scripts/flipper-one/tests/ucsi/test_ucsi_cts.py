@@ -94,9 +94,11 @@ class UcsiCase(ScenarioCase):
     def setUpClass(cls):
         cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
                            os.path.join(BUILD, "partition_table.uf2"),
-                           env={"M33MU_I2C1_MASTER": "live", "M33MU_FUSB302_LOG": "fusb302.log"}).start()
+                           env={"M33MU_I2C1_MASTER": "live", "M33MU_FUSB302_LOG": "fusb302.log",
+                                "M33MU_PD_TRACE": "pd.trace"}).start()
         Device(cls.emu).boot()
         cls.opm = Ucsi(cls.emu)
+        cls.trace = pd.Trace(cls.emu)
         if cls.opm.version() == 0:
             cls.emu.close()
             raise unittest.SkipTest("the firmware exposes no UCSI")
@@ -244,6 +246,57 @@ def get_current_cam(case):
     r = case.opm.current_cam(1)
     if case.completed("CMD.CURRENT_CAM", r, 1):
         case.check(r.data[0] == 0xFF, "CMD.CURRENT_CAM", f"0x{r.data[0]:02x} with nothing plugged, not 0xFF")
+
+
+# --- our sink limit, set by the OPM ----------------------------------------------
+
+def sink_limit(case, mark=0):
+    """The most the charger may draw now, mA (the last "sink" event)."""
+    sk = [e for e in case.trace.events(mark) if isinstance(e, dict) and e["ev"] == "sink"]
+    return sk[-1]["ma"] if sk else None
+
+
+def lower_sink_limit(how):
+    # SET_PDOS with Sink Caps under the contract's current: the charger
+    # keeps to the new limit at once, whatever the source says to the
+    # Request that follows (Accept, Reject, or no Request while it holds
+    # Rp at SinkTxNG)
+    def run(case):
+        check = f"PWR.SINK_LIMIT.{how.upper()}"
+        case.plug("src", pdos="5000:3000")
+        if not case.check(sink_limit(case) == 3000, check, f"{sink_limit(case)} mA on a 3 A contract", "setup"):
+            return
+        if how == "reject":
+            case.set("fault", "rx:Request:reject:1")
+        elif how == "txng":
+            case.set("rp", "1.5")
+        case.completed(check, case.opm.set_pdos(1, [fixed_pdo(5000, 1000)], source=False))
+        case.emu.run(1.0)
+        ma = sink_limit(case)
+        case.check(ma is not None and ma <= 1000, check, f"the charger may draw {ma} mA under Sink Caps of 1000 mA")
+    return run
+
+
+def sink_request_wait(case):
+    # Wait to our Request: the same Request again no sooner than
+    # tSinkRequest, also when the OPM sets the same Sink Caps once more
+    # while it is out
+    case.completed("PWR.SINK_REQUEST.WAIT", case.opm.set_pdos(1, [fixed_pdo(5000, 1000)], source=False))
+    case.plug("src", pdos="5000:3000")
+    case.set("fault", "rx:Request:wait:1")
+    m = case.trace.mark()
+    for _ in range(2):
+        case.completed("PWR.SINK_REQUEST.WAIT", case.opm.set_pdos(1, [fixed_pdo(5000, 3000)], source=False))
+    case.emu.run(0.5)
+    fr = case.trace.frames(m)
+    wait = next((f for f in fr if f.sender == "partner" and f.name == "Wait"), None)
+    if not case.check(wait is not None, "PWR.SINK_REQUEST.WAIT", "no Request answered Wait", "setup"):
+        return
+    again = next((f for f in fr if f.sender == "uut" and f.name == "Request" and f.t > wait.t), None)
+    gap = (again.t - wait.end) if again else None
+    case.check(gap is not None and gap >= pd.T["tSinkRequest"], "PWR.SINK_REQUEST.WAIT",
+               f"the Request again {gap / 1000:.1f} ms after Wait, not tSinkRequest" if gap is not None
+               else "no Request again after Wait")
 
 
 # --- the DisplayPort mode of the VIF ---------------------------------------------
@@ -662,6 +715,10 @@ SCENARIOS = {sc.name: sc for sc in [
     S("CMD.GET_CURRENT_CAM", get_current_cam),
     S("CMD.GET_PDOS", get_partner_sink_pdos),
     S("CMD.GET_PDOS_AS_SOURCE", get_partner_source_pdos),
+    S("PWR.SINK_LIMIT.ACCEPT", lower_sink_limit("accept")),
+    S("PWR.SINK_LIMIT.REJECT", lower_sink_limit("reject")),
+    S("PWR.SINK_LIMIT.TXNG", lower_sink_limit("txng")),
+    S("PWR.SINK_REQUEST", sink_request_wait),
     S("ALT.MODES", alternate_modes),
     S("CAP.GET_CAPABILITY", capability),
     S("UNSUP", unsupported),
@@ -699,6 +756,9 @@ GAPS = {
     ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.SOURCE"): "no PPS: the VIF's source and sink APDOs are missing",
     ("XPORT.MESSAGE_IN", "XPORT.MESSAGE_IN.GET_PDOS.SINK"): "no PPS: the VIF's source and sink APDOs are missing",
     ("LINUX.INIT", "LINUX.INIT.PDOS"): "no PPS: the VIF's source and sink APDOs are missing",
+    ("PWR.SINK_LIMIT.REJECT", "PWR.SINK_LIMIT.REJECT"): "the charger keeps the contract's current until a new one",
+    ("PWR.SINK_LIMIT.TXNG", "PWR.SINK_LIMIT.TXNG"): "the charger keeps the contract's current until a new one",
+    ("PWR.SINK_REQUEST", "PWR.SINK_REQUEST.WAIT"): "Sink Caps set again restart the Request at once",
 }
 
 
