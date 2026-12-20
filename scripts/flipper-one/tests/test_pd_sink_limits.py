@@ -1,0 +1,74 @@
+"""What the firmware lets its charger draw as a sink while the source moves
+to new terms.
+
+    F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -p test_pd_sink_limits.py -v
+
+From the Accept of a rise in voltage the sink draws no more than iSnkStdby
+(500 mA) within tSnkStdby (15 ms), PD R3.2 §7.2.3; the new contract's current
+counts from PS_RDY.
+"""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from f1emu import Device, Emulator  # noqa: E402
+from f1emu import pd  # noqa: E402
+
+BUILD = os.environ.get("F1EMU_BUILD")
+BQ = ("pio", 0x6b)
+T_SNK_STDBY_US = 15000
+I_SNK_STDBY_MA = 500
+
+
+@unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
+class SinkLimitsTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
+                           os.path.join(BUILD, "partition_table.uf2"),
+                           env={"M33MU_PD_TRACE": "pd.trace"}).start()
+        Device(cls.emu).boot()
+        cls.tester = pd.Tester(cls.emu)
+        # The ILIM_HIZ pin would cap every number at its own 440 mA.
+        cls.emu.dev_set(*BQ, "ilim", 0)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.emu.close()
+
+    def setUp(self):
+        self.tester.reset()
+
+    def limit_at(self, mark, t):
+        """The charger's input limit in force at t, or None."""
+        sk = [e for e in self.tester.trace.events(mark) if isinstance(e, dict) and e["ev"] == "sink" and e["t"] <= t]
+        return sk[-1]["ma"] if sk else None
+
+    def test_standby_current_while_the_voltage_rises(self):
+        """Rp 3 A, then a contract at 20 V / 1.25 A: 500 mA from the Accept to
+        PS_RDY."""
+        self.tester.set("rp", "3.0")
+        self.tester.set("pdos", "5000:3000,20000:1250")
+        self.tester.set("t_src_transition_us", 60000)
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "src")
+        self.emu.run(2.0)
+        fr = [f for f in self.tester.trace.frames(mark) if f.crc_ok]
+        req = next((f for f in fr if f.sender == "uut" and f.name == "Request"), None)
+        self.assertIsNotNone(req, "no Request")
+        self.assertEqual((req.objects[0] >> 28) & 7, 2, "not the 20 V PDO")
+        acc = next((f for f in fr if f.sender == "partner" and f.name == "Accept" and f.t > req.t), None)
+        self.assertIsNotNone(acc, "no Accept")
+        ps = next((f for f in fr if f.sender == "partner" and f.name == "PS_RDY" and f.t > acc.t), None)
+        self.assertIsNotNone(ps, "no PS_RDY")
+        self.assertEqual(self.limit_at(mark, acc.t), 3000)
+        self.assertLessEqual(self.limit_at(mark, acc.end + T_SNK_STDBY_US), I_SNK_STDBY_MA)
+        self.assertLessEqual(self.limit_at(mark, ps.t), I_SNK_STDBY_MA)
+        self.assertEqual(self.limit_at(mark, ps.end + 100000), 1250)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -71,7 +71,7 @@ class TypeCTest(unittest.TestCase):
         log = self.plug("src", rp="1.5")
         self.assertIn("togss settled: cc1, role SNK", log)
         self.assertIn("-> Attached.SNK", log)
-        self.assertIn("sink limit: 1500 mA (type-c Rp)", log)
+        self.assertIn("sink limit: 1500 mA at 0 mV (type-c Rp)", log)
 
     def test_attach_as_source_to_a_sink(self):
         log = self.plug("snk")
@@ -129,7 +129,7 @@ class TypeCTest(unittest.TestCase):
     def test_contract_as_sink(self):
         log = self.plug("src", seconds=1.5)
         self.assertIn("contract: 9000 mV 2220 mA, we are sink/UFP", log)
-        self.assertIn("sink limit: 2220 mA (pd contract)", log)
+        self.assertIn("sink limit: 2220 mA at 9000 mV (pd contract)", log)
 
     def test_a_charger_plugged_across_a_power_cycle(self):
         # the board loses power with a charger in: the charger sees it go and

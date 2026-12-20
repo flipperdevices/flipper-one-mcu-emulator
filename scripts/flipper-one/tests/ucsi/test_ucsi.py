@@ -303,6 +303,18 @@ class UcsiTest(unittest.TestCase):
         self.assertTrue(st["connected"])
         self.assertEqual(st["power_op_mode"], "PD")
 
+    def test_soft_reset_ends_the_contract_for_the_opm(self):
+        # the source Soft_Resets and then puts every Request off: the OPM
+        # hears the contract is gone well before the sink's Hard Reset
+        # (tTypeCSinkWaitCap) would tell it
+        self.plug("src")
+        self.set("fault", "rx:Request:wait")
+        self.set("send", "Soft_Reset")
+        self.emu.run(0.2)
+        self.assertEqual(self.opm.wait_connector_change(timeout=0), 1)
+        st = self.status()
+        self.assertTrue(st["connected"])
+        self.assertNotEqual(st["power_op_mode"], "PD")
 
 if __name__ == "__main__":
     unittest.main()
