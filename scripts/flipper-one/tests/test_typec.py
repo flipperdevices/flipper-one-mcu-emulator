@@ -263,6 +263,37 @@ class TypeCTest(unittest.TestCase):
         self.emu.run(0.2)
         self.assertIn("DR_Swap done: now UFP", self.fusb_log()[mark:])
 
+    def test_a_dr_swap_accept_never_acknowledged_keeps_the_role(self):
+        # the data role flips once our Accept is through (PD R3.2 6.3.9); an
+        # Accept that gets no GoodCRC ends in a Soft_Reset that keeps the roles
+        self.plug("src", seconds=1.5)
+        mark = self.trace.mark()
+        self.set("fault", "rx:Accept:no_goodcrc:3")
+        self.set("send", "DR_Swap")
+        self.emu.run(0.5)
+        ours = [f for f in self.trace.frames(mark) if f.crc_ok and f.sender == "uut"]
+        acc = [f for f in ours if f.name == "Accept"]
+        self.assertTrue(acc, "no Accept")
+        sr = next((f for f in ours if f.name == "Soft_Reset" and f.t > acc[-1].t), None)
+        self.assertIsNotNone(sr, "no Soft_Reset")
+        self.assertEqual(sr.data_role, 0, "the Soft_Reset went out as DFP")
+
+    def test_a_hard_reset_from_a_type_c_only_sink_brings_back_pd(self):
+        # after nCapsCount unanswered advertisements we stay a Type-C only
+        # source; a partner that then Hard Resets speaks PD after all
+        log = self.plug("snk", seconds=9.0, pd=0)
+        self.assertIn("staying a type-c only source", log)
+        self.set("pd", 1)
+        mark = self.trace.mark()
+        self.set("send", "Hard_Reset")
+        self.emu.run(2.0)
+        fr = [f for f in self.trace.frames(mark) if f.crc_ok]
+        hr = next((f for f in fr if f.sender == "partner" and f.sop == "HARD_RESET"), None)
+        self.assertIsNotNone(hr, "no Hard Reset")
+        caps = next((f for f in fr if f.sender == "uut" and f.name == "Source_Capabilities" and f.t > hr.t), None)
+        self.assertIsNotNone(caps, "no Source_Capabilities after the Hard Reset")
+        self.assertIn("contract: 5000 mV 3000 mA, we are source/DFP", self.since())
+
     # ---- a partner that gets things wrong ----
 
     def test_a_lost_goodcrc_is_retried(self):
