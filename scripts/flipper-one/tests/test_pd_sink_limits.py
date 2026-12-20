@@ -3,9 +3,11 @@ to new terms.
 
     F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -p test_pd_sink_limits.py -v
 
-From the Accept of a rise in voltage the sink draws no more than iSnkStdby
-(500 mA) within tSnkStdby (15 ms), PD R3.2 §7.2.3; the new contract's current
-counts from PS_RDY.
+Before a rise in voltage the sink draws no more than iSnkStdby (500 mA)
+within tSnkStdby (15 ms), PD R3.2 §7.2.3: from its Request on, as the Accept
+that lets the source move may be lost. The new contract's current counts from
+PS_RDY, and a transition that never gets one bounds the draw until VBUS has
+left the voltages it may have reached.
 """
 
 import os
@@ -21,6 +23,7 @@ BUILD = os.environ.get("F1EMU_BUILD")
 BQ = ("pio", 0x6b)
 T_SNK_STDBY_US = 15000
 I_SNK_STDBY_MA = 500
+V_SAFE5V_MIN_MV = 4750
 
 
 @unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
@@ -48,8 +51,8 @@ class SinkLimitsTest(unittest.TestCase):
         return sk[-1]["ma"] if sk else None
 
     def test_standby_current_while_the_voltage_rises(self):
-        """Rp 3 A, then a contract at 20 V / 1.25 A: 500 mA from the Accept to
-        PS_RDY."""
+        """Rp 3 A, then a contract at 20 V / 1.25 A: 500 mA from the Request
+        to PS_RDY."""
         self.tester.set("rp", "3.0")
         self.tester.set("pdos", "5000:3000,20000:1250")
         self.tester.set("t_src_transition_us", 60000)
@@ -64,10 +67,34 @@ class SinkLimitsTest(unittest.TestCase):
         self.assertIsNotNone(acc, "no Accept")
         ps = next((f for f in fr if f.sender == "partner" and f.name == "PS_RDY" and f.t > acc.t), None)
         self.assertIsNotNone(ps, "no PS_RDY")
-        self.assertEqual(self.limit_at(mark, acc.t), 3000)
-        self.assertLessEqual(self.limit_at(mark, acc.end + T_SNK_STDBY_US), I_SNK_STDBY_MA)
+        self.assertEqual(self.limit_at(mark, req.t), 3000)
+        self.assertLessEqual(self.limit_at(mark, req.end + T_SNK_STDBY_US), I_SNK_STDBY_MA)
         self.assertLessEqual(self.limit_at(mark, ps.t), I_SNK_STDBY_MA)
         self.assertEqual(self.limit_at(mark, ps.end + 100000), 1250)
+
+    def test_standby_current_until_vbus_falls_after_a_lost_ps_rdy(self):
+        """The 20 V PS_RDY never comes: through our Hard Reset the limit stays
+        at 500 mA until VBUS has fallen below vSafe5V, where Rp's current is
+        safe again."""
+        self.tester.set("rp", "3.0")
+        self.tester.set("pdos", "5000:3000,20000:1250")
+        self.tester.set("fault", "tx:PS_RDY:skip:1")
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "src")
+        self.emu.run(3.0)
+        ev = self.tester.trace.events(mark)
+        fr = [e for e in ev if not isinstance(e, dict) and e.crc_ok]
+        req = next((f for f in fr if f.sender == "uut" and f.name == "Request"), None)
+        self.assertIsNotNone(req, "no Request")
+        self.assertEqual((req.objects[0] >> 28) & 7, 2, "not the 20 V PDO")
+        hr = next((f for f in fr if f.sender == "uut" and f.name == "Hard_Reset" and f.t > req.t), None)
+        self.assertIsNotNone(hr, "no Hard Reset")
+        low = next((e["t"] for e in ev if isinstance(e, dict) and e["ev"] == "vbus" and e["t"] > hr.t and e["mv"] < V_SAFE5V_MIN_MV), None)
+        self.assertIsNotNone(low, "VBUS never fell")
+        limits = [e["ma"] for e in ev
+                  if isinstance(e, dict) and e["ev"] == "sink" and req.end + T_SNK_STDBY_US <= e["t"] <= low]
+        limits.insert(0, self.limit_at(mark, req.end + T_SNK_STDBY_US))
+        self.assertLessEqual(max(limits), I_SNK_STDBY_MA)
 
 
 if __name__ == "__main__":
