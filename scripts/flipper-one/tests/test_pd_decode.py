@@ -81,7 +81,7 @@ class VifTest(unittest.TestCase):
         self.assertTrue(v.drp)
         self.assertEqual([pd.pdo(w)["kind"] for w in v.src_pdos], ["fixed", "fixed", "pps"])
         self.assertEqual(len(v.snk_pdos), 6)
-        self.assertEqual(pd.pdo(v.src_pdos[1])["ma"], 2220)
+        self.assertEqual(pd.pdo(v.src_pdos[1])["ma"], 2200)
 
 
 class CheckerTest(unittest.TestCase):

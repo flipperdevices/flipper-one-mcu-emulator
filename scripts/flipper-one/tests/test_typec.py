@@ -172,7 +172,7 @@ class TypeCTest(unittest.TestCase):
         log = self.rtt()[mark:]
         self.assertIn("SrcReady -> SrcTransitionSupply", log)
         self.assertIn("supply 9000 mV", log)
-        self.assertIn("contract: 9000 mV 2220 mA, we are source/DFP", log)
+        self.assertIn("contract: 9000 mV 2200 mA, we are source/DFP", log)
         self.assertIn("PARTNER PD contract: 9000 mV", self.fusb_log()[fmark:])
 
     def test_lost_source_capabilities_with_a_contract_mean_soft_reset(self):

@@ -110,11 +110,11 @@
         <vif:Src_PDO_Max_Current value="300">3000 mA (Factor = 10)</vif:Src_PDO_Max_Current>
       </vif:SrcPDO>
       <vif:SrcPDO>
-        <!--Source PDO 2: 9 V for phones (PDP / 9)-->
+        <!--Source PDO 2: 9 V for phones (PDP / 9, cut to the charger's 40 mA OTG step)-->
         <vif:Src_PDO_Supply_Type value="0">Fixed</vif:Src_PDO_Supply_Type>
         <vif:Src_PDO_Peak_Current value="0">100% IOC</vif:Src_PDO_Peak_Current>
         <vif:Src_PDO_Voltage value="180">9000 mV (Factor = 50)</vif:Src_PDO_Voltage>
-        <vif:Src_PDO_Max_Current value="222">2220 mA (Factor = 10)</vif:Src_PDO_Max_Current>
+        <vif:Src_PDO_Max_Current value="220">2200 mA (Factor = 10)</vif:Src_PDO_Max_Current>
       </vif:SrcPDO>
       <vif:SrcPDO>
         <!--Source PDO 3: PPS 9V Prog, RoundDown(PDP / 9) to 50 mA-->
