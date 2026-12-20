@@ -292,6 +292,31 @@ class UcsiTest(unittest.TestCase):
         self.assertIn("Requests PDO 1: 5000 mV, 3000 mA", self.fusb_log()[fmark:])
         self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 300)
 
+    def test_ppm_reset_lifts_the_power_level_cut(self):
+        # the cut is host policy: after PPM_RESET the sink hears the full list
+        self.plug("snk")
+        self.assertFalse(self.opm.set_power_level(1, source=True, source_ma=1500).error)
+        self.emu.run(0.5)
+        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 150)
+        fmark = len(self.fusb_log())
+        self.opm.reset()
+        self.opm.set_notifications(0xFFFF)
+        self.emu.run(0.5)
+        self.assertIn("Requests PDO 1: 5000 mV, 3000 mA", self.fusb_log()[fmark:])
+        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 300)
+
+    def test_a_later_set_uor_replaces_a_parked_one(self):
+        # the source holds SinkTxNG, so the DR_Swap parks; asking for the
+        # role we hold replaces it, and SinkTxOk sends nothing
+        self.plug("src", rp="1.5")
+        self.assertFalse(self.opm.set_uor(1, to_dfp=True).error)
+        self.assertFalse(self.opm.set_uor(1, to_ufp=True).error)
+        fmark = len(self.fusb_log())
+        self.set("rp", "3.0")
+        self.emu.run(0.3)
+        self.assertNotIn("SOP DR_Swap", self.fusb_log()[fmark:])
+        self.assertEqual(self.opm.error_status(1), 0)
+
     def test_connector_reset(self):
         # Hard Reset type: Type-C ErrorRecovery, the partner sees a detach
         self.plug("src")
