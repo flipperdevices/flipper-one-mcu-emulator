@@ -166,6 +166,23 @@ class UcsiTest(unittest.TestCase):
         self.assertEqual(self.status()["partner_type"], "UFP")
         self.assertIn("DR_Swap done: now UFP", self.fusb_log()[mark:])
 
+    def test_set_uor_while_our_dr_swap_accept_is_held_up(self):
+        # the source asks for DR_Swap and the chip refuses our Accept for a
+        # while; SET_UOR for DFP meanwhile waits for it, and once the Accept
+        # makes us DFP no swap of ours goes out
+        self.plug("src")
+        mark = len(self.fusb_log())
+        self.set("nack_write", "0x43:100000")
+        self.set("send", "DR_Swap")
+        self.emu.run(0.003)
+        self.assertFalse(self.opm.set_uor(1, to_dfp=True).error)
+        self.set("nack_write", "0:0")
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[mark:]
+        self.assertIn("PD ->   SOP Accept", fusb)
+        self.assertNotIn("PD ->   SOP DR_Swap", fusb)
+        self.assertEqual(self.status()["partner_type"], "UFP")
+
     def test_source_caps_during_our_dr_swap_park_the_swap(self):
         # the source repeats its advertisement just as our DR_Swap goes out
         # and never hears the swap: its AMS wins (PD R3.2 §6.9), the contract
