@@ -278,6 +278,23 @@ class TypeCTest(unittest.TestCase):
         self.assertIsNotNone(sr, "no Soft_Reset")
         self.assertEqual(sr.data_role, 0, "the Soft_Reset went out as DFP")
 
+    def test_roles_written_again_after_a_refused_switches1_write(self):
+        # the roles in SWITCHES1 sign the chip's GoodCRCs; the writes the bus
+        # refuses at the DR_Swap are retried until one lands
+        self.plug("src", seconds=1.5)
+        self.set("nack_write", "3:2")
+        self.set("send", "DR_Swap")
+        self.emu.run(0.3)
+        mark = self.trace.mark()
+        self.set("send", "Get_Sink_Cap")
+        self.emu.run(0.2)
+        fr = [f for f in self.trace.frames(mark) if f.crc_ok]
+        gsc = next((f for f in fr if f.sender == "partner" and f.name == "Get_Sink_Cap"), None)
+        self.assertIsNotNone(gsc, "no Get_Sink_Cap")
+        ack = next((f for f in fr if f.sender == "uut" and f.name == "GoodCRC" and f.t > gsc.t), None)
+        self.assertIsNotNone(ack, "no GoodCRC to Get_Sink_Cap")
+        self.assertEqual(ack.data_role, 1, "the chip still signs as UFP")
+
     def test_a_hard_reset_from_a_type_c_only_sink_brings_back_pd(self):
         # after nCapsCount unanswered advertisements we stay a Type-C only
         # source; a partner that then Hard Resets speaks PD after all

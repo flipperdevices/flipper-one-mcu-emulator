@@ -23,7 +23,9 @@
  *   _TXSENT_DELAY_US, _SETTLE_US, _BCLVL_NOISE: what is not known of the
  *   chip, see docs/fusb302-model.md
  * Inputs (`monitor dev pio 0x22 set ...`): the partner and the cable, see
- * rp2350_typec.c (`partner src`, `rp 3.0`, `flip 1`, ...).
+ * rp2350_typec.c (`partner src`, `rp 3.0`, `flip 1`, ...); and a fault of the
+ * bus, `nack_write <reg>:<n>`: the next n data bytes written to register reg
+ * are NACKed and not stored (0:0 clears).
  *
  * Registers (FUSB302B data sheet, Table 18): reset values; the pointer moves
  * on by one after each byte, except at FIFOS.  INTERRUPT, INTERRUPTA and
@@ -203,6 +205,8 @@ static struct {
     mm_u32 flip_nack_us;   /* FIFOS refused this long after a sink-to-source flip (20000) */
     mm_u32 txsent_delay_us; /* I_TXSENT this much after the GoodCRC (0) */
     mm_u64 flip_until;
+    mm_u8 nack_reg;         /* `nack_write`: register whose writes are refused */
+    mm_u32 nack_left;       /* and how many more */
     mm_u32 settle_us;       /* the comparators follow MEASURE/SWITCHES0 this late (30) */
     int bclvl_noise;        /* BMC on the measured pin moves BC_LVL and COMP (1) */
     mm_u64 meas_until;      /* the comparators still show the old settings */
@@ -962,6 +966,12 @@ static mm_bool dev_write(void *ctx, mm_u64 t, mm_u8 b)
         return MM_TRUE;
     }
     if (g.nbytes - 1u <= sizeof(g.seen)) g.seen[g.nbytes - 2u] = b;
+    if (g.nack_left != 0u && g.ptr == g.nack_reg) {
+        g.nack_left--;
+        logf_head(t, "NACK");
+        fprintf(g.log, " write to 0x%02x refused (nack_write)\n", (unsigned)g.ptr);
+        return MM_FALSE;
+    }
     if (g.ptr < NREG && !reg_write(t, g.ptr, b)) {
         logf_head(t, "NACK");
         fprintf(g.log, " write to 0x%02x refused\n", (unsigned)g.ptr);
@@ -1021,6 +1031,17 @@ static void dev_stop(void *ctx, mm_u64 t, mm_bool restart)
 static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err, size_t err_len)
 {
     (void)ctx;
+    if (strcmp(name, "nack_write") == 0) {
+        char *end;
+        unsigned long reg = strtoul(value, &end, 0);
+        if (*end != ':' || reg >= NREG) {
+            snprintf(err, err_len, "nack_write wants <reg>:<count>");
+            return MM_FALSE;
+        }
+        g.nack_reg = (mm_u8)reg;
+        g.nack_left = (mm_u32)strtoul(end + 1, 0, 0);
+        return MM_TRUE;
+    }
     return mm_typec_set(name, value, err, err_len);
 }
 

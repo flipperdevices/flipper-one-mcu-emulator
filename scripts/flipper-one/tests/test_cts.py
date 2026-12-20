@@ -1767,6 +1767,8 @@ class SinkScenarios:
         mark = self.tester.trace.mark()
         self.tester.set("partner", "src")
         self.tester.wait(mark, lambda ev: pd.Tester._contract(self.frames_of(ev)), 2.0)
+        # the common checks want the GoodCRC to the last frame on the trace
+        self.emu.run(0.1)
         fr = self.tester.trace.frames(mark)
         out = []
         caps = next((f for f in fr if f.sender == "partner" and f.name == "Source_Capabilities"
