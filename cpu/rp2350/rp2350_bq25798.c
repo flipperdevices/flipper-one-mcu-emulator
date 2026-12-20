@@ -26,6 +26,8 @@
  *   ilim <mA>   the ILIM_HIZ pin's limit (0: none)
  *   load <mA>   what the system draws from the battery when not charging
  *   tdie <C>    die temperature
+ *   otg_short 0|1  a short on VBUS: OTG holds nothing up while it lasts (the
+ *               trace still shows what EN_OTG asks for)
  * VBUS is the shared net of rp2350_vbus.c: `vbus` sets the test's source on
  * it (and the level at once); EN_OTG (REG12 bit 6) sources it at VOTG
  * (REG0B), VBUS_PD_EN (REG16 bit 3) turns on its pull-down; a Type-C partner
@@ -116,6 +118,7 @@ static struct {
     mm_u32 load_ma;
     mm_u32 ilim_ma;     /* the ILIM_HIZ pin's input current limit, 0: none */
     mm_i32 tdie_c;
+    mm_bool otg_short; /* VBUS shorted: OTG cannot hold it up */
     /* transfer */
     mm_u8 ptr;
     mm_u8 addressed;
@@ -172,12 +175,17 @@ static mm_bool vbus_present(void)
     return (mm_rp2350_vbus_mv() > 3500u && !otg_active()) ? MM_TRUE : MM_FALSE;
 }
 
+/* what EN_OTG asks the converter for: VOTG, or 0 */
+static mm_u32 otg_out(void)
+{
+    return (g.r[0x12] & 0x40u) ? ((mm_u32)get16(0x0b) & 0x7ffu) * 10u + 2800u : 0u;
+}
+
 /* the charger's own outputs to the VBUS net */
 static void drive_vbus(void)
 {
-    mm_u32 votg = ((mm_u32)get16(0x0b) & 0x7ffu) * 10u + 2800u;
     mm_rp2350_vbus_set_pulldown((g.r[0x16] & 0x08u) ? MM_TRUE : MM_FALSE);
-    mm_rp2350_vbus_set_source(MM_RP2350_VBUS_OTG, (g.r[0x12] & 0x40u) ? votg : 0u);
+    mm_rp2350_vbus_set_source(MM_RP2350_VBUS_OTG, g.otg_short ? 0u : otg_out());
 }
 
 /* the input current limit: IINDPM, and the ILIM_HIZ pin's with EN_EXTILIM */
@@ -249,7 +257,7 @@ static void refresh(mm_u64 t)
         mm_trace_sink(t, (vbus_present() && !(g.r[0x0f] & 0x04u)) ? input_limit() : 0u,
                             (g.r[0x14] & 0x02u) ? MM_TRUE : MM_FALSE);
     /* and what it puts on VBUS itself (OTG), apart from the partner's */
-    mm_trace_otg(t, mm_rp2350_vbus_source(MM_RP2350_VBUS_OTG));
+    mm_trace_otg(t, otg_out());
 
     if ((g.r[0x1b] != old0 || g.r[0x1c] != old1) && g.log != 0) {
         logf_head(t, "STAT");
@@ -411,8 +419,11 @@ static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err
     else if (strcmp(name, "load") == 0 && v >= 0) g.load_ma = (mm_u32)v;
     else if (strcmp(name, "ilim") == 0 && v >= 0) g.ilim_ma = (mm_u32)v;
     else if (strcmp(name, "tdie") == 0) g.tdie_c = (mm_i32)v;
-    else {
-        snprintf(err, err_len, "BQ25798: inputs are vbus <mV>, vbat <mV>, load <mA>, tdie <C>");
+    else if (strcmp(name, "otg_short") == 0 && (v == 0 || v == 1)) {
+        g.otg_short = v ? MM_TRUE : MM_FALSE;
+        drive_vbus();
+    } else {
+        snprintf(err, err_len, "BQ25798: inputs are vbus <mV>, vbat <mV>, load <mA>, tdie <C>, otg_short 0|1");
         return MM_FALSE;
     }
     logf_head(mm_rp2350_now_cycles(), "SET");

@@ -1,0 +1,105 @@
+"""Our VBUS supply as the firmware's Power Path owns it: what it does when the
+supply does not do what it was told, and when VBUS does not follow it.
+
+    F1EMU_BUILD=<firmware build> python3 -m unittest discover -s scripts/flipper-one/tests -p test_pd_power_path.py -v
+
+A source whose VBUS does not come up after OTG goes on, or goes away while
+OTG is on, is in Error Recovery (both CC open, OTG off). A Soft_Reset after
+the supply went off for a PR_Swap cannot bring the swap back: Error Recovery.
+"""
+
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+
+from f1emu import Device, Emulator  # noqa: E402
+from f1emu import pd  # noqa: E402
+
+BUILD = os.environ.get("F1EMU_BUILD")
+BQ = ("pio", 0x6b)
+
+
+@unittest.skipUnless(BUILD, "set F1EMU_BUILD to a firmware build dir")
+class PowerPathTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
+                           os.path.join(BUILD, "partition_table.uf2"),
+                           env={"M33MU_PD_TRACE": "pd.trace"}).start()
+        Device(cls.emu).boot()
+        cls.tester = pd.Tester(cls.emu)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.emu.close()
+
+    def setUp(self):
+        self.short(False)
+        self.tester.reset()
+
+    def short(self, on):
+        self.emu.dev_set(*BQ, "otg_short", 1 if on else 0)
+
+    def events(self, mark, ev, after=0):
+        return [e for e in self.tester.trace.events(mark) if isinstance(e, dict) and e["ev"] == ev
+                and e["t"] >= after]
+
+    def error_recovery(self, mark, after=0):
+        """When the UUT opened both CC pins at or after `after`, or None."""
+        return next((e["t"] for e in self.events(mark, "cc", after) if e["ours"] == ["open", "open"]), None)
+
+    def otg_on_at(self, mark):
+        return next((e["t"] for e in self.events(mark, "otg") if e["mv"] > 0), None)
+
+    def otg_off_after(self, mark, t):
+        return next((e["t"] for e in self.events(mark, "otg", t) if e["mv"] == 0), None)
+
+    def test_vbus_that_does_not_come_up_is_error_recovery(self):
+        """OTG on into a short: Error Recovery once tSrcTurnOn is over."""
+        self.short(True)
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "snk")
+        self.emu.run(1.0)
+        on = self.otg_on_at(mark)
+        self.assertIsNotNone(on, "OTG never went on")
+        er = self.error_recovery(mark, on)
+        self.assertIsNotNone(er, "no Error Recovery")
+        self.assertLess(er - on, 400000, f"Error Recovery {(er - on) // 1000} ms after OTG on")
+        self.assertIsNotNone(self.otg_off_after(mark, on), "OTG left on")
+        caps = self.tester.trace.frames(mark, sender="uut", name="Source_Capabilities")
+        self.assertFalse([f for f in caps if f.crc_ok], "Source_Capabilities with no VBUS behind them")
+
+    def test_vbus_lost_under_our_supply_is_error_recovery(self):
+        """A contract, then a short on VBUS: Error Recovery, OTG off."""
+        out, _ = self.tester.bring_up_source_uut()
+        self.assertEqual(out, [])
+        mark = self.tester.trace.mark()
+        self.short(True)
+        self.emu.run(0.5)
+        er = self.error_recovery(mark)
+        self.assertIsNotNone(er, "no Error Recovery")
+        self.assertIsNotNone(self.otg_off_after(mark, 0), "OTG left on")
+
+    def test_soft_reset_after_the_supply_went_off_for_a_pr_swap(self):
+        """PR_Swap Accepted, our supply off and our PS_RDY sent, then the
+        partner's Soft_Reset in place of its PS_RDY: Error Recovery."""
+        out, _ = self.tester.bring_up_source_uut()
+        self.assertEqual(out, [])
+        self.tester.set("snk_pdos", hex(pd.fixed_snk_pdo(5000, 3000, drp=True, unconstrained=True)))
+        self.tester.set("pdos", hex(pd.fixed_src_pdo(5000, 500, drp=True)))
+        self.tester.fault("tx:PS_RDY:replace=Soft_Reset:1")
+        mark = self.tester.trace.mark()
+        self.tester.send("PR_Swap")
+        self.emu.run(1.0)
+        fr = [f for f in self.tester.trace.frames(mark) if f.crc_ok]
+        acc = next((f for f in fr if f.sender == "uut" and f.name == "Accept"), None)
+        self.assertIsNotNone(acc, "PR_Swap not Accepted")
+        soft = next((f for f in fr if f.sender == "partner" and f.name == "Soft_Reset"), None)
+        self.assertIsNotNone(soft, "the partner sent no Soft_Reset")
+        self.assertIsNotNone(self.error_recovery(mark, soft.t), "no Error Recovery after the Soft_Reset")
+
+
+if __name__ == "__main__":
+    unittest.main()
