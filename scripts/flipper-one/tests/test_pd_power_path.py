@@ -6,8 +6,9 @@ supply does not do what it was told, and when VBUS does not follow it.
 A source whose VBUS does not come up after OTG goes on, or goes away while
 OTG is on, is in Error Recovery (both CC open, OTG off). A Soft_Reset after
 the supply went off for a PR_Swap cannot bring the swap back: Error Recovery.
-OTG does not go on while the charger's VBUS pull-down is on: an off of it the
-charger refused is asked again, and OTG waits for it.
+OTG does not go on while VBUS is over vSafe0V. Nor while the charger's VBUS
+pull-down is on: an off of it the charger refused is asked again, and OTG
+waits for it.
 """
 
 import os
@@ -105,6 +106,19 @@ class PowerPathTest(unittest.TestCase):
         self.assertIsNotNone(self.otg_off_after(mark, on), "OTG left on")
         caps = self.tester.trace.frames(mark, sender="uut", name="Source_Capabilities")
         self.assertFalse([f for f in caps if f.crc_ok], "Source_Capabilities with no VBUS behind them")
+
+    def test_supply_waits_for_vbus_under_vsafe0v(self):
+        """A sink attaches with 820 mV left on VBUS, over vSafe0V: OTG waits
+        until VBUS is gone."""
+        self.addCleanup(lambda: self.emu.dev_set(*BQ, "vbus", 0))
+        self.emu.dev_set(*BQ, "vbus", 820)
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "snk")
+        self.emu.run(0.5)
+        self.assertIsNone(self.otg_on_at(mark), "OTG on over vSafe0V")
+        self.emu.dev_set(*BQ, "vbus", 0)
+        self.emu.run(0.5)
+        self.assertIsNotNone(self.otg_on_at(mark), "OTG never went on")
 
     def test_vbus_lost_under_our_supply_is_error_recovery(self):
         """A contract, then a short on VBUS: Error Recovery, OTG off."""

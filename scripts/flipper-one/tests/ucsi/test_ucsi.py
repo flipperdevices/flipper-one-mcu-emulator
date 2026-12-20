@@ -266,6 +266,31 @@ class UcsiTest(unittest.TestCase):
         self.assertNotIn("SOP Accept", fusb)
         self.assertNotIn("Hard Reset", fusb)
 
+    def test_ps_rdy_waits_for_the_bus_to_leave_the_old_voltage(self):
+        # 9 V down to 7.5 V with VBUS held at 8.2 V, off 7.5 V's tolerance: no
+        # PS_RDY while it is there, PS_RDY once VBUS comes down to 7.5 V
+        before = [p for p in self.opm.pdos(1, partner=False, source=True) if p]
+        self.addCleanup(lambda: self.opm.set_pdos(1, before, source=True))
+        self.addCleanup(lambda: self.emu.dev_set("pio", 0x6b, "vbus", 0))
+        self.assertFalse(self.opm.set_pdos(1, [fixed_pdo(5000, 3000), fixed_pdo(9000, 2200)], source=True).error)
+        self.plug("snk", req=2)
+        self.assertIn("contract: 9000 mV", self.fusb_log())
+        self.emu.dev_set("pio", 0x6b, "vbus", 8200)
+        fmark = len(self.fusb_log())
+        pdos = [fixed_pdo(5000, 3000), fixed_pdo(7500, 2200)]
+        self.assertFalse(self.opm.set_pdos(1, pdos, source=True).error)
+        self.emu.run(0.15)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("Requests PDO 2: 7500 mV, 2200 mA", fusb)
+        self.assertIn("PD ->   SOP Accept", fusb)
+        self.assertNotIn("PD ->   SOP PS_RDY", fusb)
+        self.emu.dev_set("pio", 0x6b, "vbus", 0)
+        self.emu.run(0.3)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("PD ->   SOP PS_RDY", fusb)
+        self.assertIn("contract: 7500 mV", fusb)
+        self.assertNotIn("Hard Reset", fusb)
+
     def test_set_pdos_as_a_sink(self):
         # the OPM replaces what we are willing to sink; with a contract in
         # place we pick again from the source's list and Request if the
