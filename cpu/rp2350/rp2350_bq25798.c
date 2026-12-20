@@ -28,6 +28,10 @@
  *   tdie <C>    die temperature
  *   otg_short 0|1  a short on VBUS: OTG holds nothing up while it lasts (the
  *               trace still shows what EN_OTG asks for)
+ *   pd_nack <n>  while VBUS_PD_EN is on, the next n transactions are NACKed
+ *               at the address: a pull-down the firmware cannot turn off (a
+ *               NACK of a write's last byte would not do: the PIO I2C master
+ *               ignores it)
  * VBUS is the shared net of rp2350_vbus.c: `vbus` sets the test's source on
  * it (and the level at once); EN_OTG (REG12 bit 6) sources it at VOTG
  * (REG0B), VBUS_PD_EN (REG16 bit 3) turns on its pull-down; a Type-C partner
@@ -119,6 +123,7 @@ static struct {
     mm_u32 ilim_ma;     /* the ILIM_HIZ pin's input current limit, 0: none */
     mm_i32 tdie_c;
     mm_bool otg_short; /* VBUS shorted: OTG cannot hold it up */
+    mm_u32 pd_nack; /* `pd_nack`: transactions still to refuse */
     /* transfer */
     mm_u8 ptr;
     mm_u8 addressed;
@@ -258,6 +263,7 @@ static void refresh(mm_u64 t)
                             (g.r[0x14] & 0x02u) ? MM_TRUE : MM_FALSE);
     /* and what it puts on VBUS itself (OTG), apart from the partner's */
     mm_trace_otg(t, otg_out());
+    mm_trace_pulldown(t, (g.r[0x16] & 0x08u) ? MM_TRUE : MM_FALSE);
 
     if ((g.r[0x1b] != old0 || g.r[0x1c] != old1) && g.log != 0) {
         logf_head(t, "STAT");
@@ -326,6 +332,12 @@ static void load_env(void)
 static mm_bool dev_start(void *ctx, mm_u64 t, mm_u8 addr7, mm_bool read)
 {
     (void)ctx; (void)addr7;
+    if (g.pd_nack > 0u && (g.r[0x16] & 0x08u)) {
+        g.pd_nack--;
+        logf_head(t, "NACK");
+        fprintf(g.log, " address refused (pd_nack)\n");
+        return MM_FALSE;
+    }
     g.addressed = 1u;
     g.rw = read ? 1u : 0u;
     g.nbytes = 0u;
@@ -422,8 +434,10 @@ static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err
     else if (strcmp(name, "otg_short") == 0 && (v == 0 || v == 1)) {
         g.otg_short = v ? MM_TRUE : MM_FALSE;
         drive_vbus();
-    } else {
-        snprintf(err, err_len, "BQ25798: inputs are vbus <mV>, vbat <mV>, load <mA>, tdie <C>, otg_short 0|1");
+    } else if (strcmp(name, "pd_nack") == 0 && v >= 0) g.pd_nack = (mm_u32)v;
+    else {
+        snprintf(err, err_len,
+                 "BQ25798: inputs are vbus <mV>, vbat <mV>, load <mA>, tdie <C>, otg_short 0|1, pd_nack <n>");
         return MM_FALSE;
     }
     logf_head(mm_rp2350_now_cycles(), "SET");

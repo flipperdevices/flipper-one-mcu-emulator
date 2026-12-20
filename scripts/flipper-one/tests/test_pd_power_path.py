@@ -6,6 +6,8 @@ supply does not do what it was told, and when VBUS does not follow it.
 A source whose VBUS does not come up after OTG goes on, or goes away while
 OTG is on, is in Error Recovery (both CC open, OTG off). A Soft_Reset after
 the supply went off for a PR_Swap cannot bring the swap back: Error Recovery.
+OTG does not go on while the charger's VBUS pull-down is on: an off of it the
+charger refused is asked again, and OTG waits for it.
 """
 
 import os
@@ -37,6 +39,7 @@ class PowerPathTest(unittest.TestCase):
 
     def setUp(self):
         self.short(False)
+        self.emu.dev_set(*BQ, "pd_nack", 0)
         self.tester.reset()
 
     def short(self, on):
@@ -55,6 +58,38 @@ class PowerPathTest(unittest.TestCase):
 
     def otg_off_after(self, mark, t):
         return next((e["t"] for e in self.events(mark, "otg", t) if e["mv"] == 0), None)
+
+    def otg_on_under_the_pulldown(self, mark):
+        """The times OTG went on with the pull-down on since mark."""
+        evs = [e for e in self.tester.trace.events() if isinstance(e, dict) and e["ev"] in ("otg", "pulldown")]
+        since = self.tester.trace.events(mark)
+        start = (since[0]["t"] if isinstance(since[0], dict) else since[0].t) if since else 0
+        pulldown, otg, bad = False, False, []
+        for e in evs:
+            if e["ev"] == "pulldown":
+                pulldown = e["on"]
+            else:
+                if e["mv"] > 0 and not otg and pulldown and e["t"] >= start:
+                    bad.append(e["t"])
+                otg = e["mv"] > 0
+        return bad
+
+    def hard_reset_with_the_pulldown_stuck(self, release_after=None):
+        """A contract as source, then the partner's Hard Reset with the
+        charger not answering while its pull-down is on, until
+        `release_after` (s) or for good; the mark before the Hard Reset."""
+        out, _ = self.tester.bring_up_source_uut()
+        self.assertEqual(out, [])
+        self.emu.dev_set(*BQ, "pd_nack", 1000000)
+        mark = self.tester.trace.mark()
+        self.tester.send("Hard_Reset")
+        if release_after is not None:
+            self.emu.run(release_after)
+            self.emu.dev_set(*BQ, "pd_nack", 0)
+            self.emu.run(2.0 - release_after)
+        else:
+            self.emu.run(2.0)
+        return mark
 
     def test_vbus_that_does_not_come_up_is_error_recovery(self):
         """OTG on into a short: Error Recovery once tSrcTurnOn is over."""
@@ -99,6 +134,23 @@ class PowerPathTest(unittest.TestCase):
         soft = next((f for f in fr if f.sender == "partner" and f.name == "Soft_Reset"), None)
         self.assertIsNotNone(soft, "the partner sent no Soft_Reset")
         self.assertIsNotNone(self.error_recovery(mark, soft.t), "no Error Recovery after the Soft_Reset")
+
+    def test_otg_waits_for_a_refused_pulldown_off(self):
+        """The offs of the pull-down after the Hard Reset's drain refused for
+        a while: asked again, OTG back on only after it went off."""
+        mark = self.hard_reset_with_the_pulldown_stuck(0.3)
+        self.assertEqual(self.otg_on_under_the_pulldown(mark), [])
+        off = [e["t"] for e in self.events(mark, "pulldown") if not e["on"]]
+        self.assertTrue(off, "the pull-down never went off")
+        self.assertIsNotNone(next((e for e in self.events(mark, "otg", off[0]) if e["mv"] > 0), None),
+                             "OTG never came back")
+
+    def test_pulldown_stuck_on_keeps_otg_off(self):
+        """Every off of the pull-down refused: OTG stays off, Error
+        Recovery."""
+        mark = self.hard_reset_with_the_pulldown_stuck()
+        self.assertEqual(self.otg_on_under_the_pulldown(mark), [])
+        self.assertIsNotNone(self.error_recovery(mark), "no Error Recovery")
 
 
 if __name__ == "__main__":

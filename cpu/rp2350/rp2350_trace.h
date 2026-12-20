@@ -26,6 +26,8 @@ void mm_trace_cc(mm_u64 t, const char *const ours[2], const char *const theirs[2
 void mm_trace_sink(mm_u64 t, mm_u32 ma, mm_bool ilim);
 /* what the charger puts on VBUS itself (OTG), mV */
 void mm_trace_otg(mm_u64 t, mm_u32 mv);
+/* the charger's VBUS pull-down, on a change */
+void mm_trace_pulldown(mm_u64 t, mm_bool on);
 /* BIST Carrier Mode 2 starts or stops */
 void mm_trace_bist(mm_u64 t, mm_bool on);
 

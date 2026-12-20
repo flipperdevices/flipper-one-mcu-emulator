@@ -27,6 +27,7 @@ static struct {
     mm_u32 sink_ma; /* the sink limit last traced, + 1 (0: none yet) */
     mm_bool sink_ilim;
     mm_u32 otg_mv;  /* our own VBUS last traced, + 1 (0: none yet) */
+    int pulldown;   /* the pull-down last traced: 2 on, 1 off, 0 none yet */
 } g;
 
 static const char *const k_sop[] = {"SOP", "SOP1", "SOP2", "SOP1_DBG", "SOP2_DBG", "HARD_RESET", "CABLE_RESET"};
@@ -105,6 +106,14 @@ void mm_trace_otg(mm_u64 t, mm_u32 mv)
     if (g.f == 0 || g.otg_mv == mv + 1u) return;
     g.otg_mv = mv + 1u;
     fprintf(g.f, "{\"t\":%llu,\"ev\":\"otg\",\"mv\":%lu}\n", to_us(t), (unsigned long)mv);
+    fflush(g.f);
+}
+
+void mm_trace_pulldown(mm_u64 t, mm_bool on)
+{
+    if (g.f == 0 || g.pulldown == (on ? 2 : 1)) return;
+    g.pulldown = on ? 2 : 1;
+    fprintf(g.f, "{\"t\":%llu,\"ev\":\"pulldown\",\"on\":%s}\n", to_us(t), on ? "true" : "false");
     fflush(g.f);
 }
 

@@ -230,6 +230,25 @@ class UcsiTest(unittest.TestCase):
         self.assertIn("Requests PDO 1: 5000 mV, 3000 mA", self.fusb_log()[fmark:])
         self.assertEqual((self.status()["rdo"] >> 28) & 7, 1)
 
+    def test_set_pdos_too_close_to_the_bus(self):
+        # under a 9 V contract a list with 8.5 V: the comparator cannot tell
+        # 8.5 V from the 9 V on the bus, so that Request is refused and the
+        # 9 V contract stands
+        before = [p for p in self.opm.pdos(1, partner=False, source=True) if p]
+        self.addCleanup(lambda: self.opm.set_pdos(1, before, source=True))
+        self.assertFalse(self.opm.set_pdos(1, [fixed_pdo(5000, 3000), fixed_pdo(9000, 2200)], source=True).error)
+        self.plug("snk", req=2)
+        self.assertIn("contract: 9000 mV", self.fusb_log())
+        fmark = len(self.fusb_log())
+        pdos = [fixed_pdo(5000, 3000), fixed_pdo(8500, 2200)]
+        self.assertFalse(self.opm.set_pdos(1, pdos, source=True).error)
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("Requests PDO 2: 8500 mV, 2200 mA", fusb)
+        self.assertIn("SOP Reject", fusb)
+        self.assertNotIn("SOP Accept", fusb)
+        self.assertNotIn("Hard Reset", fusb)
+
     def test_set_pdos_as_a_sink(self):
         # the OPM replaces what we are willing to sink; with a contract in
         # place we pick again from the source's list and Request if the
