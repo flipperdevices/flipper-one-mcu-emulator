@@ -100,7 +100,9 @@
  *                     DRP, USB comms and DRD bits); an entry 0x<hex> is a
  *                     whole PDO as given, any type (a Request for a PPS
  *                     APDO within its range is taken, VBUS to the asked
- *                     voltage; for any other not fixed one, Reject)
+ *                     voltage; for any other not fixed one, Reject); a
+ *                     list of whole PDOs may start with anything, for a
+ *                     sink to refuse
  *   req <n>           the PDO a sink partner Requests (1)
  *   rdo 0x<hex>       the Request a sink partner sends, as given (0: built
  *                     from `req`, at the PDO's full current, USB comms)
@@ -1505,7 +1507,9 @@ static mm_bool parse_pdos(const char *v)
         if (*p == ',') p++;
         else if (*p != '\0') return MM_FALSE;
     }
-    if (n == 0u || mv[0] != 5000u) return MM_FALSE;
+    /* A list in mV:mA starts at vSafe5V; one given as whole PDOs is sent as
+     * it is, a malformed one for a sink to refuse included. */
+    if (n == 0u || (raw[0] == 0u && mv[0] != 5000u)) return MM_FALSE;
     memcpy(g.pdo_mv, mv, sizeof(mv));
     memcpy(g.pdo_ma, ma, sizeof(ma));
     memcpy(g.pdo_raw, raw, sizeof(raw));
@@ -1631,7 +1635,7 @@ mm_bool mm_pd_partner_set(const char *name, const char *value, char *err, size_t
     init_once();
     if (strcmp(name, "pdos") == 0) {
         if (!parse_pdos(value)) {
-            snprintf(err, err_len, "pdos: mV:mA or 0x<PDO>,... (the first a fixed 5000 mV)");
+            snprintf(err, err_len, "pdos: mV:mA,... (the first 5000 mV) or 0x<PDO>,...");
             return MM_FALSE;
         }
     } else if (strcmp(name, "snk_pdos") == 0) {
