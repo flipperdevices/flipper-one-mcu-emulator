@@ -173,6 +173,37 @@ static int test_long_console_message_arrives_whole(void)
     return 0;
 }
 
+/* Sets a Z0 breakpoint, checks that only its bytes change, and removes it. */
+static int check_breakpoint(struct mm_gdb_stub *stub, struct mm_memmap *map, const mm_u8 *flash, size_t size,
+                            mm_u32 addr, mm_u32 kind, mm_u8 len)
+{
+    static const mm_u8 bkpt[4] = { 0x00, 0xbe, 0x00, 0xbe };
+    size_t off = addr - 0x08000000u;
+    mm_u8 orig[8];
+    mm_u8 want[8];
+
+    memcpy(orig, flash, size);
+    memcpy(want, flash, size);
+    memcpy(want + off, bkpt, len);
+    if (!gdb_install_breakpoint(stub, map, MM_NONSECURE, addr, kind)) {
+        printf("gdbstub_packet_test: failed to install breakpoint 0x%08lx kind %lu\n", (unsigned long)addr,
+               (unsigned long)kind);
+        return 1;
+    }
+    if (!stub->breakpoints[0].valid || stub->breakpoints[0].addr != (addr | 1u) || stub->breakpoints[0].len != len ||
+        memcmp(flash, want, size) != 0) {
+        printf("gdbstub_packet_test: breakpoint 0x%08lx kind %lu not set as asked\n", (unsigned long)addr,
+               (unsigned long)kind);
+        return 1;
+    }
+    if (!gdb_remove_breakpoint(stub, map, MM_NONSECURE, addr) || memcmp(flash, orig, size) != 0) {
+        printf("gdbstub_packet_test: breakpoint 0x%08lx kind %lu not removed\n", (unsigned long)addr,
+               (unsigned long)kind);
+        return 1;
+    }
+    return 0;
+}
+
 int main(void)
 {
     if (test_gdb_send_packet_keeps_full_1020_char_payload() != 0) return 1;
@@ -200,27 +231,11 @@ int main(void)
         map.flash_size_ns = sizeof(flash);
 
         mm_gdb_stub_init(&stub);
-        if (!gdb_install_breakpoint(&stub, &map, MM_NONSECURE, 0x08000004u)) {
-            printf("gdbstub_packet_test: failed to install canonicalized breakpoint\n");
-            return 1;
-        }
-        if (!stub.breakpoints[0].valid || stub.breakpoints[0].addr != 0x08000003u ||
-            stub.breakpoints[0].len != 4u) {
-            printf("gdbstub_packet_test: breakpoint was not canonicalized to 32-bit boundary\n");
-            return 1;
-        }
-        if (flash[2] != 0x00 || flash[3] != 0xbe || flash[4] != 0x00 || flash[5] != 0xbe) {
-            printf("gdbstub_packet_test: 32-bit breakpoint patch was not written at instruction start\n");
-            return 1;
-        }
-        if (!gdb_remove_breakpoint(&stub, &map, MM_NONSECURE, 0x08000004u)) {
-            printf("gdbstub_packet_test: failed to remove canonicalized breakpoint\n");
-            return 1;
-        }
-        if (flash[2] != 0x42 || flash[3] != 0xf4 || flash[4] != 0x80 || flash[5] != 0x22) {
-            printf("gdbstub_packet_test: 32-bit breakpoint restore failed\n");
-            return 1;
-        }
+        /* The address and the size are the ones asked for, whatever the
+         * instruction there: the whole 32-bit one, its first half, its second. */
+        if (check_breakpoint(&stub, &map, flash, sizeof(flash), 0x08000002u, 3u, 4u) != 0) return 1;
+        if (check_breakpoint(&stub, &map, flash, sizeof(flash), 0x08000002u, 2u, 2u) != 0) return 1;
+        if (check_breakpoint(&stub, &map, flash, sizeof(flash), 0x08000004u, 2u, 2u) != 0) return 1;
     }
     return 0;
 }

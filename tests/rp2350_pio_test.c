@@ -28,6 +28,7 @@
 
 #define PIO0          0x50200000u
 #define IO_BANK0      0x40028000u
+#define PADS_BANK0    0x40038000u
 #define SIO           0xd0000000u
 #define SIO_GPIO_IN   0x004u
 #define SIO_OUT_SET   0x018u
@@ -101,8 +102,16 @@ static void setup(void)
     mm_rp2350_pio_bind_nvic(&nvic);
 }
 
+/* The pad as gpio_set_function() leaves it.  A reset leaves ISO set, which cuts
+ * the pad off from the pin function. */
+static void pad_on(mm_u32 pin)
+{
+    wr(PADS_BANK0 + 4u + pin * 4u, 0x56u);
+}
+
 static void funcsel_pio0(mm_u32 pin)
 {
+    pad_on(pin);
     wr(IO_BANK0 + pin * 8u + 4u, 6u);
 }
 
@@ -190,6 +199,8 @@ static int test_autopull_out(void)
 static int test_autopush_in(void)
 {
     setup();
+    pad_on(10u);
+    wr(IO_BANK0 + 10u * 8u + 4u, 5u);  /* SIO */
     wr(SIO + SIO_OE_SET, 1u << 10);
     wr(SIO + SIO_OUT_SET, 1u << 10);
     wr(PIO0 + R_IMEM(0), 0x4001u);  /* in pins, 1 */
@@ -319,7 +330,8 @@ static int test_fifo_join(void)
     return 0;
 }
 
-/* A DMA write to a full TX FIFO waits for the state machine to drain it. */
+/* DREQ is low while the TX FIFO is full and high once the state machine has
+ * taken a word. */
 static int test_dreq_pacing(void)
 {
     mm_u32 i;
@@ -331,11 +343,10 @@ static int test_dreq_pacing(void)
     for (i = 0; i < 4u; ++i) wr(PIO0 + R_TXF0, i);
     check("tx full", rd(PIO0 + R_FSTAT) & (1u << 16), 1u << 16);
     wr(PIO0 + R_CTRL, 1u);
-    if (!mm_rp2350_pio_dreq_wait(PIO0 + R_TXF0, MM_TRUE)) {
-        printf("  dreq wait did not drain the TX FIFO\n");
-        failures++;
-    }
+    check("dreq while full", mm_rp2350_pio_dreq_ready(PIO0 + R_TXF0, MM_TRUE), MM_FALSE);
+    mm_rp2350_pio_tick(4u);
     check("tx has room", rd(PIO0 + R_FSTAT) & (1u << 16), 0u);
+    check("dreq with room", mm_rp2350_pio_dreq_ready(PIO0 + R_TXF0, MM_TRUE), MM_TRUE);
     return 0;
 }
 
