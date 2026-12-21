@@ -34,7 +34,8 @@ class UcsiTest(unittest.TestCase):
     def setUpClass(cls):
         cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
                            os.path.join(BUILD, "partition_table.uf2"),
-                           env={"M33MU_I2C1_MASTER": "live", "M33MU_FUSB302_LOG": "fusb302.log"}).start()
+                           env={"M33MU_I2C1_MASTER": "live", "M33MU_FUSB302_LOG": "fusb302.log",
+                                "M33MU_BQ25798_LOG": "bq25798.log"}).start()
         Device(cls.emu).boot()
         cls.opm = Ucsi(cls.emu)
         if cls.opm.version() == 0:
@@ -232,14 +233,14 @@ class UcsiTest(unittest.TestCase):
         self.plug("snk", req=2)
         self.assertEqual((self.status()["rdo"] >> 28) & 7, 2)
         fmark = len(self.fusb_log())
-        pdos = [fixed_pdo(5000, 3000), fixed_pdo(9000, 1500)]
+        pdos = [fixed_pdo(5000, 3000), fixed_pdo(9000, 1520)]  # on the charger's 40 mA step
         self.assertFalse(self.opm.set_pdos(1, pdos, source=True).error)
         self.emu.run(0.5)
         fusb = self.fusb_log()[fmark:]
-        self.assertIn("Requests PDO 2: 9000 mV, 1500 mA", fusb)
+        self.assertIn("Requests PDO 2: 9000 mV, 1520 mA", fusb)
         self.assertNotIn("Hard Reset", fusb)
         self.assertEqual([p for p in self.opm.pdos(1, partner=False, source=True) if p], pdos)
-        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 150)
+        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 152)
 
         fmark = len(self.fusb_log())
         self.assertFalse(self.opm.set_pdos(1, pdos[:1], source=True).error)
@@ -338,14 +339,14 @@ class UcsiTest(unittest.TestCase):
         # Source_Capabilities and Requests within them; 0 lifts the cap
         self.plug("snk")
         fmark = len(self.fusb_log())
-        self.assertFalse(self.opm.set_power_level(1, source=True, source_ma=1500).error)
+        self.assertFalse(self.opm.set_power_level(1, source=True, source_ma=1600).error)
         self.emu.run(0.5)
         fusb = self.fusb_log()[fmark:]
-        self.assertIn("Requests PDO 1: 5000 mV, 1500 mA", fusb)
+        self.assertIn("Requests PDO 1: 5000 mV, 1600 mA", fusb)
         self.assertNotIn("Hard Reset", fusb)
         st = self.status()
         self.assertEqual(st["power_op_mode"], "PD")
-        self.assertEqual((st["rdo"] >> 10) & 0x3FF, 150)
+        self.assertEqual((st["rdo"] >> 10) & 0x3FF, 160)
 
         fmark = len(self.fusb_log())
         self.assertFalse(self.opm.set_power_level(1, source=True).error)
@@ -353,12 +354,46 @@ class UcsiTest(unittest.TestCase):
         self.assertIn("Requests PDO 1: 5000 mV, 3000 mA", self.fusb_log()[fmark:])
         self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 300)
 
+    def otg_current_ma(self):
+        """The charger's OTG current limit as last written (REG0D, 40 mA)."""
+        iotg = None
+        for line in self.emu.log("bq25798.log").splitlines():
+            parts = line.split()
+            if "WR" not in parts:
+                continue
+            first = int(parts[parts.index("WR") + 1].split("=")[1], 16)
+            data = [int(b, 16) for b in line.split(":", 1)[1].split()[:8] if len(b) == 2]
+            if first <= 0x0D < first + len(data):
+                iotg = data[0x0D - first] & 0x7F
+        return None if iotg is None else iotg * 40
+
+    def test_set_power_level_cap_off_the_charger_step(self):
+        # the charger sets its OTG current in 40 mA steps: a 150 mA cap is
+        # advertised as 120 mA, and the charger is set to what the sink took
+        self.plug("snk")
+        self.addCleanup(lambda: self.opm.set_power_level(1, source=True))
+        fmark = len(self.fusb_log())
+        self.assertFalse(self.opm.set_power_level(1, source=True, source_ma=150).error)
+        self.emu.run(0.5)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("Requests PDO 1: 5000 mV, 120 mA", fusb)
+        self.assertNotIn("Hard Reset", fusb)
+        self.assertEqual(self.otg_current_ma(), 120)
+
+    def test_set_pdos_off_the_charger_step(self):
+        # a source current the charger cannot set is a policy conflict
+        before = self.opm.pdos(1, partner=False, source=True)
+        r = self.opm.set_pdos(1, [fixed_pdo(5000, 3000), fixed_pdo(9000, 2220)], source=True)
+        self.assertTrue(r.error)
+        self.assertEqual(self.opm.error_status(1), 1 << 11)  # PPM Policy Conflict
+        self.assertEqual(self.opm.pdos(1, partner=False, source=True), before)
+
     def test_ppm_reset_lifts_the_power_level_cut(self):
         # the cut is host policy: after PPM_RESET the sink hears the full list
         self.plug("snk")
-        self.assertFalse(self.opm.set_power_level(1, source=True, source_ma=1500).error)
+        self.assertFalse(self.opm.set_power_level(1, source=True, source_ma=1600).error)
         self.emu.run(0.5)
-        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 150)
+        self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 160)
         fmark = len(self.fusb_log())
         self.opm.reset()
         self.opm.set_notifications(0xFFFF)
