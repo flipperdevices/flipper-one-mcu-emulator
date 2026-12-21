@@ -292,6 +292,25 @@ class UcsiTest(unittest.TestCase):
         self.assertIn("contract: 7500 mV", fusb)
         self.assertNotIn("Hard Reset", fusb)
 
+    def test_ps_rdy_waits_for_the_supply_to_settle(self):
+        # 5 V up to 9 V, the bus there as soon as the charger is set: PS_RDY
+        # still waits the charger's settle time after it is set, tSrcTransition
+        # after the Accept, since the comparator's window is wider than the
+        # tolerance the rail must be within
+        before = [p for p in self.opm.pdos(1, partner=False, source=True) if p]
+        self.addCleanup(lambda: self.opm.set_pdos(1, before, source=True))
+        self.assertFalse(self.opm.set_pdos(1, [fixed_pdo(5000, 3000), fixed_pdo(9000, 2200)], source=True).error)
+        fmark = len(self.fusb_log())
+        self.plug("snk", req=2)
+        fusb = self.fusb_log()[fmark:]
+        self.assertIn("contract: 9000 mV", fusb)
+        self.assertNotIn("Hard Reset", fusb)
+
+        def sent_us(what):
+            line = next(l for l in fusb.splitlines() if l.split()[1:3] == ["PD", "->"] and what in l)
+            return int(line.split()[0].split("=")[1])
+        self.assertGreaterEqual(sent_us("SOP PS_RDY") - sent_us("SOP Accept"), 75000)
+
     def test_set_pdos_as_a_sink(self):
         # the OPM replaces what we are willing to sink; with a contract in
         # place we pick again from the source's list and Request if the
