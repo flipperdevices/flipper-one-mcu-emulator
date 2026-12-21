@@ -354,10 +354,11 @@ class UcsiTest(unittest.TestCase):
         self.assertIn("Requests PDO 1: 5000 mV, 3000 mA", self.fusb_log()[fmark:])
         self.assertEqual((self.status()["rdo"] >> 10) & 0x3FF, 300)
 
-    def otg_current_ma(self):
-        """The charger's OTG current limit as last written (REG0D, 40 mA)."""
+    def otg_current_ma(self, mark=0):
+        """The charger's OTG current limit as last written after `mark` lines
+        of its log (REG0D, 40 mA), None if not written since."""
         iotg = None
-        for line in self.emu.log("bq25798.log").splitlines():
+        for line in self.emu.log("bq25798.log").splitlines()[mark:]:
             parts = line.split()
             if "WR" not in parts:
                 continue
@@ -373,12 +374,13 @@ class UcsiTest(unittest.TestCase):
         self.plug("snk")
         self.addCleanup(lambda: self.opm.set_power_level(1, source=True))
         fmark = len(self.fusb_log())
+        bmark = len(self.emu.log("bq25798.log").splitlines())
         self.assertFalse(self.opm.set_power_level(1, source=True, source_ma=150).error)
         self.emu.run(0.5)
         fusb = self.fusb_log()[fmark:]
         self.assertIn("Requests PDO 1: 5000 mV, 120 mA", fusb)
         self.assertNotIn("Hard Reset", fusb)
-        self.assertEqual(self.otg_current_ma(), 120)
+        self.assertEqual(self.otg_current_ma(bmark), 120)
 
     def test_set_pdos_off_the_charger_step(self):
         # a source current the charger cannot set is a policy conflict
