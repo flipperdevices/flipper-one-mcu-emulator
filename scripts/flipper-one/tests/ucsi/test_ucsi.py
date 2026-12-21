@@ -310,6 +310,11 @@ class UcsiTest(unittest.TestCase):
             line = next(l for l in fusb.splitlines() if l.split()[1:3] == ["PD", "->"] and what in l)
             return int(line.split()[0].split("=")[1])
         self.assertGreaterEqual(sent_us("SOP PS_RDY") - sent_us("SOP Accept"), 75000)
+        # and no longer than a few comparator reads after it: each read waits
+        # for the comparator to settle from its threshold, so the window's
+        # look answers at once (a read too early answers for the setting
+        # before, and the look fails until the timing happens to be right)
+        self.assertLess(sent_us("SOP PS_RDY") - sent_us("SOP Accept"), 95000)
 
     def test_set_pdos_as_a_sink(self):
         # the OPM replaces what we are willing to sink; with a contract in

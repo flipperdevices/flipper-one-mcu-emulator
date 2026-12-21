@@ -63,7 +63,7 @@ Parameters for what is not known (`M33MU_FUSB302_*`):
 | `_HR_HANG` | 1 | a Hard Reset, sent or received, hangs the receiver until SW_RESET (item 14) |
 | `_FLIP_NACK_US` | 20000 | FIFOS is refused this long after SWITCHES0 turns from Rd to Rp (item 15; the firmware waits 50 ms) |
 | `_TXSENT_DELAY_US` | 0 | I_TXSENT comes this much after the GoodCRC, so a GCRCSENT can come first (item 5) |
-| `_SETTLE_US` | 30 | BC_LVL and COMP show the old setting this long after MEASURE or MEAS_CCx change (item 23; the firmware copes with 2 ms) |
+| `_SETTLE_US` | 150 | BC_LVL and COMP show the old setting this long after MEASURE or MEAS_CCx change (item 23; the firmware reads COMP 1 to 2 ms after) |
 | `_BCLVL_NOISE` | 1 | while a frame is on the wire the measured pin sees the BMC high level, 1.1 V, so BC_LVL and COMP move and I_BC_LVL comes (item 25) |
 
 Measured on the chip (2026-12-10): a frame AUTO_CRC does not answer raises
@@ -179,8 +179,11 @@ measured on the bench, some with a PD analyser); **L** Linux
 22. MDAC is one-based: threshold = (code + 1) x 42 mV, x 10 with MEAS_VBUS.
     (FW, EC)
 23. The comparator settles in roughly 30 to 350 us after MEASURE or the
-    switches change; drivers wait 50 to 350 us, the firmware relies on I2C
-    round-trip time. Parameter: settle time. (FW, L, EC)
+    switches change; drivers wait 50 to 350 us (Chromium EC 350 us before a
+    VBUS read). On the f2 bench a STATUS0 read ~50 us after a MEASURE write
+    still showed the setting before it, the next one ~100 us later did not:
+    the default 150 us is that. The firmware reads COMP a tick of 1 to 2 ms
+    after the write. Parameter: settle time. (FW, L, EC, bench)
 24. At Rp 3.0 A a connected Rd reads as BC_LVL 0b11, so only the comparator
     can tell a detach; the reset MDAC code (2.1 V) trips on a live partner.
     (FW)

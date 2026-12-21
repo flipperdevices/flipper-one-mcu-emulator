@@ -52,7 +52,7 @@
  * pin MEAS_CC1/2 selects, thresholds 200/660/1230 mV; COMP: that pin above
  * (MDAC + 1) x 42 mV, or with MEAS_VBUS VBUS above (MDAC + 1) x 420 mV;
  * VBUSOK: VBUS at 4.0 V or more.  A change raises I_BC_LVL, I_COMP_CHNG or
- * I_VBUSOK.  They show the old settings for 30 us after MEASURE or MEAS_CCx
+ * I_VBUSOK.  They show the old settings for 150 us after MEASURE or MEAS_CCx
  * change (M33MU_FUSB302_SETTLE_US).  ACTIVITY is up while a frame, ours or
  * the partner's, is on the wire; then the measured pin sees the BMC high
  * level, 1.1 V, so BC_LVL and COMP move with it (M33MU_FUSB302_BCLVL_NOISE).
@@ -1077,7 +1077,7 @@ static void load_env(void)
     mm_rp2350_ev_init(&g.ev_tx_sent, on_tx_sent, 0);
     mm_rp2350_ev_init(&g.ev_settle, on_update, 0);
     mm_rp2350_ev_init(&g.ev_traffic, on_update, 0);
-    g.settle_us = 30u;
+    g.settle_us = 150u; /* the bench: stale ~50-100 us after the write */
     g.bclvl_noise = 1;
     if ((p = getenv("M33MU_FUSB302_SETTLE_US")) != 0 && p[0] != '\0') g.settle_us = (mm_u32)strtoul(p, 0, 0);
     if ((p = getenv("M33MU_FUSB302_BCLVL_NOISE")) != 0 && p[0] != '\0') g.bclvl_noise = (int)strtol(p, 0, 0);
