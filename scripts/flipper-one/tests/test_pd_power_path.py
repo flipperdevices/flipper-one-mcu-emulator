@@ -6,7 +6,9 @@ supply does not do what it was told, and when VBUS does not follow it.
 A source whose VBUS does not come up after OTG goes on, or goes away while
 OTG is on, is in Error Recovery (both CC open, OTG off). A Soft_Reset after
 the supply went off for a PR_Swap cannot bring the swap back: Error Recovery.
-OTG does not go on while VBUS is over vSafe0V. Nor while the charger's VBUS
+OTG does not go on while VBUS is over vSafe0V (0.8 V by the charger's ADC):
+a sink leaking 1.7 V onto VBUS that the pull-down takes to 0.6 V gets it, one
+held at 0.93 V does not. Nor while the charger's VBUS
 pull-down is on: an off of it the charger refused is asked again, and OTG
 waits for it.
 """
@@ -119,6 +121,32 @@ class PowerPathTest(unittest.TestCase):
         self.emu.dev_set(*BQ, "vbus", 0)
         self.emu.run(0.5)
         self.assertIsNotNone(self.otg_on_at(mark), "OTG never went on")
+
+    def leak(self, mv, kohm=11):
+        self.addCleanup(lambda: self.emu.dev_set(*BQ, "vbus_leak", 0))
+        self.emu.dev_set(*BQ, "vbus_leak_kohm", kohm)
+        self.emu.dev_set(*BQ, "vbus_leak", mv)
+
+    def test_supply_onto_a_sink_leaking_onto_vbus(self):
+        """A sink leaks 1.7 V onto the open VBUS, 0.6 V under the pull-down:
+        within vSafe0V by the charger's ADC, though over the comparator's
+        0.42 V step: OTG goes on."""
+        self.leak(1700)
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "snk")
+        self.emu.run(1.0)
+        on = self.otg_on_at(mark)
+        self.assertIsNotNone(on, "OTG never went on")
+        self.assertIsNone(self.error_recovery(mark, on), "Error Recovery")
+
+    def test_no_supply_onto_a_leak_over_vsafe0v(self):
+        """The same leak behind 5 kOhm, 0.93 V under the pull-down: OTG
+        stays off."""
+        self.leak(1700, 5)
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "snk")
+        self.emu.run(0.5)
+        self.assertIsNone(self.otg_on_at(mark), "OTG on over vSafe0V")
 
     def test_vbus_lost_under_our_supply_is_error_recovery(self):
         """A contract, then a short on VBUS: Error Recovery, OTG off."""

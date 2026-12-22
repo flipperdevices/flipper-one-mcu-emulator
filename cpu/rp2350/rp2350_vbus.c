@@ -8,6 +8,8 @@
  * source in 1 ms steps: a time constant of 30 ms with the charger's pull-down
  * on (6 kOhm on about 5 uF), 100 ms without.  Below 50 mV above the target
  * it is at the target.  The test's source sets the level at once, both ways.
+ * A leak is a weak source behind a resistance: its level is divided by the
+ * pull-down when that is on.
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -19,10 +21,12 @@
 #define STEP_US 1000u
 #define TAU_PD_US 30000u
 #define TAU_LEAK_US 100000u
+#define PULLDOWN_KOHM 6u
 
 static struct {
     mm_u32 src[MM_RP2350_VBUS_NSRC];
     mm_bool pulldown;
+    mm_u32 leak_mv, leak_kohm;
     mm_u32 mv;
     struct mm_rp2350_ev step;
     mm_bool step_init;
@@ -33,10 +37,11 @@ static struct {
 
 static mm_u32 target(void)
 {
-    mm_u32 i, t = 0u;
+    mm_u32 i, t = 0u, leak = g.leak_mv;
     for (i = 0; i < MM_RP2350_VBUS_NSRC; i++)
         if (g.src[i] > t) t = g.src[i];
-    return t;
+    if (g.pulldown) leak = (mm_u32)((mm_u64)leak * PULLDOWN_KOHM / (PULLDOWN_KOHM + g.leak_kohm));
+    return leak > t ? leak : t;
 }
 
 static void notify(mm_u64 t)
@@ -105,6 +110,14 @@ mm_u32 mm_rp2350_vbus_source(enum mm_rp2350_vbus_src src)
 void mm_rp2350_vbus_set_pulldown(mm_bool on)
 {
     g.pulldown = on ? MM_TRUE : MM_FALSE;
+    settle(mm_rp2350_now_cycles());
+}
+
+void mm_rp2350_vbus_set_leak(mm_u32 mv, mm_u32 kohm)
+{
+    g.leak_mv = mv;
+    g.leak_kohm = kohm;
+    settle(mm_rp2350_now_cycles());
 }
 
 mm_u32 mm_rp2350_vbus_mv(void)

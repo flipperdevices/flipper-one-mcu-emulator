@@ -26,6 +26,9 @@ void mm_rp2350_vbus_set_source(enum mm_rp2350_vbus_src src, mm_u32 mv);
 mm_u32 mm_rp2350_vbus_source(enum mm_rp2350_vbus_src src);
 /* The charger's VBUS pull-down (6 kOhm). */
 void mm_rp2350_vbus_set_pulldown(mm_bool on);
+/* A weak source on the net, as a sink's leakage onto an open VBUS: mv open
+ * (0: none) behind kohm, so the charger's pull-down divides it down. */
+void mm_rp2350_vbus_set_leak(mm_u32 mv, mm_u32 kohm);
 /* The level now, mV. */
 mm_u32 mm_rp2350_vbus_mv(void);
 /* Called with the new level whenever it changes. */

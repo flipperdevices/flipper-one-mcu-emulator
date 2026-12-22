@@ -123,6 +123,7 @@ static struct {
     mm_u32 ilim_ma;     /* the ILIM_HIZ pin's input current limit, 0: none */
     mm_i32 tdie_c;
     mm_bool otg_short; /* VBUS shorted: OTG cannot hold it up */
+    mm_u32 leak_mv, leak_kohm; /* a weak source on VBUS, rp2350_vbus.h */
     mm_u32 pd_nack; /* `pd_nack`: transactions still to refuse */
     /* transfer */
     mm_u8 ptr;
@@ -305,6 +306,8 @@ static void load_env(void)
     g.bus = BOARD_BUS_MAIN;
     g.addr = BOARD_ADDR_CHARGER;
     g.vbat_mv = 7600u;
+    g.leak_mv = 0u;
+    g.leak_kohm = 11u;
     g.ilim_ma = 440u;
     g.load_ma = 0u;
     g.tdie_c = 30;
@@ -427,6 +430,13 @@ static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err
         return MM_FALSE;
     }
     if (strcmp(name, "vbus") == 0 && v >= 0) mm_rp2350_vbus_set_source(MM_RP2350_VBUS_TEST, (mm_u32)v);
+    else if (strcmp(name, "vbus_leak") == 0 && v >= 0) {
+        g.leak_mv = (mm_u32)v;
+        mm_rp2350_vbus_set_leak(g.leak_mv, g.leak_kohm);
+    } else if (strcmp(name, "vbus_leak_kohm") == 0 && v >= 0) {
+        g.leak_kohm = (mm_u32)v;
+        mm_rp2350_vbus_set_leak(g.leak_mv, g.leak_kohm);
+    }
     else if (strcmp(name, "vbat") == 0 && v >= 0) g.vbat_mv = (mm_u32)v;
     else if (strcmp(name, "load") == 0 && v >= 0) g.load_ma = (mm_u32)v;
     else if (strcmp(name, "ilim") == 0 && v >= 0) g.ilim_ma = (mm_u32)v;
