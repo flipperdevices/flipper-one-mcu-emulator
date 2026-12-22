@@ -224,6 +224,29 @@ class TypeCTest(unittest.TestCase):
         # message IDs and policy state from the first plug are gone
         self.assertIn("PARTNER PD state: sink wait caps", self.fusb_log()[mark:])
 
+    def test_a_sink_unplugged_mid_frame_leaves_the_line_idle(self):
+        # the chip sees the partner's frame start, then the partner goes: the
+        # frame ends there, cut off, and ACTIVITY with it, so the next plug
+        # is not held off by a line that looks busy
+        self.plug("snk")
+        mark = self.trace.mark()
+        t0 = self.emu.now()
+        self.set("send", "Get_Source_Cap")
+        self.emu.run(0.01)
+        f = next(f for f in self.trace.frames(mark, sender="partner") if f.name == "Get_Source_Cap")
+        self.plug("none", seconds=0.5)
+        self.plug("snk")
+        mark = self.trace.mark()
+        t1 = self.emu.now()
+        self.set("send", "Get_Source_Cap")
+        # the same frame again, the partner unplugged halfway through it
+        self.emu.run((f.t + (f.end - f.t) / 2) / 1e6 - t0 - (self.emu.now() - t1))
+        self.set("partner", "none")
+        self.emu.run(0.5)
+        self.mark = len(self.rtt())
+        log = self.plug("snk")
+        self.assertIn("contract: 5000 mV 3000 mA, we are source/DFP", log)
+
     def test_sink_detach_at_rp_3a(self):
         # at Rp 3.0 A a live Rd already reads as BC_LVL 3, so the detach is
         # the comparator's (docs/fusb302-model.md, item 24); the 5 V PDO is

@@ -90,6 +90,7 @@ static struct {
     struct mm_pd_frame pq[4];  /* the partner's frames waiting for the wire */
     mm_u32 pq_n;
     mm_bool p_on_wire;         /* pq[0] is on the wire */
+    mm_bool p_to_chip;         /* and the chip saw it start */
     mm_bool p_corrupt;
     mm_u64 p_until;
     struct mm_rp2350_ev ev_p_start;
@@ -415,7 +416,8 @@ static void on_p_start(void *ctx, mm_u64 at)
     if (g.p_overlap) g.chip_overlap = MM_TRUE;
     g.p_until = at + mm_rp2350_us_to_cycles(mm_pd_frame_us(
         (g.pq[0].sop == MM_PD_HARD_RESET || g.pq[0].sop == MM_PD_CABLE_RESET) ? 0u : g.pq[0].n));
-    if (g.chip_fn != 0 && wire_connected(partner_pin() + 1)) g.chip_fn(g.chip_ctx, at, &g.pq[0], MM_TRUE);
+    g.p_to_chip = (g.chip_fn != 0 && wire_connected(partner_pin() + 1)) ? MM_TRUE : MM_FALSE;
+    if (g.p_to_chip) g.chip_fn(g.chip_ctx, at, &g.pq[0], MM_TRUE);
     mm_rp2350_ev_arm(&g.ev_p_end, g.p_until);
 }
 
@@ -432,7 +434,13 @@ static void on_p_end(void *ctx, mm_u64 at)
     g.p_on_wire = MM_FALSE;
     mm_trace_frame(g.p_start, at, "partner", &f, g.p_overlap);
     mm_pd_partner_sent(at, &f);
-    if (g.chip_fn != 0 && wire_connected(partner_pin() + 1)) g.chip_fn(g.chip_ctx, at, &f, MM_FALSE);
+    /* the chip sees a frame end where it saw it start: one cut off by a
+     * detach ends there too, broken */
+    if (g.p_to_chip) {
+        if (!wire_connected(partner_pin() + 1)) f.crc_ok = MM_FALSE;
+        g.chip_fn(g.chip_ctx, at, &f, MM_FALSE);
+    }
+    g.p_to_chip = MM_FALSE;
     p_try_start(at);
 }
 
