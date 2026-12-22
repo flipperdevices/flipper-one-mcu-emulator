@@ -115,6 +115,23 @@ class HostTest(unittest.TestCase):
         self.assertEqual(self.emu.host()["phase"], "off")  # the firmware cut its power
         self.assertEqual(self.host_states()[-1], OFF)
 
+    def input_limit_ma(self):
+        """The charger's IINDPM (REG06, 10 mA a bit), as the chip holds it."""
+        hi, lo = re.search(r"register 0x06: (\w\w) (\w\w)", self.dev.cli("i2c read main 6B 06 2")).groups()
+        return (int(hi, 16) << 8 | int(lo, 16)) * 10
+
+    def test_poweroff_keeps_the_input_limit_of_no_partner(self):
+        """With no partner the PD stack's input limit is the charger's 100 mA
+        floor. The power cut resets the charger, to its 500 mA start, and
+        then the PD stack, for which nothing changed: the limit is written
+        again all the same."""
+        self.up()
+        self.assertEqual(self.input_limit_ma(), 100)
+        self.emu.host("poweroff")
+        self.emu.run(1.5)
+        self.assertEqual(self.emu.host()["phase"], "off")
+        self.assertEqual(self.input_limit_ma(), 100)
+
     def test_hung_boot_is_not_responding(self):
         self.emu.host("hang", "bootloader")
         self.start()
