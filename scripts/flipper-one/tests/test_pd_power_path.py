@@ -7,8 +7,9 @@ A source whose VBUS does not come up after OTG goes on, or goes away while
 OTG is on, is in Error Recovery (both CC open, OTG off). A Soft_Reset after
 the supply went off for a PR_Swap cannot bring the swap back: Error Recovery.
 OTG does not go on while VBUS is over vSafe0V (0.8 V by the charger's ADC):
-a sink leaking 1.7 V onto VBUS that the pull-down takes to 0.6 V gets it, one
-held at 0.93 V does not. Nor while the charger's VBUS
+a sink leaking 1.7 V onto VBUS that the pull-down takes to 0.6 V gets it, also
+back after a Hard Reset (the pull-down held through tSrcRecover), one held at
+0.93 V does not. Nor while the charger's VBUS
 pull-down is on: an off of it the charger refused is asked again, and OTG
 waits for it.
 """
@@ -138,6 +139,24 @@ class PowerPathTest(unittest.TestCase):
         on = self.otg_on_at(mark)
         self.assertIsNotNone(on, "OTG never went on")
         self.assertIsNone(self.error_recovery(mark, on), "Error Recovery")
+
+    def test_supply_back_onto_a_leak_after_a_hard_reset(self):
+        """The leaking sink Hard Resets a contract: VBUS drained with the
+        pull-down, which stays on through tSrcRecover so the leak stays at
+        0.6 V; OTG comes back, the pull-down off by then, no Error
+        Recovery."""
+        self.leak(1700)
+        out, _ = self.tester.bring_up_source_uut()
+        self.assertEqual(out, [])
+        mark = self.tester.trace.mark()
+        self.tester.send("Hard_Reset")
+        self.emu.run(1.5)
+        off = self.otg_off_after(mark, 0)
+        self.assertIsNotNone(off, "OTG never went off")
+        on = next((e["t"] for e in self.events(mark, "otg", off) if e["mv"] > 0), None)
+        self.assertIsNotNone(on, "OTG never came back")
+        self.assertIsNone(self.error_recovery(mark), "Error Recovery")
+        self.assertEqual(self.otg_on_under_the_pulldown(mark), [])
 
     def test_no_supply_onto_a_leak_over_vsafe0v(self):
         """The same leak behind 5 kOhm, 0.93 V under the pull-down: OTG
