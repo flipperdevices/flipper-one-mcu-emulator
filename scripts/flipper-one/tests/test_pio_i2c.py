@@ -50,6 +50,13 @@ class PioI2cTest(unittest.TestCase):
         self.assertIn("Failed", out)
         self.assertNotIn("Written", out)
 
+    def test_a_scan_goes_on_after_an_absent_address(self):
+        # one bus hold for the whole scan: after the first address nobody
+        # answers the state machine must take the next probe, not time out
+        out = self.dev.cli("i2c search main", timeout=5.0)
+        self.assertIn("20 | @", out)
+        self.assertIn("@", out.split("60 |")[1])
+
 
 if __name__ == "__main__":
     unittest.main()
