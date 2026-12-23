@@ -3,6 +3,7 @@
  * SPDX-License-Identifier: AGPL-3.0-or-later
  */
 
+#include <assert.h>
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
@@ -182,6 +183,7 @@ static int check_breakpoint(struct mm_gdb_stub *stub, struct mm_memmap *map, con
     mm_u8 orig[8];
     mm_u8 want[8];
 
+    assert(size <= sizeof(orig) && len <= sizeof(bkpt) && off + len <= size);
     memcpy(orig, flash, size);
     memcpy(want, flash, size);
     memcpy(want + off, bkpt, len);
@@ -231,11 +233,16 @@ int main(void)
         map.flash_size_ns = sizeof(flash);
 
         mm_gdb_stub_init(&stub);
-        /* The address and the size are the ones asked for, whatever the
-         * instruction there: the whole 32-bit one, its first half, its second. */
+        /* With kind 2 or 3, the address and the size are the ones asked
+         * for, whatever the instruction there: the whole 32-bit one, its
+         * first half, its second. */
         if (check_breakpoint(&stub, &map, flash, sizeof(flash), 0x08000002u, 3u, 4u) != 0) return 1;
         if (check_breakpoint(&stub, &map, flash, sizeof(flash), 0x08000002u, 2u, 2u) != 0) return 1;
         if (check_breakpoint(&stub, &map, flash, sizeof(flash), 0x08000004u, 2u, 2u) != 0) return 1;
+        /* Kind 0, which a rearm after a step also uses, takes the size
+         * from the instruction at the address. */
+        if (check_breakpoint(&stub, &map, flash, sizeof(flash), 0x08000002u, 0u, 4u) != 0) return 1;
+        if (check_breakpoint(&stub, &map, flash, sizeof(flash), 0x08000000u, 0u, 2u) != 0) return 1;
     }
     return 0;
 }
