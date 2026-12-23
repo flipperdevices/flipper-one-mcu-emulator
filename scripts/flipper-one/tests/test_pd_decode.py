@@ -99,6 +99,34 @@ class CheckerTest(unittest.TestCase):
     def test_a_skipped_message_id(self):
         self.assertTrue(any(c.startswith("COMMON.CHECK.PD.2") for c in self.check(source_bring_up(accept_id=2))))
 
+    def test_message_ids_start_over_after_a_pr_swap(self):
+        """PE_SRC_Startup and PE_SNK_Startup reset the protocol layer."""
+        def to_sink(req_id):
+            w = source_bring_up()
+            w.send("partner", "PR_Swap", 1)
+            w.send("uut", "Accept", 3)
+            w.send("uut", "PS_RDY", 4, source=False)
+            w.send("partner", "PS_RDY", 2, source=True)
+            w.send("partner", "Source_Capabilities", 0, [pd.fixed_src_pdo(5000, 500)], source=True)
+            w.send("uut", "Request", req_id, [pd.rdo_fixed(1, 500, usb_comms=True, no_suspend=True)], source=False)
+            return w
+        ids = "COMMON.CHECK.PD.2#1"
+        self.assertNotIn(ids, self.check(to_sink(0)))
+        self.assertIn(ids, self.check(to_sink(5)))
+
+        def to_source(caps_id):
+            w = Wire()
+            w.send("partner", "Source_Capabilities", 0, [pd.fixed_src_pdo(5000, 500)], source=True, dfp=True)
+            w.send("uut", "Request", 0, [pd.rdo_fixed(1, 500, usb_comms=True, no_suspend=True)], source=False, dfp=False)
+            w.send("partner", "PR_Swap", 1, source=True, dfp=True)
+            w.send("uut", "Accept", 1, source=False, dfp=False)
+            w.send("partner", "PS_RDY", 2, source=False, dfp=True)
+            w.send("uut", "PS_RDY", 2, source=True, dfp=False)
+            w.send("uut", "Source_Capabilities", caps_id, pd.Vif().src_caps, source=True, dfp=False)
+            return w
+        self.assertNotIn(ids, self.check(to_source(0), role="sink"))
+        self.assertIn(ids, self.check(to_source(3), role="sink"))
+
     def test_a_late_goodcrc(self):
         w = Wire()
         w.send("uut", "Source_Capabilities", 0, pd.Vif().src_caps)

@@ -87,6 +87,7 @@ class Checker:
         self.acked = {}                    # sop -> it got its GoodCRC
         self.expect_zero = {"SOP", "SOP1", "SOP2"} if self.fresh else set()  # the next UUT MessageID must be 0
         self.prs = None                    # PR_Swap accepted: who sent the Accept
+        self.prs_to_sink = False           # the UUT is a sink now, the new source's PS_RDY still to come
         self.drs_accept = None             # the UUT's DR_Swap Accept waiting for its GoodCRC
         self.last_partner = None
         frames = [e for e in events if isinstance(e, Frame) or e.get("ev") == "cc"]
@@ -121,6 +122,7 @@ class Checker:
                 self.prev.clear()
                 self.acked.clear()
                 self.prs = None
+                self.prs_to_sink = False
                 self.drs_accept = None
                 self.last_partner = None
                 self.last_caps = None
@@ -141,6 +143,7 @@ class Checker:
             self.tester_requested = False
             self.aligned = not self.source
             self.prs = None
+            self.prs_to_sink = False
         else:
             if f.sender == "uut":
                 self.fail("COMMON.CHECK.PD.5#2", f.t, "the UUT sent Cable Reset")
@@ -154,6 +157,8 @@ class Checker:
             self._check_goodcrc(f, nxt)
             if f.name == "Soft_Reset":
                 self.expect_zero.add("SOP")
+            if f.name == "PS_RDY" and self.prs_to_sink:
+                self._startup()
             if f.name == "Request":
                 self.tester_requested = True
                 self.aligned = True
@@ -171,6 +176,12 @@ class Checker:
             if self.drs_accept is p:
                 self.dfp = not self.dfp
                 self.drs_accept = None
+
+    def _startup(self):
+        """A PR_Swap ends in PE_SRC_Startup or PE_SNK_Startup, which reset the
+        protocol layer (PD R3.2 §9.2.3.1, §9.2.4.1): MessageIDs from 0."""
+        self.prs_to_sink = False
+        self.expect_zero.add("SOP")
 
     def _pending_swap(self, accept):
         """The swap an Accept answers: the other side's last request."""
@@ -240,10 +251,12 @@ class Checker:
         """COMMON.CHECK.PD.2."""
         bad = []
         sop = f.sop
+        swapped = False
         if sop == "SOP":
             if self.prs is not None and f.name == "PS_RDY":
                 self.source = not self.source  # the UUT's PS_RDY in a PR_Swap carries its new role
                 self.prs = None
+                swapped = True
             if f.name == "Request" and f.power_role != 0:
                 bad.append(("power_role", "Request with Port Power Role Source"))
             elif f.power_role != self.source:
@@ -275,17 +288,25 @@ class Checker:
         # MessageID
         prev = self.prev.get(sop)
         retry = prev is not None and not self.acked.get(sop, False) and prev.raw == f.raw
+        if retry:
+            return self._header_verdict(f, bad)
         if f.name == "Soft_Reset" or sop in self.expect_zero:
             if f.msg_id != 0:
                 bad.append(("msg_id", f"MessageID {f.msg_id}, 0 expected"))
-        elif prev is not None and not retry:
+        elif prev is not None:
             want = (prev.msg_id + 1) & 7
             if f.msg_id != want:
                 bad.append(("msg_id", f"MessageID {f.msg_id}, {want} expected after {prev.msg_id}"))
         self.expect_zero.discard(sop)
-        if not retry:
-            self.prev[sop] = f
-            self.acked[sop] = False
+        self.prev[sop] = f
+        self.acked[sop] = False
+        if swapped and self.source:
+            self._startup()  # the new source's PS_RDY is the UUT's own
+        elif swapped:
+            self.prs_to_sink = True
+        self._header_verdict(f, bad)
+
+    def _header_verdict(self, f, bad):
         if bad:
             self.fail_each("COMMON.CHECK.PD.2#1", f.t, f"{f.name}: ", bad)
 

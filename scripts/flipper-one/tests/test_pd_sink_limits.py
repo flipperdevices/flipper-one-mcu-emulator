@@ -11,6 +11,7 @@ left the voltages it may have reached.
 """
 
 import os
+import re
 import sys
 import unittest
 
@@ -33,7 +34,8 @@ class SinkLimitsTest(unittest.TestCase):
         cls.emu = Emulator(os.path.join(BUILD, "flipperone-mcu-firmware.uf2"),
                            os.path.join(BUILD, "partition_table.uf2"),
                            env={"M33MU_PD_TRACE": "pd.trace"}).start()
-        Device(cls.emu).boot()
+        cls.dev = Device(cls.emu)
+        cls.dev.boot()
         cls.tester = pd.Tester(cls.emu)
         # The ILIM_HIZ pin would cap every number at its own 440 mA.
         cls.emu.dev_set(*BQ, "ilim", 0)
@@ -95,6 +97,36 @@ class SinkLimitsTest(unittest.TestCase):
                   if isinstance(e, dict) and e["ev"] == "sink" and req.end + T_SNK_STDBY_US <= e["t"] <= low]
         limits.insert(0, self.limit_at(mark, req.end + T_SNK_STDBY_US))
         self.assertLessEqual(max(limits), I_SNK_STDBY_MA)
+
+    def test_whole_limit_for_a_usb_default_source_without_pd(self):
+        """Rp at USB default and no PD: 500 mA while the sink still waits for
+        Source_Capabilities, then 3 A for the charger's ICO to find what the
+        source gives, as D+/D- do not reach the charger to tell by."""
+        self.tester.set("rp", "default")
+        self.tester.set("pd", 0)
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "src")
+        self.emu.run(1.0)
+        self.assertEqual(self.limit_at(mark, float("inf")), 500)
+        self.emu.run(5.0)
+        self.assertEqual(self.limit_at(mark, float("inf")), 3000)
+        self.tester.set("pd", 1)
+
+    def vindpm_mv(self):
+        """The charger's VINDPM (REG05, 100 mV a bit)."""
+        return int(re.search(r"register 0x05: (\w\w)", self.dev.cli("i2c read main 6B 05 1")).group(1), 16) * 100
+
+    def test_vindpm_is_written_again_at_an_attach(self):
+        """The charger sets VINDPM itself at a plug-in, 3.6 V here: the PD
+        stack's 4.4 V floor is back after an attach, though it did not
+        change for the stack."""
+        self.assertEqual(self.vindpm_mv(), 4400)
+        self.dev.cli("i2c write main 6B 05 24")
+        self.assertEqual(self.vindpm_mv(), 3600)
+        self.tester.set("pdos", "5000:3000")
+        self.tester.set("partner", "src")
+        self.emu.run(2.0)
+        self.assertEqual(self.vindpm_mv(), 4400)
 
 
 if __name__ == "__main__":

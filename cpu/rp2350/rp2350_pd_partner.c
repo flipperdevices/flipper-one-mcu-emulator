@@ -630,6 +630,15 @@ static void swap_over(mm_u64 t)
     mm_typec_hold(t, MM_FALSE);
 }
 
+/* A PR_Swap done: PE_SRC_Startup and PE_SNK_Startup reset the protocol layer
+ * (PD R3.2 9.2.3.1, 9.2.4.1), MessageIDs start over on both sides */
+static void pr_swap_done(mm_u64 t)
+{
+    swap_over(t);
+    g.tx_id = 0u;
+    g.rx_id = -1;
+}
+
 /* ---- hard reset ---- */
 
 static void hard_reset(mm_u64 t, const char *why)
@@ -721,7 +730,7 @@ static void tx_done(mm_u64 t, mm_u32 type, mm_u32 ndo, mm_bool ok)
     } else if (ctrl && type == MM_PD_PS_RDY && g.st == ST_PRS_WAIT_NEW_SRC) {
         arm_ms(t, 480u); /* tPSSourceOn */
     } else if (ctrl && type == MM_PD_PS_RDY && g.st == ST_PRS_SRC_ON) {
-        swap_over(t);
+        pr_swap_done(t);
         set_st(t, ST_SRC_SEND_CAPS);
         arm_ms(t, 50u);
     }
@@ -1269,7 +1278,7 @@ static void policy_rx(mm_u64 t, const struct mm_pd_frame *f)
     }
     if (ctrl && type == MM_PD_PS_RDY && g.st == ST_PRS_WAIT_NEW_SRC) {
         mm_rp2350_ev_cancel(&g.ev_policy);
-        swap_over(t);
+        pr_swap_done(t);
         set_st(t, ST_SNK_WAIT_CAPS);
         arm_ms(t, 3000u);
         return;
