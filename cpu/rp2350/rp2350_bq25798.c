@@ -28,6 +28,8 @@
  *   tdie <C>    die temperature
  *   otg_short 0|1  a short on VBUS: OTG holds nothing up while it lasts (the
  *               trace still shows what EN_OTG asks for)
+ *   nack_write <reg>:<n>  the next n data bytes written to register reg are
+ *                NACKed and not stored
  *   pd_nack <n>  while VBUS_PD_EN is on, the next n transactions are NACKed
  *               at the address: a pull-down the firmware cannot turn off (a
  *               NACK of a write's last byte would not do: the PIO I2C master
@@ -125,6 +127,8 @@ static struct {
     mm_bool otg_short; /* VBUS shorted: OTG cannot hold it up */
     mm_u32 leak_mv, leak_kohm; /* a weak source on VBUS, rp2350_vbus.h */
     mm_u32 pd_nack; /* `pd_nack`: transactions still to refuse */
+    mm_u8 nack_reg;         /* `nack_write`: register whose writes are refused */
+    mm_u32 nack_left;
     /* transfer */
     mm_u8 ptr;
     mm_u8 addressed;
@@ -357,6 +361,12 @@ static mm_bool dev_write(void *ctx, mm_u64 t, mm_u8 b)
         g.first = b;
         return MM_TRUE;
     }
+    if (g.nack_left != 0u && g.ptr == g.nack_reg) {
+        g.nack_left--;
+        logf_head(t, "NACK");
+        fprintf(g.log, " write to 0x%02x refused (nack_write)\n", (unsigned)g.ptr);
+        return MM_FALSE;
+    }
     if (g.ptr < NREG) {
         mm_u32 reg = g.ptr;
         if (!read_only(reg)) {
@@ -425,6 +435,15 @@ static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err
     char *end = 0;
     long v = strtol(value, &end, 0);
     (void)ctx;
+    if (strcmp(name, "nack_write") == 0) {
+        if (end == value || *end != ':' || v < 0 || v >= NREG) {
+            snprintf(err, err_len, "nack_write wants <reg>:<count>");
+            return MM_FALSE;
+        }
+        g.nack_reg = (mm_u8)v;
+        g.nack_left = (mm_u32)strtoul(end + 1, 0, 0);
+        return MM_TRUE;
+    }
     if (end == value || *end != '\0') {
         snprintf(err, err_len, "BQ25798: value must be a number");
         return MM_FALSE;
@@ -447,7 +466,7 @@ static mm_bool dev_set(void *ctx, const char *name, const char *value, char *err
     } else if (strcmp(name, "pd_nack") == 0 && v >= 0) g.pd_nack = (mm_u32)v;
     else {
         snprintf(err, err_len,
-                 "BQ25798: inputs are vbus <mV>, vbat <mV>, load <mA>, tdie <C>, otg_short 0|1, pd_nack <n>");
+                 "BQ25798: inputs are vbus <mV>, vbat <mV>, load <mA>, tdie <C>, otg_short 0|1, pd_nack <n>, nack_write <reg>:<n>");
         return MM_FALSE;
     }
     logf_head(mm_rp2350_now_cycles(), "SET");

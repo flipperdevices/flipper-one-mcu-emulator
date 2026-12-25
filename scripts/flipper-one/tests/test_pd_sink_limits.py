@@ -112,6 +112,26 @@ class SinkLimitsTest(unittest.TestCase):
         self.assertEqual(self.limit_at(mark, float("inf")), 3000)
         self.tester.set("pd", 1)
 
+    def test_usb_default_limit_stays_while_ico_cannot_be_enabled(self):
+        """The charger refuses the write that enables ICO (REG0F): nothing
+        looks for what the source gives, so the limit stays at the Rp's 500 mA
+        until a retry gets ICO on."""
+        self.addCleanup(self.emu.dev_set, *BQ, "nack_write", "0:0")
+        self.tester.set("rp", "default")
+        self.tester.set("pd", 0)
+        self.addCleanup(self.tester.set, "pd", 1)
+        mark = self.tester.trace.mark()
+        self.tester.set("partner", "src")
+        self.emu.run(1.0)
+        self.emu.dev_set(*BQ, "nack_write", "0x0f:100000")
+        self.emu.run(6.0)
+        sinks = [e for e in self.tester.trace.events(mark) if isinstance(e, dict) and e["ev"] == "sink"]
+        self.assertLessEqual(max(e["ma"] for e in sinks), 500)
+        self.assertEqual(sinks[-1]["ma"], 500)
+        self.emu.dev_set(*BQ, "nack_write", "0:0")
+        self.emu.run(6.0)
+        self.assertEqual(self.limit_at(mark, float("inf")), 3000)
+
     def vindpm_mv(self):
         """The charger's VINDPM (REG05, 100 mV a bit)."""
         return int(re.search(r"register 0x05: (\w\w)", self.dev.cli("i2c read main 6B 05 1")).group(1), 16) * 100
