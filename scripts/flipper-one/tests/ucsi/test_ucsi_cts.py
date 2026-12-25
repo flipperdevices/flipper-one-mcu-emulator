@@ -443,7 +443,8 @@ def interrupt(case):
 
 def cci_tear(case):
     # CCI read across its update: every read one value or the other, as a
-    # 4-byte register of one transfer should be; the connector change
+    # 4-byte register of one transfer should be, or 0 once the write is in the
+    # image and the command has not run; the connector change
     # indicator (bits 1-7) is left out, an earlier scenario's unread change
     # rides on both
     o = case.opm
@@ -457,7 +458,7 @@ def cci_tear(case):
         seen.add(int.from_bytes(bytes.fromhex(line.split("read: ")[1]), "little") & ~0xFE)
         o.wait_cci(U.COMMAND_COMPLETED)
         o.ack(command=True)
-    bad = sorted(hex(v) for v in seen - {U.ACK_COMMAND, U.COMMAND_COMPLETED | (19 << 8)})
+    bad = sorted(hex(v) for v in seen - {0, U.ACK_COMMAND, U.COMMAND_COMPLETED | (19 << 8)})
     case.check(not bad, "XPORT.CCI_TEAR", f"CCI read as {bad}: bytes of two values")
 
 
